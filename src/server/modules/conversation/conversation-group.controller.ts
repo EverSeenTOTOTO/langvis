@@ -1,3 +1,10 @@
+import { DtoValidationPipe } from '@/server/pipes/dto-validation.pipe';
+import {
+  CreateConversationGroupRequestDto,
+  UpdateConversationGroupRequestDto,
+  ReorderItemsRequestDto,
+  ReorderConversationsInGroupRequestDto,
+} from '@/shared/dto/controller';
 import {
   Body,
   Controller,
@@ -30,7 +37,11 @@ export class ConversationGroupController {
   ) {}
 
   @Post()
-  async createGroup(@Body() dto: { name: string }, @Req() req: Request) {
+  async createGroup(
+    @Body(new DtoValidationPipe(CreateConversationGroupRequestDto))
+    dto: { name: string },
+    @Req() req: Request,
+  ) {
     const userId = requireUserId(req);
     return this.convRepo.createGroup(dto.name, userId);
   }
@@ -44,7 +55,8 @@ export class ConversationGroupController {
   @Put(':id')
   async updateGroup(
     @Param('id') id: string,
-    @Body() dto: { name: string },
+    @Body(new DtoValidationPipe(UpdateConversationGroupRequestDto))
+    dto: { name: string },
     @Req() req: Request,
   ) {
     const userId = requireUserId(req);
@@ -67,7 +79,8 @@ export class ConversationGroupController {
 
   @Post('reorder')
   async reorderGroups(
-    @Body() dto: { items: { id: string; type: 'group'; order: number }[] },
+    @Body(new DtoValidationPipe(ReorderItemsRequestDto))
+    dto: { items: { id: string; type: 'group'; order: number }[] },
     @Req() req: Request,
   ) {
     const userId = requireUserId(req);
@@ -77,7 +90,7 @@ export class ConversationGroupController {
 
   @Post('reorder-conversations')
   async reorderConversationsInGroup(
-    @Body()
+    @Body(new DtoValidationPipe(ReorderConversationsInGroupRequestDto))
     dto: {
       groupId: string;
       items: { id: string; type: 'group'; order: number }[];

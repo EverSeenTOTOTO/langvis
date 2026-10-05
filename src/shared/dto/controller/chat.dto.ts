@@ -18,6 +18,23 @@ export class InitSSERequestDto extends BaseDto implements InitSSERequest {
   conversationId!: string;
 }
 
+export interface CancelMessageRequest {
+  reason?: string;
+}
+
+@dto<CancelMessageRequest>({
+  type: 'object',
+  properties: {
+    reason: { type: 'string', nullable: true },
+  },
+})
+export class CancelMessageRequestDto
+  extends BaseDto
+  implements CancelMessageRequest
+{
+  reason?: string;
+}
+
 export interface CancelChatRequest {
   conversationId: string;
   messageId: string;

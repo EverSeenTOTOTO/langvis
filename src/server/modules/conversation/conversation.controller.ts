@@ -1,3 +1,11 @@
+import { DtoValidationPipe } from '@/server/pipes/dto-validation.pipe';
+import {
+  CreateConversationRequestDto,
+  GetConversationsByWorkspaceRequestDto,
+  UpdateConversationRequestDto,
+  AddMessageToConversationRequestDto,
+  BatchDeleteMessagesInConversationRequestDto,
+} from '@/shared/dto/controller';
 import {
   Body,
   Controller,
@@ -51,7 +59,7 @@ export class ConversationController {
 
   @Post()
   async createConversation(
-    @Body()
+    @Body(new DtoValidationPipe(CreateConversationRequestDto))
     dto: {
       name: string;
       config?: Record<string, unknown> | null;
@@ -76,7 +84,8 @@ export class ConversationController {
 
   @Get('workspace')
   async listByWorkspace(
-    @Query() dto: { workspacePath: string },
+    @Query(new DtoValidationPipe(GetConversationsByWorkspaceRequestDto))
+    dto: { workspacePath: string },
     @Req() req: Request,
   ) {
     const userId = requireUserId(req);
@@ -99,7 +108,7 @@ export class ConversationController {
   @Put(':id')
   async updateConversation(
     @Param('id') id: string,
-    @Body()
+    @Body(new DtoValidationPipe(UpdateConversationRequestDto))
     dto: {
       name: string;
       config?: Record<string, unknown> | null;
@@ -135,7 +144,8 @@ export class ConversationController {
   @Post(':id/messages')
   async addMessageToConversation(
     @Param('id') id: string,
-    @Body() dto: { role: Role; content: string },
+    @Body(new DtoValidationPipe(AddMessageToConversationRequestDto))
+    dto: { role: Role; content: string },
   ) {
     const message = await this.messageRepo.batchCreate(id, [
       {
@@ -219,7 +229,8 @@ export class ConversationController {
   @HttpCode(204)
   async batchDeleteMessagesInConversation(
     @Param('id') id: string,
-    @Body() dto: { messageIds: string[] },
+    @Body(new DtoValidationPipe(BatchDeleteMessagesInConversationRequestDto))
+    dto: { messageIds: string[] },
   ) {
     await this.messageRepo.batchDeleteInConversation(id, dto.messageIds);
     return { id };

@@ -6,6 +6,26 @@ export interface ListFilesRequest {
   dir?: string;
 }
 
+export interface UploadFileFormRequest {
+  dir?: string;
+  agent?: string;
+}
+
+@dto<UploadFileFormRequest>({
+  type: 'object',
+  properties: {
+    dir: { type: 'string', nullable: true },
+    agent: { type: 'string', nullable: true },
+  },
+})
+export class UploadFileFormRequestDto
+  extends BaseDto
+  implements UploadFileFormRequest
+{
+  dir?: string;
+  agent?: string;
+}
+
 @dto<ListFilesRequest>({
   type: 'object',
   properties: {

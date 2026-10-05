@@ -19,6 +19,7 @@ import { AUTH_PORT } from '@/server/modules/user/user.di-tokens';
 import { ArchiveEmailCommand, ProcessInboundCommand } from './contracts';
 import { ListEmailsRequestDto } from '@/shared/dto/controller';
 import { DtoValidationPipe } from '@/server/pipes/dto-validation.pipe';
+import { InboundEmailRequestDto } from '@/shared/dto/controller';
 import { Public } from '@/server/guards/auth.guard';
 import Logger from '@/server/utils/logger';
 
@@ -78,7 +79,8 @@ export class EmailController {
   @Public()
   @Post('inbound')
   async handleInbound(
-    @Body() emailBody: { raw?: string },
+    @Body(new DtoValidationPipe(InboundEmailRequestDto))
+    emailBody: { raw?: string },
     @Req() req: Request,
   ) {
     const secret = String(req.headers['x-inbound-secret'] ?? '');

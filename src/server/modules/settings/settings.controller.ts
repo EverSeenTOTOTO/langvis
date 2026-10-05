@@ -1,3 +1,5 @@
+import { DtoValidationPipe } from '@/server/pipes/dto-validation.pipe';
+import { UpdateSettingsRequestDto } from '@/shared/dto/controller';
 import {
   Body,
   Controller,
@@ -9,13 +11,6 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { SettingsService } from './application/settings.service';
-import type { ThemeMode } from '@/shared/entities/Settings';
-
-interface UpdateSettingsBody {
-  themeMode?: ThemeMode;
-  locale?: string;
-}
-
 @Controller('settings')
 export class SettingsController {
   constructor(
@@ -32,7 +27,11 @@ export class SettingsController {
   }
 
   @Put()
-  async updateSettings(@Body() data: UpdateSettingsBody, @Req() req: Request) {
+  async updateSettings(
+    @Body(new DtoValidationPipe(UpdateSettingsRequestDto))
+    data: UpdateSettingsRequestDto,
+    @Req() req: Request,
+  ) {
     const userId = req.user?.id;
     if (!userId) {
       throw new HttpException({ error: 'Unauthorized' }, 401);

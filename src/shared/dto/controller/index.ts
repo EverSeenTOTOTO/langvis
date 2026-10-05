@@ -8,4 +8,6 @@ export * from './file.dto';
 export * from './human-input.dto';
 export * from './user.dto';
 export * from './stt.dto';
+export * from './settings.dto';
+export * from './models.dto';
 export * from './tts.dto';

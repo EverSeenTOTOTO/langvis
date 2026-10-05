@@ -1,3 +1,5 @@
+import { DtoValidationPipe } from '@/server/pipes/dto-validation.pipe';
+import { SubmitHumanInputRequestDto } from '@/shared/dto/controller';
 import {
   Body,
   Controller,
@@ -17,7 +19,7 @@ export class HumanInputController {
   @Post(':runId')
   async submitInput(
     @Param('runId') runId: string,
-    @Body()
+    @Body(new DtoValidationPipe(SubmitHumanInputRequestDto))
     dto: { data?: Record<string, unknown>; action?: 'submit' | 'cancel' },
   ) {
     const result =

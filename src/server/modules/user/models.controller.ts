@@ -1,3 +1,5 @@
+import { DtoValidationPipe } from '@/server/pipes/dto-validation.pipe';
+import { ModelsQueryRequestDto } from '@/shared/dto/controller';
 import { Controller, Get, Inject, Query } from '@nestjs/common';
 import type { ModelType } from '@/shared/types/provider';
 import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
@@ -11,7 +13,9 @@ export class ModelsController {
   ) {}
 
   @Get()
-  getModels(@Query() q?: { type?: string }) {
+  getModels(
+    @Query(new DtoValidationPipe(ModelsQueryRequestDto)) q?: { type?: string },
+  ) {
     const modelType = (q?.type ?? 'chat') as ModelType;
     return this.modelRegistry.getGroupedModelsByType(modelType);
   }

@@ -1,5 +1,22 @@
 import { BaseDto, dto } from '../base';
 
+export interface InboundEmailRequest {
+  raw?: string;
+}
+
+@dto<InboundEmailRequest>({
+  type: 'object',
+  properties: {
+    raw: { type: 'string', nullable: true },
+  },
+})
+export class InboundEmailRequestDto
+  extends BaseDto
+  implements InboundEmailRequest
+{
+  raw?: string;
+}
+
 // List emails request
 export interface ListEmailsRequest {
   from?: string;

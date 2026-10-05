@@ -16,8 +16,10 @@ import { AUTH_PORT } from '@/server/modules/user/user.di-tokens';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import {
   CancelChatRequestDto,
+  CancelMessageRequestDto,
   StartChatRequestDto,
 } from '@/shared/dto/controller';
+import { DtoValidationPipe } from '@/server/pipes/dto-validation.pipe';
 import {
   CancelChatCommand,
   ConversationActivateCommand,
@@ -61,7 +63,8 @@ export class ChatController {
   @Post('cancel/:conversationId')
   async cancelChat(
     @Param('conversationId') conversationId: string,
-    @Body() dto: CancelChatRequestDto,
+    @Body(new DtoValidationPipe(CancelChatRequestDto))
+    dto: CancelChatRequestDto,
     @Req() req: Request,
   ) {
     // Session existence validated in handler (→ 404).
@@ -80,7 +83,8 @@ export class ChatController {
   async cancelMessage(
     @Param('conversationId') conversationId: string,
     @Param('messageId') messageId: string,
-    @Body() dto: { reason?: string },
+    @Body(new DtoValidationPipe(CancelMessageRequestDto))
+    dto: { reason?: string },
   ) {
     // Active-run existence validated in handler (→ 404).
     await this.commandBus.execute(
@@ -96,7 +100,7 @@ export class ChatController {
   @Post('start/:conversationId')
   async chat(
     @Param('conversationId') conversationId: string,
-    @Body() dto: StartChatRequestDto,
+    @Body(new DtoValidationPipe(StartChatRequestDto)) dto: StartChatRequestDto,
     @Req() req: Request,
   ) {
     const userId = await this.authService.getUserId(req.headers.cookie ?? '');

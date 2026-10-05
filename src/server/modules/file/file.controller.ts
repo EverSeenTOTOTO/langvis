@@ -1,3 +1,8 @@
+import { DtoValidationPipe } from '@/server/pipes/dto-validation.pipe';
+import {
+  UploadFileFormRequestDto,
+  ListFilesRequestDto,
+} from '@/shared/dto/controller';
 /// <reference types="multer" />
 import {
   Body,
@@ -249,7 +254,8 @@ export class FileController {
   )
   async uploadFile(
     @UploadedFile() file: Express.Multer.File | undefined,
-    @Body() formBody: { dir?: string; agent?: string },
+    @Body(new DtoValidationPipe(UploadFileFormRequestDto))
+    formBody: { dir?: string; agent?: string },
   ) {
     if (!file) {
       throw new HttpException({ error: 'No file uploaded' }, 400);
@@ -269,7 +275,12 @@ export class FileController {
 
   @Get('list')
   async listFiles(
-    @Query() query: { page?: number; pageSize?: number; dir?: string },
+    @Query(new DtoValidationPipe(ListFilesRequestDto))
+    query: {
+      page?: number;
+      pageSize?: number;
+      dir?: string;
+    },
   ) {
     try {
       const result = await this.fileService.listFiles({
