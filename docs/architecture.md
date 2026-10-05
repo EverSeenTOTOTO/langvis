@@ -54,7 +54,8 @@ shared kernels       src/shared(前后端契约) / src/server/shared(prompt·con
   error-code → agent domain/errors;llm-text → agent domain/model
 - 跨 BC 值依赖与 type-only 内部引用全部经 contracts/di-tokens(AgentPromptPort/
   ToolCatalogPort/configSchema/ConversationConfig/AgentRunRepositoryPort 均由桥导出)
-- SSE transport 工厂 token 化;孤儿(9 文件)清除
+- SSE transport 工厂 token 化;孤儿(9 文件)清除;文档工具持久化下沉 document BC(repo port 扩
+  saveDocumentWithChunks/searchChunks,工具不再触碰 manager/SQL)
 
 **agent BC 第四层:implementations/**(工具/skill 实现,41 文件)——可依赖本 BC 的
 application/domain 与 shared;application 反向仅经受戒缝:
@@ -63,9 +64,8 @@ application/domain 与 shared;application 反向仅经受戒缝:
 - `agent.module.ts` TOOL_DEPS(装配)与 `authorization.provider` → AskUser(审批门)
 
 **记录在案的灰区**(接受现状,新增代码不许加重):config-fragment 为双 BC 事实共享模型
-(经 contracts 类型桥);`src/shared/entities` 带 TypeORM 装饰器进 client;DocumentSearch/
-DocumentStore 直用 DatabaseService(事务 manager 面,未 port 化);auth-proxy 经 AUTH_PORT 的
-handler 成员直通 better-auth。
+(经 contracts 类型桥);`src/shared/entities` 带 TypeORM 装饰器进 client;auth-proxy 经 AUTH_PORT 的 handler 成员直通 better-auth(工具侧持久化已全部下沉
+document BC 的 DOCUMENT_REPOSITORY,事务走 TRANSACTION_PORT ambient)。
 
 ## 三、处置原则
 

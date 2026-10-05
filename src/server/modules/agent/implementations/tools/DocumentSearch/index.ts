@@ -7,7 +7,8 @@ import { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import type { ToolCallContext } from '@/server/modules/agent/domain/port/tool-call-context.port';
 import type { RunEvent } from '@/shared/types/events';
 import { ToolService } from '@/server/modules/agent/application/service/tool.service';
-import { DatabaseService } from '@/server/infrastructure/database/database.service';
+import type { DocumentRepositoryPort } from '@/server/modules/document/document.di-tokens';
+import { DOCUMENT_REPOSITORY } from '@/server/modules/document/document.di-tokens';
 import type { DocumentSearchInput, DocumentSearchOutput } from './config';
 import { config } from './config';
 
@@ -18,7 +19,8 @@ export default class DocumentSearchTool extends Tool<DocumentSearchOutput> {
   protected readonly logger!: Logger;
 
   constructor(
-    @Inject(DatabaseService) private readonly db: DatabaseService,
+    @Inject(DOCUMENT_REPOSITORY)
+    private readonly repo: DocumentRepositoryPort,
     @Inject(ToolService) private readonly toolService: ToolService,
   ) {
     super();
@@ -48,47 +50,16 @@ export default class DocumentSearchTool extends Tool<DocumentSearchOutput> {
 
     const queryVector = embedResult.embeddings[0]!;
 
-    const vectorStr = `[${queryVector.join(',')}]`;
-
-    yield {
-      type: 'tool_progress',
-      callId: ctx.callId,
-      data: {
-        message: `Searching vector database for top ${limit} similar chunks...`,
-        data: { limit, threshold },
-      },
-    };
-
-    const rawQuery = `
-      SELECT
-        dc.id as "chunkId",
-        dc.content,
-        dc.embedding <=> $1::vector as distance,
-        d.id as "documentId",
-        d.title,
-        d.category,
-        d."sourceUrl"
-      FROM document_chunks dc
-      JOIN documents d ON dc."documentId" = d.id
-      ORDER BY dc.embedding <=> $1::vector
-      LIMIT $2
-    `;
-
-    const rows = await this.db.dataSource.query(rawQuery, [vectorStr, limit]);
+    const rows = await this.repo.searchChunks(queryVector, limit);
 
     const results = rows
-      .map((row: any) => ({
+      .map(row => ({
         chunkId: row.chunkId,
         content: row.content,
-        similarity: 1 - parseFloat(row.distance),
-        document: {
-          id: row.documentId,
-          title: row.title,
-          category: row.category,
-          sourceUrl: row.sourceUrl,
-        },
+        similarity: 1 - row.distance,
+        document: row.document,
       }))
-      .filter((r: any) => (threshold ? r.similarity >= threshold : true));
+      .filter(r => (threshold ? r.similarity >= threshold : true));
 
     this.logger.info(
       `Found ${results.length} results for query: "${query.slice(0, 50)}..."`,

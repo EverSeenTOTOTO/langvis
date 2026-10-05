@@ -10,10 +10,10 @@ const MODULES = [
   'file',
 ];
 
-// 铁律2/3 的例外:port/token 文件本身 + DatabaseService(事务 manager 面,灰区)
+// 铁律2/3 的例外:port/token 文件本身
 const VIA_PORT_ONLY = {
   path: '^src/server/infrastructure/',
-  pathNot: '(port|tokens)\\.ts$|database/database\\.service\\.ts$',
+  pathNot: '(port|tokens)\\.ts$',
 };
 
 module.exports = {

@@ -4,14 +4,24 @@ import type {
   DocumentListItem,
   ListDocumentsResponse,
 } from '@/shared/dto/controller/document.dto';
-import { DocumentCategory, DocumentEntity } from '@/shared/entities/Document';
+import {
+  DocumentCategory,
+  DocumentEntity,
+  DocumentMetadata,
+  DocumentSourceType,
+} from '@/shared/entities/Document';
 import { DocumentChunkEntity } from '@/shared/entities/DocumentChunk';
 import { Between, LessThanOrEqual, Like, MoreThanOrEqual } from 'typeorm';
 import type { DocumentRepositoryPort } from '../../domain/port/document.repository.port';
 import { DatabaseService } from '@/server/infrastructure/database/database.service';
+import type { TransactionPort } from '@/server/infrastructure/database/transaction.port';
+import { TRANSACTION_PORT } from '@/server/infrastructure/database/transaction.port';
 
 export class DocumentRepository implements DocumentRepositoryPort {
-  constructor(@Inject(DatabaseService) private readonly db: DatabaseService) {}
+  constructor(
+    @Inject(DatabaseService) private readonly db: DatabaseService,
+    @Inject(TRANSACTION_PORT) private readonly tx: TransactionPort,
+  ) {}
 
   async listDocuments(params: {
     keyword?: string;
@@ -110,5 +120,101 @@ export class DocumentRepository implements DocumentRepositoryPort {
     const result = await documentRepository.delete(id);
 
     return result.affected ? result.affected > 0 : false;
+  }
+
+  async saveDocumentWithChunks(
+    document: {
+      title: string;
+      summary: string;
+      keywords: string[];
+      category: DocumentCategory;
+      metadata: DocumentMetadata;
+      sourceUrl?: string;
+      sourceType: DocumentSourceType;
+      rawContent: string;
+    },
+    chunks: ReadonlyArray<{
+      content: string;
+      index: number;
+      metadata?: Record<string, unknown>;
+      embedding: number[];
+    }>,
+  ): Promise<{ documentId: string; chunkCount: number }> {
+    // ambient 事务:文档与分块原子落库,work 抛错整体回滚
+    return this.tx.transaction(async () => {
+      const docRepo = this.db.getRepository(DocumentEntity);
+      const doc = docRepo.create({
+        title: document.title,
+        summary: document.summary,
+        keywords: document.keywords,
+        category: document.category,
+        metadata: document.metadata,
+        sourceUrl: document.sourceUrl,
+        sourceType: document.sourceType,
+        rawContent: document.rawContent,
+      });
+      await docRepo.save(doc);
+
+      const chunkRepo = this.db.getRepository(DocumentChunkEntity);
+      await chunkRepo.save(
+        chunks.map(chunk =>
+          chunkRepo.create({
+            documentId: doc.id,
+            chunkIndex: chunk.index,
+            content: chunk.content,
+            embedding: chunk.embedding,
+            metadata: chunk.metadata,
+          }),
+        ),
+      );
+      return { documentId: doc.id, chunkCount: chunks.length };
+    });
+  }
+
+  async searchChunks(
+    queryVector: number[],
+    limit: number,
+  ): Promise<
+    ReadonlyArray<{
+      chunkId: string;
+      content: string;
+      distance: number;
+      document: {
+        id: string;
+        title: string;
+        category: string;
+        sourceUrl?: string;
+      };
+    }>
+  > {
+    const vectorStr = `[${queryVector.join(',')}]`;
+    const rows = await this.db.dataSource.query(
+      `
+      SELECT
+        dc.id as "chunkId",
+        dc.content,
+        dc.embedding <=> $1::vector as distance,
+        d.id as "documentId",
+        d.title,
+        d.category,
+        d."sourceUrl"
+      FROM document_chunks dc
+      JOIN documents d ON dc."documentId" = d.id
+      ORDER BY dc.embedding <=> $1::vector
+      LIMIT $2
+    `,
+      [vectorStr, limit],
+    );
+    return (rows as Array<Record<string, any>>).map(row => ({
+      chunkId: row['chunkId'],
+      content: row['content'],
+      distance: parseFloat(row['distance']),
+      document: {
+        id: row['documentId'],
+        title: row['title'],
+        category: row['category'],
+        sourceUrl: row['sourceUrl'] ?? undefined,
+      },
+    }));
   }
 }

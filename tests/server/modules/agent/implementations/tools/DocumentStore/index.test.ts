@@ -43,20 +43,13 @@ function makeTool() {
       id === 'content_chunk' ? chunkTool : embedTool,
     ),
   };
-  const manager = {
-    create: vi.fn((_E: unknown, data: Record<string, unknown>) => ({
-      ...data,
-      id: 'doc_1',
-    })),
-    save: vi.fn().mockResolvedValue(undefined),
-  };
-  const db = {
-    dataSource: {
-      transaction: vi.fn((cb: (m: unknown) => unknown) => cb(manager)),
-    },
+  const repo = {
+    saveDocumentWithChunks: vi
+      .fn()
+      .mockResolvedValue({ documentId: 'doc_1', chunkCount: 2 }),
   };
   const tool = createTool(DocumentStoreTool as never, config as never, [
-    db,
+    repo,
     { readFile: vi.fn() },
     toolService,
   ]);

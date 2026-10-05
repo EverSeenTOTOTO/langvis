@@ -1,15 +1,14 @@
 import { Inject } from '@nestjs/common';
 import { tool } from '@/server/modules/agent/application/tools/register-tool';
 import { ToolIds } from '@/shared/constants';
-import { DocumentChunkEntity } from '@/shared/entities/DocumentChunk';
-import { DocumentEntity } from '@/shared/entities/Document';
 import type { Logger } from '@/server/utils/logger';
 import type { ToolConfig } from '@/shared/types';
 import { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import type { ToolCallContext } from '@/server/modules/agent/domain/port/tool-call-context.port';
 import type { RunEvent } from '@/shared/types/events';
 import { ToolService } from '@/server/modules/agent/application/service/tool.service';
-import { DatabaseService } from '@/server/infrastructure/database/database.service';
+import type { DocumentRepositoryPort } from '@/server/modules/document/document.di-tokens';
+import { DOCUMENT_REPOSITORY } from '@/server/modules/document/document.di-tokens';
 import type { WorkspacePort } from '@/server/infrastructure/workspace/workspace.port';
 import { WORKSPACE_PORT } from '@/server/infrastructure/workspace/workspace.port';
 import type { DocumentStoreInput, DocumentStoreOutput } from './config';
@@ -29,7 +28,7 @@ export default class DocumentStoreTool extends Tool<DocumentStoreOutput> {
   protected readonly logger!: Logger;
 
   constructor(
-    @Inject(DatabaseService) private readonly db: DatabaseService,
+    @Inject(DOCUMENT_REPOSITORY) private readonly repo: DocumentRepositoryPort,
     @Inject(WORKSPACE_PORT)
     private readonly workspace: WorkspacePort,
     @Inject(ToolService) private readonly toolService: ToolService,
@@ -95,38 +94,24 @@ export default class DocumentStoreTool extends Tool<DocumentStoreOutput> {
       },
     };
 
-    const result = await this.db.dataSource.transaction(async manager => {
-      const doc = manager.create(DocumentEntity, {
+    const result = await this.repo.saveDocumentWithChunks(
+      {
         title: document.title,
         summary: document.summary,
-        keywords: keywords,
+        keywords: keywords as string[],
         category: document.category,
         metadata: document.metadata,
         sourceUrl: document.sourceUrl,
         sourceType: document.sourceType,
         rawContent: document.rawContent,
-      });
-      await manager.save(doc);
-
-      this.logger.info(`Created document: ${doc.id}`);
-
-      const chunkEntities = chunks.map((chunk, i) =>
-        manager.create(DocumentChunkEntity, {
-          documentId: doc.id,
-          chunkIndex: chunk.index,
-          content: chunk.content,
-          embedding: embeddings[i],
-          metadata: chunk.metadata,
-        }),
-      );
-      await manager.save(chunkEntities);
-
-      this.logger.info(
-        `Created ${chunkEntities.length} chunks for document ${doc.id}`,
-      );
-
-      return { documentId: doc.id, chunkCount: chunks.length };
-    });
+      },
+      chunks.map((chunk, i) => ({
+        content: chunk.content,
+        index: chunk.index,
+        metadata: chunk.metadata,
+        embedding: embeddings[i] ?? [],
+      })),
+    );
 
     yield {
       type: 'tool_progress',

@@ -10,5 +10,6 @@ import { DocumentController } from './document.controller';
     DocumentService,
     { provide: DOCUMENT_REPOSITORY, useClass: DocumentRepository },
   ],
+  exports: [DOCUMENT_REPOSITORY],
 })
 export class DocumentModule {}
