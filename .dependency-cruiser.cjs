@@ -1,5 +1,5 @@
-// 架构铁律的机器版(人类版见 docs/architecture.md)——make lint 时执行。
-// 存量豁免(pathNot)只许对应 architecture.md 的"灰区/受戒缝"清单,清一批删一批。
+// 服务端分层铁律的机器断言——make lint 时执行,规则与代码注释同源。
+// 存量豁免(pathNot)须在注释里写明理由,清一批删一批。
 const MODULES = [
   'agent',
   'conversation',
@@ -21,7 +21,6 @@ module.exports = {
     {
       // 铁律1:domain 不 import 任何上层(含 type)
       name: 'domain-no-upward',
-      comment: 'docs/architecture.md 铁律 1',
       severity: 'error',
       from: { path: '^src/server/modules/[^/]+/domain/' },
       to: {
@@ -34,7 +33,6 @@ module.exports = {
     {
       // 铁律2:application/implementations 经 port 消费 infra
       name: 'app-via-port',
-      comment: 'docs/architecture.md 铁律 2',
       severity: 'error',
       from: {
         path: '^src/server/modules/[^/]+/(application|implementations)/',
@@ -44,7 +42,6 @@ module.exports = {
     {
       // 铁律3:interface 面同上(controllers + 全局 middleware/guards/filters)
       name: 'interface-via-port',
-      comment: 'docs/architecture.md 铁律 3',
       severity: 'error',
       from: {
         path: '(controller\\.ts$|^src/server/(middleware|filters|guards)/)',
@@ -54,7 +51,6 @@ module.exports = {
     {
       // 铁律4:shared kernels 不反向依赖业务模块
       name: 'shared-kernel-pure',
-      comment: 'docs/architecture.md 铁律 4',
       severity: 'error',
       from: { path: '^src/(shared|server/(shared|utils))/' },
       to: { path: '^src/(server/)?modules/' },
@@ -62,7 +58,6 @@ module.exports = {
     // 铁律5:跨 BC 只走 contracts/di-tokens(module 装配文件豁免)
     ...MODULES.map(m => ({
       name: `cross-bc-${m}`,
-      comment: 'docs/architecture.md 铁律 5',
       severity: 'error',
       from: {
         path: `^src/server/modules/${m}/`,
@@ -76,7 +71,6 @@ module.exports = {
     {
       // 铁律6:组合根零业务(只许装配:module 文件 + 桥)
       name: 'composition-root-clean',
-      comment: 'docs/architecture.md 铁律 6',
       severity: 'error',
       from: { path: '^src/server/(index|app\\.module|load-env|tracing)\\.ts$' },
       to: {
@@ -88,7 +82,7 @@ module.exports = {
       // 铁律7:domain+application 无环(implementations 的受戒缝不在范围)
       name: 'no-cycles-core',
       comment:
-        'tool.service↔registry 动态 import 环为受戒缝(architecture.md),不在本规则范围',
+        'tool.service↔registry 动态 import 环为受戒缝(工具登记),不在本规则范围',
       severity: 'error',
       from: {
         path: '^src/server/modules/[^/]+/(domain|application)/',
@@ -101,7 +95,7 @@ module.exports = {
     },
   ],
   options: {
-    // 受戒缝:tool.service→registry 动态 import 的工具登记环不追踪(architecture.md)
+    // 受戒缝:tool.service→registry 动态 import 的工具登记环不追踪
     doNotFollow: {
       path: 'node_modules|modules/agent/implementations/tools/registry',
     },

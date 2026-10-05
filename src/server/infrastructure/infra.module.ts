@@ -18,7 +18,7 @@ import { HttpExceptionFilter } from '../filters/http-exception.filter';
 import { AuthGuard } from '../guards/auth.guard';
 
 // 基础设施模块（全局）：跨 BC 端口绑定 + 全局 filter/guard;声明序即 onModuleInit 序(DB 最先,关停池最后)。
-// 对外只导出 port token——具体类不出模块(绕 port 即违 architecture.md 铁律 2)。
+// 对外只导出 port token——具体类不出模块,上层一律经 port 消费。
 @Global()
 @Module({
   providers: [
