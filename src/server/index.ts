@@ -1,9 +1,9 @@
+import './load-env';
 import './tracing';
 import { isProd } from '@/server/utils/env';
 import bodyParser from 'body-parser';
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
-import dotenv from 'dotenv';
 import express, { Express } from 'express';
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
@@ -17,19 +17,11 @@ import { AppModule } from './app.module';
 import errorHandler from './middleware/errorHandler';
 import logger from './utils/logger';
 import { TerminalServer } from '@/server/terminal/terminal.server';
-import { SsrMountService } from '@/server/middleware/ssr-mount.service';
 import { shutdownTracing } from './tracing';
 
 logger.info(
   `Starting with environment: ${isProd ? 'production' : 'development'}`,
 );
-
-dotenv.config({
-  path: isProd
-    ? path.join(process.cwd(), '.env')
-    : path.join(process.cwd(), '.env.development'),
-  override: true,
-});
 
 // typeorm-transactional 原型补丁——须先于任何 DataSource 建立与事务执行。
 initializeTransactionalContext();
@@ -39,8 +31,8 @@ export interface BootedApp {
   nestApp: INestApplication;
 }
 
-// Nest 即根应用：全部路由经 globalPrefix 落 /api，auth 透传/SSR 等原组合根挂载
-// 分别收编为 AuthProxyController（/api/auth/*）与 SsrMountService（post-init catch-all）。
+// Nest 即根应用：全部路由经 globalPrefix 落 /api，auth 透传收编为 AuthProxyController
+// （/api/auth/*）；SSR catch-all 由 SsrMountHook 在 bootstrap 钩子自挂（见 infra.module）。
 export const createServer = async (): Promise<BootedApp> => {
   const nestApp = await NestFactory.create(AppModule, new ExpressAdapter(), {
     logger: false,
@@ -57,8 +49,7 @@ export const createServer = async (): Promise<BootedApp> => {
 
   await nestApp.init();
 
-  // post-init（注册序在全部 /api 路由之后）：SSR catch-all + 兜底 error middleware。
-  await nestApp.get(SsrMountService, { strict: false }).mount(app);
+  // 兜底 error middleware：SSR 钩子在 init 内已挂完，这里收尾必须垫底。
   app.use(errorHandler);
 
   return { app, nestApp };

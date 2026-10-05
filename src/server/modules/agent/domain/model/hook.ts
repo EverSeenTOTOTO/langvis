@@ -1,5 +1,6 @@
-import type { AgentRunContext } from '../port/agent-run-context.port';
+import type { LlmMessage } from '@/shared/types/entities';
 import type { RunEvent } from '@/shared/types/events';
+import type { RunConfigVO } from './run-config.vo';
 
 export type HookPhase =
   | 'pre-llm'
@@ -27,10 +28,21 @@ export class ContinueTick extends LoopSignal {
   }
 }
 
+/** hook 上下文窄视图(AgentRunContext 结构化兼容)——断与 run 上下文的类型环。 */
+export interface HookContext {
+  readonly runId: string;
+  readonly messages: LlmMessage[];
+  readonly config: RunConfigVO;
+  readonly pendingActions?: readonly {
+    tool: string;
+    input: Record<string, unknown>;
+  }[];
+}
+
 export interface Hook {
   readonly id: string;
   readonly phase: HookPhase;
-  apply: (ctx: AgentRunContext) => AsyncGenerator<RunEvent, void>;
+  apply: (ctx: HookContext) => AsyncGenerator<RunEvent, void>;
 }
 
 export class HookPlan {

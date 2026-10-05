@@ -3,7 +3,7 @@ import { Express, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
-import { AuthService } from '@/server/modules/user/infrastructure/auth.service';
+import type { AuthPort } from '@/server/modules/user/domain/port/auth.port';
 import { isEmpty } from 'lodash-es';
 
 const configFile = path.join(process.cwd(), `config/vite.common.ts`);
@@ -18,7 +18,7 @@ const serverEntry = path.join(
 
 // SSR bundle 与 server bundle 模块态隔离——session 在此处（server bundle）进程内解析，
 // 经 RenderContext.user 传给 SSR 入口，避免其经 HTTP 自往返取 /api/auth/get-session。
-async function resolveUser(req: Request, authService: AuthService) {
+async function resolveUser(req: Request, authService: AuthPort) {
   if (isEmpty(req.cookies)) return null;
   return authService.getUser(req.headers.cookie ?? '').catch(e => {
     req.log.error(e);
@@ -47,7 +47,7 @@ function rejectProbe(req: Request, res: Response) {
 }
 
 /** SSR catch-all 挂载（must be last）。dev 起 vite middlewareMode，prod 预载 render。 */
-export const mountSsr = async (app: Express, authService: AuthService) => {
+export const mountSsr = async (app: Express, authService: AuthPort) => {
   if (!isProd) {
     const vite = await createViteServer({
       configFile: configFile,

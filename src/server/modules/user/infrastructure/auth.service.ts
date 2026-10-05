@@ -3,7 +3,7 @@ import { betterAuth } from 'better-auth';
 import { DatabaseService } from '@/server/infrastructure/database/database.service';
 import { Inject } from '@nestjs/common';
 import type { AuthPort } from '@/server/modules/user/domain/port/auth.port';
-import { TraceContext } from '@/server/trace-context';
+import { TraceContext } from '@/server/utils/trace-context';
 
 export class AuthService implements AuthPort {
   private auth: ReturnType<typeof betterAuth> | null = null;

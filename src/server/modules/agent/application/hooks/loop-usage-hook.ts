@@ -1,9 +1,10 @@
 import { Inject } from '@nestjs/common';
-import type { AgentRunContext } from '@/server/modules/agent/domain/port/agent-run-context.port';
+import type { HookContext } from '@/server/modules/agent/domain/model/hook';
 import type { Hook, HookPhase } from '@/server/modules/agent/domain/model/hook';
 import type { RunEvent } from '@/shared/types/events';
 import { estimateTokens } from '@/server/utils/estimateTokens';
-import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
+import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
 import Logger from '@/server/utils/logger';
 
 export class LoopUsageHook implements Hook {
@@ -12,11 +13,11 @@ export class LoopUsageHook implements Hook {
   private readonly logger = Logger.child({ source: 'LoopUsageHook' });
 
   constructor(
-    @Inject(ModelRegistryService)
-    private readonly modelRegistry: ModelRegistryService,
+    @Inject(MODEL_REGISTRY_PORT)
+    private readonly modelRegistry: ModelRegistryPort,
   ) {}
 
-  async *apply(ctx: AgentRunContext): AsyncGenerator<RunEvent, void> {
+  async *apply(ctx: HookContext): AsyncGenerator<RunEvent, void> {
     const used = estimateTokens(ctx.messages);
     const total = this.modelRegistry.resolveContextSize(
       ctx.config.runtimeConfig,

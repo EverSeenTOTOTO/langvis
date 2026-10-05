@@ -8,8 +8,9 @@ import { SNAPSHOT_PROMPT } from '@/server/shared/context';
 import { fold } from '@/server/shared/compaction';
 import { estimateTokens } from '@/server/utils/estimateTokens';
 import { LLM_PORT } from '@/server/infrastructure/llm/llm.tokens';
-import type { LlmPort } from '@/server/infrastructure/llm/llm.port';
-import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
+import type { LlmPort } from '@/server/shared/llm.port';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
+import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
 import Logger from '@/server/utils/logger';
 import { isPinnedObservation } from '@/server/modules/agent/domain/offload/pin';
 import type { LlmMessage } from '@/shared/types/entities';
@@ -21,8 +22,8 @@ export class RunFoldStage implements ContextStage {
   private readonly logger = Logger.child({ source: 'RunFoldStage' });
 
   constructor(
-    @Inject(ModelRegistryService)
-    private readonly modelRegistry: ModelRegistryService,
+    @Inject(MODEL_REGISTRY_PORT)
+    private readonly modelRegistry: ModelRegistryPort,
     @Inject(LLM_PORT) private readonly llm: LlmPort,
   ) {}
 

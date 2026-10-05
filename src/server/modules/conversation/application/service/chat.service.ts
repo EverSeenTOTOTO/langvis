@@ -6,7 +6,8 @@ import type {
 } from '@/shared/types/entities';
 import type { RunStatus } from '@/shared/types/agent';
 import { Role } from '@/shared/entities/Message';
-import { WorkspaceService } from '@/server/infrastructure/workspace/workspace.service';
+import type { WorkspacePort } from '@/server/infrastructure/workspace/workspace.port';
+import { WORKSPACE_PORT } from '@/server/infrastructure/workspace/workspace.port';
 import {
   MESSAGE_REPOSITORY,
   CONVERSATION_REPOSITORY,
@@ -15,7 +16,7 @@ import type { MessageRepositoryPort } from '../../domain/port/message.repository
 import { projectRun } from './run-projection';
 import type { ConversationRepositoryPort } from '../../domain/port/conversation.repository.port';
 import { AGENT_RUN_REPOSITORY } from '@/server/modules/agent/agent.di-tokens';
-import type { AgentRunRepositoryPort } from '@/server/modules/agent/domain/port/agent-run.repository.port';
+import type { AgentRunRepositoryPort } from '@/server/modules/agent/contracts';
 import {
   TRANSACTION_PORT,
   type TransactionPort,
@@ -27,7 +28,7 @@ import {
 import {
   configSchema,
   type ConversationConfig,
-} from '@/server/modules/conversation/domain/config';
+} from '@/server/modules/conversation/contracts';
 import { parse } from '@/server/utils/schemaValidator';
 import { ConversationNotFoundError } from '../../domain/errors';
 import { Inject } from '@nestjs/common';
@@ -45,8 +46,8 @@ export class ChatService {
     private agentRunRepo: AgentRunRepositoryPort,
     @Inject(TRANSACTION_PORT)
     private readonly tx: TransactionPort,
-    @Inject(WorkspaceService)
-    private workspaceService: WorkspaceService,
+    @Inject(WORKSPACE_PORT)
+    private workspaceService: WorkspacePort,
   ) {}
 
   async activate(params: {

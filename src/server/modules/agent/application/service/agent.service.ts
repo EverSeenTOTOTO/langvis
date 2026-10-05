@@ -3,7 +3,7 @@ import type { Tool } from '../../domain/model/tool.base';
 import { ToolSet } from '../../domain/model/tool-set.vo';
 import type { ToolMember } from '../../domain/model/tool-set.vo';
 import { RunConfigVO } from '../../domain/model/run-config.vo';
-import type { ConversationConfig } from '@/server/modules/conversation/domain/config';
+import type { ConversationConfig } from '@/server/modules/conversation/contracts';
 import { BASE_PROMPT } from './base-prompt';
 import { ToolService } from './tool.service';
 import { SkillService } from './skill.service';
@@ -12,7 +12,7 @@ import {
   formatToolsToMarkdown,
   formatToolRoster,
   formatSkillRoster,
-} from '@/server/utils/formatTools';
+} from '@/server/modules/agent/application/service/format-tools';
 
 export class AgentService implements OnApplicationBootstrap {
   private readonly inlineTools = [

@@ -1,10 +1,7 @@
 import { ToolIds } from '@/shared/constants';
 import { Role } from '@/shared/entities/Message';
-import { stripThinking } from '@/server/utils/llm-text';
-import type {
-  AgentRunContext,
-  ParsedAction,
-} from '@/server/modules/agent/domain/port/agent-run-context.port';
+import { stripThinking } from '@/server/modules/agent/domain/model/llm-text';
+import type { ParsedAction } from '@/server/modules/agent/domain/port/agent-run-context.port';
 import type { LlmMessage } from '@/shared/types/entities';
 import type { RunEvent } from '@/shared/types/events';
 
@@ -131,7 +128,7 @@ export function serializeAction(action: {
 
 /** 复刻 response_user 工具的可观测效果：yield text_chunk + append 一条 response_user ReAct XML。 */
 export async function* responseUser(
-  ctx: AgentRunContext,
+  ctx: { messages: LlmMessage[] },
   message: string,
 ): AsyncGenerator<RunEvent, void> {
   yield { type: 'text_chunk', content: message };

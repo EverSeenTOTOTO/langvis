@@ -8,7 +8,7 @@ import type {
   EnrichedEvent,
 } from '@/shared/types/events';
 import type { Message } from '@/shared/types/entities';
-import type { ConversationConfig } from '@/server/modules/conversation/domain/config';
+import type { ContextConfig } from './fragment';
 
 export type ContextPhase =
   | 'activated'
@@ -26,7 +26,8 @@ export interface RunTarget {
   messages: LlmMessage[];
   /** seed 边界：[0,base) 为前缀，[base,len) 为 loop 动作。 */
   base: number;
-  runtimeConfig: ConversationConfig;
+  /** 会话运行时配置的窄视图(结构化兼容各 BC 的完整 config,框架只关心 context 节)。 */
+  runtimeConfig: { context?: ContextConfig; model?: { modelId?: string } };
   /** 工作目录（桩化落盘相对根）。 */
   workDir: string;
   /** 大内容落盘端口（trim 桩化用），结构兼容 CachePort。 */
@@ -56,7 +57,8 @@ export interface ConvTarget {
   conversationId: string;
   /** 会话消息（持久），stage 原地修改并自行落库。 */
   messages: Message[];
-  runtimeConfig: ConversationConfig;
+  /** 会话运行时配置的窄视图(结构化兼容各 BC 的完整 config,框架只关心 context 节)。 */
+  runtimeConfig: { context?: ContextConfig; model?: { modelId?: string } };
   /** 本 run 的累积事件流（turn-end 烘过程摘要用）。 */
   getRunEvents(messageId: string): readonly EnrichedEvent[] | undefined;
   /** turn-end 透传；其余相位 undefined。 */
@@ -116,7 +118,8 @@ export async function* convStages(
   ctx: {
     conversationId: string;
     messages: Message[];
-    runtimeConfig: ConversationConfig;
+    /** 会话运行时配置的窄视图(结构化兼容各 BC 的完整 config,框架只关心 context 节)。 */
+    runtimeConfig: { context?: ContextConfig; model?: { modelId?: string } };
     stages: StagePlan;
     getRunEvents(messageId: string): readonly EnrichedEvent[] | undefined;
   },

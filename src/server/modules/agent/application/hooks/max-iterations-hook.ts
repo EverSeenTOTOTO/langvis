@@ -1,4 +1,4 @@
-import type { AgentRunContext } from '@/server/modules/agent/domain/port/agent-run-context.port';
+import type { HookContext } from '@/server/modules/agent/domain/model/hook';
 import {
   StopLoop,
   type Hook,
@@ -6,7 +6,7 @@ import {
 } from '@/server/modules/agent/domain/model/hook';
 import type { RunEvent } from '@/shared/types/events';
 import Logger from '@/server/utils/logger';
-import { responseUser } from '../service/react-message';
+import { responseUser } from '@/server/modules/agent/domain/model/react-message';
 
 const ITER_CAP_MESSAGE =
   'This turn reached its iteration limit without finishing. Stopping here — please continue in a new turn if needed.';
@@ -18,7 +18,7 @@ export class MaxIterationsHook implements Hook {
   private readonly logger = Logger.child({ source: 'MaxIterationsHook' });
   private ticks = 0;
 
-  async *apply(ctx: AgentRunContext): AsyncGenerator<RunEvent, void> {
+  async *apply(ctx: HookContext): AsyncGenerator<RunEvent, void> {
     const guard = ctx.config.runtimeConfig.guard;
     if (!guard)
       return this.logger.debug(`skip (run ${ctx.runId}): guard config off`);

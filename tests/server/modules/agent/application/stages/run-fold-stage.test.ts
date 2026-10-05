@@ -6,7 +6,7 @@ import type { AgentRunContext } from '@/server/modules/agent/domain/port/agent-r
 import type { LlmProvider } from '@/server/infrastructure/llm/llm.provider';
 import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
 import type { LlmMessage } from '@/shared/types/entities';
-import { serializeAction } from '@/server/modules/agent/application/service/react-message';
+import { serializeAction } from '@/server/modules/agent/domain/model/react-message';
 
 const COMPACTION = { threshold: 0.8, windowSize: 10, keepRecent: 4 };
 

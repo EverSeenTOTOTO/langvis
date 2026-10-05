@@ -6,7 +6,7 @@ import {
   PARSE_ERROR_OBSERVATION_PREFIX,
   parseResponse,
   ReActStreamSplitter,
-} from './react-message';
+} from '@/server/modules/agent/domain/model/react-message';
 import type {
   AgentRunContext,
   ParsedAction,
@@ -20,7 +20,7 @@ import {
 } from '@/server/modules/agent/domain/model/hook';
 import { runStagePlan, type ContextPhase } from '@/server/shared/context';
 import Logger from '@/server/utils/logger';
-import { traceGen } from '@/server/otel';
+import { traceGen } from '@/server/utils/otel';
 
 const logger = Logger.child({ source: 'ReactLoop' });
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatToolsToMarkdown } from '@/server/utils/formatTools';
+import { formatToolsToMarkdown } from '@/server/modules/agent/application/service/format-tools';
 import type { Tool } from '@/server/modules/agent/domain/model/tool.base';
 
 /** formatToolsToMarkdown 只读 .id 与 .config.{description,inputSchema,outputSchema}，故用最小桩。 */

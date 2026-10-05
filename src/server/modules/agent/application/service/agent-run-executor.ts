@@ -7,7 +7,7 @@ import type {
   ToolExecutor,
   ToolRunResult,
 } from '@/server/modules/agent/domain/port/agent-run-context.port';
-import type { AgentRunRepositoryPort } from '@/server/modules/agent/domain/port/agent-run.repository.port';
+import type { AgentRunRepositoryPort } from '@/server/modules/agent/contracts';
 import type { CachePort } from '@/server/modules/agent/domain/port/cache.port';
 import {
   AgentRunConcurrentModificationError,
@@ -15,24 +15,24 @@ import {
 } from '@/server/modules/agent/domain/errors';
 import type { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import type { ToolSet } from '@/server/modules/agent/domain/model/tool-set.vo';
-import type { LlmPort } from '@/server/infrastructure/llm/llm.port';
+import type { LlmPort } from '@/server/shared/llm.port';
 import { LLM_PORT } from '@/server/infrastructure/llm/llm.tokens';
 import { generateId, formatToday } from '@/shared/utils';
-import { TraceContext } from '@/server/trace-context';
+import { TraceContext } from '@/server/utils/trace-context';
 import type { LlmMessage } from '@/shared/types/entities';
-import type { ConversationConfig } from '@/server/modules/conversation/domain/config';
+import type { ConversationConfig } from '@/server/modules/conversation/contracts';
 import { HookPlan } from '@/server/modules/agent/domain/model/hook';
 import { StagePlan, type ContextStage } from '@/server/shared/context';
 import { HOOK_TYPES } from '@/server/modules/agent/application/hooks/registry';
 import { STAGE_TYPES } from '@/server/modules/agent/application/stages';
 import { AgentService } from './agent.service';
-import { restoreReactMessage } from './react-message';
+import { restoreReactMessage } from '@/server/modules/agent/domain/model/react-message';
 import { runReactLoop } from './react-loop';
 import { ToolLatencyTracker } from './tool-latency-tracker';
 import { BackgroundTaskRegistry } from './background-task-registry';
 import { Role } from '@/shared/entities/Message';
 import Logger from '@/server/utils/logger';
-import { traceGen } from '@/server/otel';
+import { traceGen } from '@/server/utils/otel';
 import { SpanStatusCode } from '@opentelemetry/api';
 import chalk from 'chalk';
 import {
@@ -43,7 +43,7 @@ import {
 import type { AuthorizationPort } from '@/server/modules/agent/domain/port/authorization.port';
 import { Inject } from '@nestjs/common';
 import type { EnrichedEvent, RunEvent } from '@/shared/types/events';
-import { classifyError } from '@/server/utils/error-code';
+import { classifyError } from '@/server/modules/agent/domain/errors/error-code';
 
 /** 终态乐观锁提交的最大重试次数。commit 每次重读最新版本，重试几乎必然成功。 */
 const FINALIZE_MAX_RETRIES = 2;

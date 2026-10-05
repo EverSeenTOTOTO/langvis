@@ -1,5 +1,5 @@
 import { ToolIds } from '@/shared/constants';
-import type { AgentRunContext } from '@/server/modules/agent/domain/port/agent-run-context.port';
+import type { HookContext } from '@/server/modules/agent/domain/model/hook';
 import {
   StopLoop,
   type Hook,
@@ -7,7 +7,7 @@ import {
 } from '@/server/modules/agent/domain/model/hook';
 import type { RunEvent } from '@/shared/types/events';
 import Logger from '@/server/utils/logger';
-import { responseUser } from '../service/react-message';
+import { responseUser } from '@/server/modules/agent/domain/model/react-message';
 
 const STUCK_MESSAGE =
   'I seem to be stuck repeating the same step without making progress. Stopping here — please rephrase or give me more to go on.';
@@ -21,7 +21,7 @@ export class StuckHook implements Hook {
   private readonly seen = new Set<string>();
   private streak = 0;
 
-  async *apply(ctx: AgentRunContext): AsyncGenerator<RunEvent, void> {
+  async *apply(ctx: HookContext): AsyncGenerator<RunEvent, void> {
     const guard = ctx.config.runtimeConfig.guard;
     if (!guard)
       return this.logger.debug(`skip (run ${ctx.runId}): guard config off`);

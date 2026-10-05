@@ -1,5 +1,3 @@
-import dotenv from 'dotenv';
-import nodePath from 'node:path';
 import { diag, DiagConsoleLogger, DiagLogLevel } from '@opentelemetry/api';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { PgInstrumentation } from '@opentelemetry/instrumentation-pg';
@@ -10,25 +8,13 @@ import { WinstonInstrumentation } from '@opentelemetry/instrumentation-winston';
 import { RuntimeNodeInstrumentation } from '@opentelemetry/instrumentation-runtime-node';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { resourceFromAttributes } from '@opentelemetry/resources';
-
-// 必须先于 initTracing()——OTLP endpoint/headers 来自 .env，而 index.ts 的 dotenv.config()
-// 在模块体（所有 import 之后）才跑，此时 tracing 已 import 完。此处显式加载保 env 就位。
-dotenv.config({
-  path:
-    process.env.NODE_ENV === 'production'
-      ? nodePath.resolve(process.cwd(), '.env')
-      : nodePath.resolve(process.cwd(), '.env.development'),
-  override: true,
-});
-
-// AsyncLocalStorageContextManager 跨 await 传播 context（Node/Bun 通用，显式指定保一致）。
 import {
   ATTR_SERVICE_NAME,
   ATTR_SERVICE_VERSION,
 } from '@opentelemetry/semantic-conventions';
 
-// OTel SDK 启动——env 驱动，业务零耦合；无 endpoint 或测试环境跳过。index.ts 最前面 import
-// 本文件保插桩 require-hook 先于业务 import（Node ESM→CJS interop 保留 require 链）。
+// OTLP env 已由 load-env（index.ts 第一 import）就位；本文件排在 load-env 之后、
+// 其余业务 import 之前——插桩 require-hook 先于业务模块加载（Node ESM→CJS interop 保留 require 链）。
 let started: NodeSDK | undefined;
 
 function initTracing(): void {

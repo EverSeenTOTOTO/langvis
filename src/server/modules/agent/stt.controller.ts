@@ -1,5 +1,5 @@
 import { Body, Controller, Inject, Post } from '@nestjs/common';
-import type { LlmPort } from '@/server/infrastructure/llm/llm.port';
+import type { LlmPort } from '@/server/shared/llm.port';
 import { LLM_PORT } from '@/server/infrastructure/llm/llm.tokens';
 import type {
   SpeechToTextRequestDto,

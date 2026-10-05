@@ -5,8 +5,10 @@ import path from 'node:path';
 import { Inject, Injectable, type OnApplicationShutdown } from '@nestjs/common';
 import { WebSocketServer, type WebSocket } from 'ws';
 import pty, { type IPty } from '@lydell/node-pty';
-import { AuthService } from '@/server/modules/user/infrastructure/auth.service';
-import { WorkspaceService } from '@/server/infrastructure/workspace/workspace.service';
+import type { AuthPort } from '@/server/modules/user/domain/port/auth.port';
+import { AUTH_PORT } from '@/server/modules/user/user.di-tokens';
+import type { WorkspacePort } from '@/server/infrastructure/workspace/workspace.port';
+import { WORKSPACE_PORT } from '@/server/infrastructure/workspace/workspace.port';
 import Logger from '@/server/utils/logger';
 
 const logger = Logger.child({ source: 'TerminalServer' });
@@ -81,10 +83,10 @@ export class TerminalServer implements OnApplicationShutdown {
   private readonly sessions = new Map<WebSocket, IPty>();
 
   constructor(
-    @Inject(AuthService)
-    private readonly authService: AuthService,
-    @Inject(WorkspaceService)
-    private readonly workspaceService: WorkspaceService,
+    @Inject(AUTH_PORT)
+    private readonly authService: AuthPort,
+    @Inject(WORKSPACE_PORT)
+    private readonly workspaceService: WorkspacePort,
   ) {}
 
   attach(server: {

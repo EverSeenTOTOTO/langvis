@@ -6,6 +6,7 @@ import { SttController } from './stt.controller';
 import { AgentRunHandler } from './application/event/agent-run.handler';
 import { ConversationDisposedHandler } from './application/event/conversation-disposed.handler';
 import { CancelRunHandler } from './application/event/cancel-run.handler';
+import { AGENT_PROMPT_PORT, AGENT_TOOL_CATALOG_PORT } from './agent.di-tokens';
 import { AgentRunExecutor } from './application/service/agent-run-executor';
 import { BackgroundTaskRegistry } from './application/service/background-task-registry';
 import { AgentService } from './application/service/agent.service';
@@ -25,7 +26,7 @@ import { AgentRunRepository } from './infrastructure/persistence/agent-run.repos
 import { CacheProvider } from './infrastructure/cache.provider';
 import { AuthorizationProvider } from './infrastructure/authorization.provider';
 import { DatabaseService } from '@/server/infrastructure/database/database.service';
-import { WorkspaceService } from '@/server/infrastructure/workspace/workspace.service';
+import { WORKSPACE_PORT } from '@/server/infrastructure/workspace/workspace.port';
 
 // 工具构造依赖接线表（createTool 经 useFactory 定参注入，esbuild 无 paramtypes 故显式）
 const TOOL_DEPS: Partial<Record<string, InjectionToken[]>> = {
@@ -34,9 +35,9 @@ const TOOL_DEPS: Partial<Record<string, InjectionToken[]>> = {
   [ToolIds.SKILL_CALL]: [SkillService],
   [ToolIds.LIST_TOOLS]: [ToolService, SkillService],
   [ToolIds.DOCUMENT_SEARCH]: [DatabaseService, ToolService],
-  [ToolIds.DOCUMENT_STORE]: [DatabaseService, WorkspaceService, ToolService],
-  [ToolIds.FILE_EDIT]: [WorkspaceService, ToolService],
-  [ToolIds.DOCUMENT_METADATA_EXTRACT]: [WorkspaceService],
+  [ToolIds.DOCUMENT_STORE]: [DatabaseService, WORKSPACE_PORT, ToolService],
+  [ToolIds.FILE_EDIT]: [WORKSPACE_PORT, ToolService],
+  [ToolIds.DOCUMENT_METADATA_EXTRACT]: [WORKSPACE_PORT],
 };
 
 @Module({
@@ -78,7 +79,14 @@ const TOOL_DEPS: Partial<Record<string, InjectionToken[]>> = {
     AgentRunHandler,
     CancelRunHandler,
     ConversationDisposedHandler,
+    { provide: AGENT_PROMPT_PORT, useExisting: AgentService },
+    { provide: AGENT_TOOL_CATALOG_PORT, useExisting: ToolService },
   ],
-  exports: [AGENT_RUN_REPOSITORY, ToolService, SkillService, AgentService],
+  exports: [
+    AGENT_RUN_REPOSITORY,
+    AGENT_PROMPT_PORT,
+    AGENT_TOOL_CATALOG_PORT,
+    SkillService,
+  ],
 })
 export class AgentModule {}

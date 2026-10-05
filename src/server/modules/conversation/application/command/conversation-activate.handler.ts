@@ -2,18 +2,19 @@ import { Inject } from '@nestjs/common';
 import { CommandHandler } from '@nestjs/cqrs';
 import { ChatService } from '../service/chat.service';
 import { SessionManager } from '../service/session-manager';
-import { AgentService } from '@/server/modules/agent/application/service/agent.service';
+import type { AgentPromptPort } from '@/server/modules/agent/agent.di-tokens';
+import { AGENT_PROMPT_PORT } from '@/server/modules/agent/agent.di-tokens';
 import { ConversationActivateCommand } from '../../contracts';
 import { convStages } from '@/server/shared/context';
-import { TraceContext } from '@/server/trace-context';
+import { TraceContext } from '@/server/utils/trace-context';
 
 @CommandHandler(ConversationActivateCommand)
 export class ConversationActivateHandler {
   constructor(
     @Inject(ChatService)
     private chatService: ChatService,
-    @Inject(AgentService)
-    private readonly agentService: AgentService,
+    @Inject(AGENT_PROMPT_PORT)
+    private readonly agentService: AgentPromptPort,
     @Inject(SessionManager)
     private readonly sessionManager: SessionManager,
   ) {}

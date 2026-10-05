@@ -10,7 +10,8 @@ import type { ToolCallContext } from '@/server/modules/agent/domain/port/tool-ca
 import type { RunEvent } from '@/shared/types/events';
 import { ToolService } from '@/server/modules/agent/application/service/tool.service';
 import { DatabaseService } from '@/server/infrastructure/database/database.service';
-import { WorkspaceService } from '@/server/infrastructure/workspace/workspace.service';
+import type { WorkspacePort } from '@/server/infrastructure/workspace/workspace.port';
+import { WORKSPACE_PORT } from '@/server/infrastructure/workspace/workspace.port';
 import type { DocumentStoreInput, DocumentStoreOutput } from './config';
 import { config } from './config';
 
@@ -29,8 +30,8 @@ export default class DocumentStoreTool extends Tool<DocumentStoreOutput> {
 
   constructor(
     @Inject(DatabaseService) private readonly db: DatabaseService,
-    @Inject(WorkspaceService)
-    private readonly workspace: WorkspaceService,
+    @Inject(WORKSPACE_PORT)
+    private readonly workspace: WorkspacePort,
     @Inject(ToolService) private readonly toolService: ToolService,
   ) {
     super();

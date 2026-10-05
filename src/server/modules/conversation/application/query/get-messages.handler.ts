@@ -3,7 +3,7 @@ import { QueryHandler } from '@nestjs/cqrs';
 import { MESSAGE_REPOSITORY } from '../../conversation.di-tokens';
 import type { MessageRepositoryPort } from '../../domain/port/message.repository.port';
 import { AGENT_RUN_REPOSITORY } from '@/server/modules/agent/agent.di-tokens';
-import type { AgentRunRepositoryPort } from '@/server/modules/agent/domain/port/agent-run.repository.port';
+import type { AgentRunRepositoryPort } from '@/server/modules/agent/contracts';
 import { Role } from '@/shared/entities/Message';
 import type { Message } from '@/shared/types/entities';
 import { RunViewCache } from '@/server/modules/conversation/application/service/run-view-cache';

@@ -1,7 +1,12 @@
 import type { RunStatus } from './agent';
 import type { ReActStep } from './render';
 import type { EnrichedEvent } from './events';
-import type { RunConfigVOProps } from '@/server/modules/agent/domain/model/run-config.vo';
+
+/** 持久化形态:tools + 已 parse 的 runtimeConfig(键结构见 config-fragment 体系)。 */
+export interface RunConfigSnapshot {
+  tools: string[];
+  runtimeConfig: Record<string, unknown>;
+}
 
 export enum Role {
   SYSTEM = 'system',
@@ -43,7 +48,7 @@ export type AgentRun = {
   status: RunStatus;
   /** 事实源 —— content/steps 由 projectRun 派生 */
   events: EnrichedEvent[] | null;
-  config: RunConfigVOProps | null;
+  config: RunConfigSnapshot | null;
   startedAt: Date;
   completedAt: Date | null;
 };

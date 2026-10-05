@@ -1,15 +1,5 @@
-import type { JSONSchemaType } from 'ajv';
-
-export interface ConfigFragment<K extends string = string, T = unknown> {
-  key: K;
-  schema: JSONSchemaType<unknown>;
-  _?: T;
-}
-
-export type ComposeConfig<
-  Fragments extends readonly ConfigFragment<string, unknown>[],
-> = {
-  [F in Fragments[number] as F extends ConfigFragment<infer K, unknown>
-    ? K
-    : never]?: F extends ConfigFragment<string, infer V> ? V : never;
-};
+// 契约本体在 shared/context(框架所有);此处 re-export 保 BC 内引用稳定。
+export type {
+  ConfigFragment,
+  ComposeConfig,
+} from '@/server/shared/context/config-fragment';

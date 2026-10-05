@@ -10,7 +10,8 @@ import {
   AUTHORIZATION_PORT,
   type AuthorizationPort,
 } from '@/server/modules/agent/domain/port/authorization.port';
-import { WorkspaceService } from '@/server/infrastructure/workspace/workspace.service';
+import type { WorkspacePort } from '@/server/infrastructure/workspace/workspace.port';
+import { WORKSPACE_PORT } from '@/server/infrastructure/workspace/workspace.port';
 import type { FileEditInput, FileEditOutput } from './config';
 
 @tool(ToolIds.FILE_EDIT)
@@ -20,7 +21,7 @@ export default class FileEditTool extends Tool<FileEditOutput> {
   protected readonly logger!: Logger;
 
   constructor(
-    @Inject(WorkspaceService) private workspaceService: WorkspaceService,
+    @Inject(WORKSPACE_PORT) private workspaceService: WorkspacePort,
     @Inject(AUTHORIZATION_PORT) private auth: AuthorizationPort,
   ) {
     super();

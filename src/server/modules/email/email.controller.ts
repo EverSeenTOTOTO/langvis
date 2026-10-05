@@ -14,7 +14,8 @@ import type { Request } from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { EmailService } from './application/service/email.service';
 import { CommandBus } from '@nestjs/cqrs';
-import { AuthService } from '@/server/modules/user/infrastructure/auth.service';
+import type { AuthPort } from '@/server/modules/user/user.di-tokens';
+import { AUTH_PORT } from '@/server/modules/user/user.di-tokens';
 import { ArchiveEmailCommand, ProcessInboundCommand } from './contracts';
 import { ListEmailsRequestDto } from '@/shared/dto/controller';
 import { DtoValidationPipe } from '@/server/pipes/dto-validation.pipe';
@@ -37,7 +38,7 @@ export class EmailController {
   constructor(
     @Inject(EmailService) private readonly emailService: EmailService,
     @Inject(CommandBus) private readonly commandBus: CommandBus,
-    @Inject(AuthService) private readonly authService: AuthService,
+    @Inject(AUTH_PORT) private readonly authService: AuthPort,
   ) {}
 
   @Get()

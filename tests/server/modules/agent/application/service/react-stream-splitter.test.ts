@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ReActStreamSplitter } from '@/server/modules/agent/application/service/react-message';
+import { ReActStreamSplitter } from '@/server/modules/agent/domain/model/react-message';
 import type { RunEvent } from '@/shared/types/events';
 
 /** 按给定块大小把整段信封拆开喂入，聚合全部产出事件。 */

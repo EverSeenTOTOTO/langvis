@@ -1,7 +1,7 @@
 import { Inject } from '@nestjs/common';
 import { QueryHandler } from '@nestjs/cqrs';
 import { AGENT_RUN_REPOSITORY } from '@/server/modules/agent/agent.di-tokens';
-import type { AgentRunRepositoryPort } from '@/server/modules/agent/domain/port/agent-run.repository.port';
+import type { AgentRunRepositoryPort } from '@/server/modules/agent/contracts';
 import { SessionManager } from '../service/session-manager';
 import { RunViewCache } from '../service/run-view-cache';
 import { projectRun, type RunViewResult } from '../service/run-projection';

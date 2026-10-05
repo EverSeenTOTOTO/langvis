@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { promises as fs } from 'fs';
 import path from 'path';
-import { FileService, FileValidationError } from '@/server/modules/file';
+import {
+  FileService,
+  FileValidationError,
+} from '@/server/modules/file/file.service';
 
 describe('FileService', () => {
   let fileService: FileService;

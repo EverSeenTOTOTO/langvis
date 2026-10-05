@@ -7,8 +7,9 @@ import type {
   StageTarget,
   StageEvent,
 } from '@/server/shared/context';
-import { ToolService } from '@/server/modules/agent/application/service/tool.service';
-import type { Tool } from '@/server/modules/agent/domain/model/tool.base';
+import type { ToolCatalogPort } from '@/server/modules/agent/agent.di-tokens';
+import { AGENT_TOOL_CATALOG_PORT } from '@/server/modules/agent/agent.di-tokens';
+import type { Tool } from '@/server/modules/agent/agent.di-tokens';
 import { ToolIds } from '@/shared/constants';
 import Logger from '@/server/utils/logger';
 
@@ -22,8 +23,8 @@ export class BakeSummaryStage implements ContextStage {
   constructor(
     @Inject(MESSAGE_REPOSITORY)
     private readonly messageRepo: MessageRepositoryPort,
-    @Inject(ToolService)
-    private readonly toolService: ToolService,
+    @Inject(AGENT_TOOL_CATALOG_PORT)
+    private readonly toolService: ToolCatalogPort,
   ) {}
 
   async *apply(target: StageTarget): AsyncGenerator<StageEvent, void> {

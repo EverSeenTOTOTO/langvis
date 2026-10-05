@@ -5,7 +5,7 @@ import winston from 'winston';
 import 'winston-daily-rotate-file';
 import { trace as otelTrace } from '@opentelemetry/api';
 import { isProd } from './env';
-import { TraceContext } from '@/server/trace-context';
+import { TraceContext } from '@/server/utils/trace-context';
 
 export type Logger = winston.Logger;
 
@@ -96,8 +96,15 @@ const jsonFormat = printf(info => {
 
 const fileFormat = isProd ? jsonFormat : consoleFormat;
 
+// LOG_LEVEL 覆盖默认档（生产排障临时开 debug 不必改码；npm 级别词全收）
+const logLevel =
+  (process.env.LOG_LEVEL &&
+  Object.hasOwn(winston.config.npm.levels, process.env.LOG_LEVEL)
+    ? process.env.LOG_LEVEL
+    : undefined) ?? (isProd ? 'info' : 'debug');
+
 const logger = winston.createLogger({
-  level: isProd ? 'info' : 'debug',
+  level: logLevel,
   format: timestamp({
     format: 'YYYY-MM-DD HH:mm:ss',
   }),

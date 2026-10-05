@@ -4,7 +4,7 @@ import { Connection } from './connection';
 import { ActiveRun } from './active-run';
 import type { Message } from '@/shared/types/entities';
 import Logger from '@/server/utils/logger';
-import type { ConversationConfig } from '@/server/modules/conversation/domain/config';
+import type { ConversationConfig } from '@/server/modules/conversation/contracts';
 import type { ConversationContext } from '../../domain/model/conv-transform';
 import type { StagePlan } from '@/server/shared/context';
 

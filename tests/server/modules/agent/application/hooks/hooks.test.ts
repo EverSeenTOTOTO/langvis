@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { HOOK_TYPES } from '@/server/modules/agent/application/hooks';
+import { HOOK_TYPES } from '@/server/modules/agent/application/hooks/registry';
 import { LoopUsageHook } from '@/server/modules/agent/application/hooks/loop-usage-hook';
 import { CumulativeBudgetHook } from '@/server/modules/agent/application/hooks/cumulative-budget-hook';
 import { StuckHook } from '@/server/modules/agent/application/hooks/stuck-hook';

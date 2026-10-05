@@ -7,7 +7,8 @@ import { wrapUntrusted } from '@/shared/utils';
 import { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import type { ToolCallContext } from '@/server/modules/agent/domain/port/tool-call-context.port';
 import type { RunEvent } from '@/shared/types/events';
-import { WorkspaceService } from '@/server/infrastructure/workspace/workspace.service';
+import type { WorkspacePort } from '@/server/infrastructure/workspace/workspace.port';
+import { WORKSPACE_PORT } from '@/server/infrastructure/workspace/workspace.port';
 import { Prompt } from '@/server/shared/prompt';
 import type {
   DocumentMetadataExtractInput,
@@ -51,8 +52,8 @@ export default class DocumentMetadataExtractTool extends Tool<DocumentMetadataEx
   protected readonly logger!: Logger;
 
   constructor(
-    @Inject(WorkspaceService)
-    private readonly workspace: WorkspaceService,
+    @Inject(WORKSPACE_PORT)
+    private readonly workspace: WorkspacePort,
   ) {
     super();
   }

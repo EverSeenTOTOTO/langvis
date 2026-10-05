@@ -1,5 +1,5 @@
 import type { JSONSchemaType } from 'ajv';
-import type { ConfigFragment } from '@/server/modules/conversation/domain/config/config-fragment';
+import type { ConfigFragment } from './config-fragment';
 
 // 上下文管理统一配置（合并原 loop/history/offload）。分层阶梯内建于小节：
 // trim/microCompact 确定性 → runFold（run 域 LLM 折叠，默认开）→ convFold（会话域两层）。

@@ -71,3 +71,6 @@ export interface RunCompletedPayload {
   messageId: string;
   agentRunId: string;
 }
+
+// 跨 BC 公共类型(经此桥,外部不进 agent domain 内部)
+export type { AgentRunRepositoryPort } from './domain/port/agent-run.repository.port';

@@ -1,5 +1,5 @@
 import { FileController } from '@/server/modules/file/file.controller';
-import { FileService } from '@/server/modules/file';
+import { FileService } from '@/server/modules/file/file.service';
 import type { Request, Response } from 'express';
 import { promises as fs } from 'fs';
 import path from 'path';

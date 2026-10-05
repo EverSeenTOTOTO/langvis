@@ -3,7 +3,7 @@ import {
   AgentRunExecutor,
   type LaunchParams,
 } from '@/server/modules/agent/application/service/agent-run-executor';
-import { serializeAction } from '@/server/modules/agent/application/service/react-message';
+import { serializeAction } from '@/server/modules/agent/domain/model/react-message';
 import { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import { ToolSet } from '@/server/modules/agent/domain/model/tool-set.vo';
 import { RunConfigVO } from '@/server/modules/agent/domain/model/run-config.vo';
@@ -13,7 +13,7 @@ import type { Logger } from '@/server/utils/logger';
 import type { AgentRunRepositoryPort } from '@/server/modules/agent/domain/port/agent-run.repository.port';
 import type { CachePort } from '@/server/modules/agent/domain/port/cache.port';
 import type { AuthorizationPort } from '@/server/modules/agent/domain/port/authorization.port';
-import type { LlmPort } from '@/server/infrastructure/llm/llm.port';
+import type { LlmPort } from '@/server/shared/llm.port';
 import type { AgentService } from '@/server/modules/agent/application/service/agent.service';
 import type { EnrichedEvent, RunEvent } from '@/shared/types/events';
 import type { ToolConfig } from '@/shared/types';

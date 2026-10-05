@@ -6,12 +6,13 @@ import { ChatService } from './chat.service';
 import { ConversationSession } from './conversation-session';
 import { ConversationDisposed } from '../../contracts';
 import type { ConversationContext } from '../../domain/model/conv-transform';
-import type { ConversationConfig } from '@/server/modules/conversation/domain/config';
+import type { ConversationConfig } from '@/server/modules/conversation/contracts';
 import type { StagePlan } from '@/server/shared/context';
 import { CONTEXT_STAGES } from '../stages';
 import { computeContextUsage } from '../stages/usage-stage';
 import type { Message } from '@/shared/types/entities';
-import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
+import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
 import { Inject, OnApplicationShutdown } from '@nestjs/common';
 import Logger from '@/server/utils/logger';
 
@@ -32,8 +33,8 @@ export class SessionManager implements OnApplicationShutdown {
     private convService: ChatService,
     @Inject(EventBus)
     private eventBus: EventBus,
-    @Inject(ModelRegistryService)
-    private modelRegistry: ModelRegistryService,
+    @Inject(MODEL_REGISTRY_PORT)
+    private modelRegistry: ModelRegistryPort,
     @Inject(CONTEXT_STAGES)
     private readonly stagePlan: StagePlan,
   ) {}

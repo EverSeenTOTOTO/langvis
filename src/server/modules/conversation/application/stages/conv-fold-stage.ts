@@ -14,8 +14,9 @@ import {
 } from '@/server/modules/conversation/application/service/history-projection';
 import { fold } from '@/server/shared/compaction';
 import { LLM_PORT } from '@/server/infrastructure/llm/llm.tokens';
-import type { LlmPort } from '@/server/infrastructure/llm/llm.port';
-import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
+import type { LlmPort } from '@/server/shared/llm.port';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
+import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
 import { estimateTokens } from '@/server/utils/estimateTokens';
 import Logger from '@/server/utils/logger';
 
@@ -28,8 +29,8 @@ export class ConvFoldStage implements ContextStage {
   constructor(
     @Inject(MESSAGE_REPOSITORY)
     private readonly messageRepo: MessageRepositoryPort,
-    @Inject(ModelRegistryService)
-    private readonly modelRegistry: ModelRegistryService,
+    @Inject(MODEL_REGISTRY_PORT)
+    private readonly modelRegistry: ModelRegistryPort,
     @Inject(LLM_PORT) private readonly llm: LlmPort,
   ) {}
 

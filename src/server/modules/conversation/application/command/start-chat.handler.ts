@@ -6,8 +6,9 @@ import { StartChatCommand, TurnInitiated } from '../../contracts';
 import { projectToLlmMessages } from '../service/history-projection';
 import { convStages } from '@/server/shared/context';
 import { expandMentions } from '../service/file-mention';
-import { TraceContext } from '@/server/trace-context';
-import { WorkspaceService } from '@/server/infrastructure/workspace/workspace.service';
+import { TraceContext } from '@/server/utils/trace-context';
+import type { WorkspacePort } from '@/server/infrastructure/workspace/workspace.port';
+import { WORKSPACE_PORT } from '@/server/infrastructure/workspace/workspace.port';
 import Logger from '@/server/utils/logger';
 
 @CommandHandler(StartChatCommand)
@@ -21,8 +22,8 @@ export class StartChatHandler {
     private sessionManager: SessionManager,
     @Inject(EventBus)
     private eventBus: EventBus,
-    @Inject(WorkspaceService)
-    private workspace: WorkspaceService,
+    @Inject(WORKSPACE_PORT)
+    private workspace: WorkspacePort,
   ) {}
 
   async execute(command: StartChatCommand): Promise<{ assistantId: string }> {

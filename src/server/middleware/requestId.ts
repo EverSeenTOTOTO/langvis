@@ -1,10 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
 import { Inject, Injectable, NestMiddleware } from '@nestjs/common';
 import { generateId } from '@/shared/utils';
-import { AuthService } from '@/server/modules/user/infrastructure/auth.service';
+import type { AuthPort } from '@/server/modules/user/domain/port/auth.port';
+import { AUTH_PORT } from '@/server/modules/user/user.di-tokens';
 import Logger from '../utils/logger';
 import { isProd } from '../utils/env';
-import { TraceContext } from '@/server/trace-context';
+import { TraceContext } from '@/server/utils/trace-context';
 
 // prod 落日志的 header 白名单——剔除 cookie/authorization 等凭据；dev 保留全量便于调试。
 const SAFE_HEADERS = ['user-agent', 'content-type', 'accept', 'x-request-id'];
@@ -26,7 +27,7 @@ declare global {
 async function applyRequestContext(
   req: Request,
   res: Response,
-  authService: AuthService,
+  authService: AuthPort,
 ): Promise<string> {
   const existingID = req.id ?? req.headers['x-request-id'];
   const requestId = existingID ? (existingID as string) : generateId('req');
@@ -46,7 +47,7 @@ async function applyRequestContext(
 
 /** SSR 侧请求上下文中间件（post-init 路由不经 Nest middleware，单独套用）。 */
 export const ssrRequestContext =
-  (authService: AuthService) =>
+  (authService: AuthPort) =>
   async (req: Request, res: Response, next: NextFunction) => {
     const requestId = await applyRequestContext(req, res, authService);
     // server span / http 指标 / 日志 trace 关联均由 tracing.ts 的官方插桩接管
@@ -90,7 +91,7 @@ function accessLog(req: Request, res: Response, next: NextFunction): void {
 /** Nest 全局中间件：请求上下文 + 访问日志（覆盖全部 /api 路由，含 auth 透传）。 */
 @Injectable()
 export class RequestIdMiddleware implements NestMiddleware {
-  constructor(@Inject(AuthService) private readonly authService: AuthService) {}
+  constructor(@Inject(AUTH_PORT) private readonly authService: AuthPort) {}
 
   async use(req: Request, res: Response, next: NextFunction): Promise<void> {
     const requestId = await applyRequestContext(req, res, this.authService);

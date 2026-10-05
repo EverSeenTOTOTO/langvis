@@ -26,6 +26,7 @@ lint:
 	pnpm exec tsc --noEmit
 	pnpm exec eslint --fix .
 	pnpm exec prettier --log-level silent -w .
+	pnpm exec depcruise src --config .dependency-cruiser.cjs
 	@echo -e '\033[1;32mNo lint errors found.'
 
 .PHONY: clean
@@ -65,22 +66,22 @@ typecheck:
 	pnpm exec tsc --noEmit
 
 # 受控迁移——synchronize 已关闭，schema 变更走 migration 流程。
-# generate 产出的文件须手动在 src/server/libs/infrastructure/migrations/index.ts 注册。
+# generate 产出的文件须手动在 src/server/db-migrations/index.ts 注册。
 .PHONY: migration-generate
 migration-generate:
 	NODE_ENV=development pnpm exec tsx ./node_modules/typeorm/cli.js migration:generate \
-		src/server/libs/infrastructure/migrations/$(name) \
-		-d src/server/libs/infrastructure/datasource.ts
+		src/server/db-migrations/$(name) \
+		-d src/server/db-migrations/datasource.cli.ts
 
 .PHONY: migration-run
 migration-run:
 	NODE_ENV=development pnpm exec tsx ./node_modules/typeorm/cli.js migration:run \
-		-d src/server/libs/infrastructure/datasource.ts
+		-d src/server/db-migrations/datasource.cli.ts
 
 .PHONY: migration-revert
 migration-revert:
 	NODE_ENV=development pnpm exec tsx ./node_modules/typeorm/cli.js migration:revert \
-		-d src/server/libs/infrastructure/datasource.ts
+		-d src/server/db-migrations/datasource.cli.ts
 
 # e2e：boot 真 server + DB（SSE/SSR/auth 全链路），仅本机开发环境跑。
 .PHONY: test-e2e

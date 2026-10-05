@@ -1,2 +1,13 @@
+import type { Request, Response } from 'express';
+import type { Transport } from '@/shared/transport';
+import type { StreamFrame } from '@/shared/types/events';
+
 export const MESSAGE_REPOSITORY = Symbol('MESSAGE_REPOSITORY');
 export const CONVERSATION_REPOSITORY = Symbol('CONVERSATION_REPOSITORY');
+
+export type SseTransportFactory = (
+  req: Request,
+  res: Response,
+) => Transport<StreamFrame>;
+
+export const SSE_TRANSPORT_FACTORY = Symbol('SSE_TRANSPORT_FACTORY');

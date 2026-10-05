@@ -1,6 +1,7 @@
 import { Inject } from '@nestjs/common';
 import { CommandBus, CommandHandler, EventBus } from '@nestjs/cqrs';
-import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
+import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
 import type { Conversation } from '@/shared/types/entities';
 import { EmailService } from '../service/email.service';
 import { CreateConversationCommand } from '@/server/modules/conversation/contracts';
@@ -19,8 +20,8 @@ export class ArchiveEmailHandler {
     private readonly emailService: EmailService,
     @Inject(CommandBus)
     private readonly commandBus: CommandBus,
-    @Inject(ModelRegistryService)
-    private readonly modelRegistry: ModelRegistryService,
+    @Inject(MODEL_REGISTRY_PORT)
+    private readonly modelRegistry: ModelRegistryPort,
     @Inject(EventBus)
     private readonly eventBus: EventBus,
   ) {}

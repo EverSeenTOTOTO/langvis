@@ -1,6 +1,6 @@
 import type { APIError } from 'openai';
 import { abortableDelay } from '@/server/utils/abort';
-import type { LlmStreamChunk } from './llm.port';
+import type { LlmStreamChunk } from '@/server/shared/llm.port';
 
 // LLM 调用传输层重试：仅限「流式产出首个 delta 之前」的失败——已吐过内容就无法透明重放。
 // 指数退避 1s/2s/4s，全程尊重 abort signal。

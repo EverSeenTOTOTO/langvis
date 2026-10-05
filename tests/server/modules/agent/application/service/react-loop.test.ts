@@ -3,10 +3,11 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   parseResponse,
   serializeAction,
-} from '@/server/modules/agent/application/service/react-message';
+} from '@/server/modules/agent/domain/model/react-message';
 import { runReactLoop } from '@/server/modules/agent/application/service/react-loop';
 import { AgentRun } from '@/server/modules/agent/domain/model/agent-run.entity';
 import { RunConfigVO } from '@/server/modules/agent/domain/model/run-config.vo';
+import type { HookContext } from '@/server/modules/agent/domain/model/hook';
 import { HookPlan, type Hook } from '@/server/modules/agent/domain/model/hook';
 import { LoopUsageHook } from '@/server/modules/agent/application/hooks/loop-usage-hook';
 import { CumulativeBudgetHook } from '@/server/modules/agent/application/hooks/cumulative-budget-hook';
@@ -21,10 +22,7 @@ import { ToolSet } from '@/server/modules/agent/domain/model/tool-set.vo';
 import { ToolNotFoundError } from '@/server/modules/agent/domain/errors';
 import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
 import { ToolIds } from '@/shared/constants';
-import type {
-  LlmPort,
-  LlmStreamChunk,
-} from '@/server/infrastructure/llm/llm.port';
+import type { LlmPort, LlmStreamChunk } from '@/server/shared/llm.port';
 import type {
   AgentRunContext,
   ToolExecutor,
@@ -804,7 +802,7 @@ describe('runReactLoop', () => {
       const spyHook: Hook = {
         id: 'spy',
         phase: 'post-observation',
-        apply: async function* (_ctx: AgentRunContext) {
+        apply: async function* (_ctx: HookContext) {
           spyCalls++;
           return;
         },

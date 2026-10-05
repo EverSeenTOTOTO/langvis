@@ -1,7 +1,13 @@
 import type { AgentRun as AgentRunType } from '@/shared/types/entities';
 import type { RunStatus } from '@/shared/types/agent';
 import type { EnrichedEvent } from '@/shared/types/events';
-import type { RunConfigVOProps } from '@/server/modules/agent/domain/model/run-config.vo';
+
+/** 持久化形态:tools + 已 parse 的 runtimeConfig(键结构见 config-fragment 体系)。 */
+export interface RunConfigSnapshot {
+  tools: string[];
+  runtimeConfig: Record<string, unknown>;
+}
+
 import {
   BeforeInsert,
   Column,
@@ -35,7 +41,7 @@ export class AgentRunEntity implements AgentRunType {
   events!: EnrichedEvent[] | null;
 
   @Column({ type: 'jsonb', nullable: true })
-  config!: RunConfigVOProps | null;
+  config!: RunConfigSnapshot | null;
 
   @Column({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
   startedAt!: Date;

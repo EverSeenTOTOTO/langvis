@@ -13,7 +13,8 @@ import {
   estimateTokens,
   type ContextUsage,
 } from '@/server/utils/estimateTokens';
-import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
+import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
 import Logger from '@/server/utils/logger';
 
 /** 有效历史用量：最新压缩摘要 C + 其后 turn（与 compact-transform 同口径）。 */
@@ -36,8 +37,8 @@ export class UsageStage implements ContextStage {
   private readonly logger = Logger.child({ source: 'UsageStage' });
 
   constructor(
-    @Inject(ModelRegistryService)
-    private readonly modelRegistry: ModelRegistryService,
+    @Inject(MODEL_REGISTRY_PORT)
+    private readonly modelRegistry: ModelRegistryPort,
   ) {}
 
   async *apply(target: StageTarget): AsyncGenerator<StageEvent, void> {

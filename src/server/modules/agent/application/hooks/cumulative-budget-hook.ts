@@ -1,5 +1,5 @@
 import { ToolIds } from '@/shared/constants';
-import type { AgentRunContext } from '@/server/modules/agent/domain/port/agent-run-context.port';
+import type { HookContext } from '@/server/modules/agent/domain/model/hook';
 import {
   StopLoop,
   type Hook,
@@ -8,7 +8,7 @@ import {
 import type { RunEvent } from '@/shared/types/events';
 import { estimateTokens } from '@/server/utils/estimateTokens';
 import Logger from '@/server/utils/logger';
-import { responseUser } from '../service/react-message';
+import { responseUser } from '@/server/modules/agent/domain/model/react-message';
 
 const budgetMessage = (used: number, budget: number) =>
   `This turn exceeded its token budget (≈${used} / ${budget}). Stopping here — please rephrase or continue in a new turn.`;
@@ -20,7 +20,7 @@ export class CumulativeBudgetHook implements Hook {
   private readonly logger = Logger.child({ source: 'CumulativeBudgetHook' });
   private consumed = 0;
 
-  async *apply(ctx: AgentRunContext): AsyncGenerator<RunEvent, void> {
+  async *apply(ctx: HookContext): AsyncGenerator<RunEvent, void> {
     const guard = ctx.config.runtimeConfig.guard;
     if (!guard)
       return this.logger.debug(`skip (run ${ctx.runId}): guard config off`);

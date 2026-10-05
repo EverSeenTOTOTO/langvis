@@ -1,4 +1,4 @@
-import { WorkspaceService } from '@/server/infrastructure/workspace/workspace.service';
+import type { WorkspacePort } from '@/server/infrastructure/workspace/workspace.port';
 
 // @file 引用展开：user content 的 @path token → 文件内容注入（服务端模型，
 // 展开只能在后端）。注入进 ctx（LLM 上下文）不落库——user 消息保持原文。
@@ -22,7 +22,7 @@ export function extractMentions(content: string): string[] {
 export async function expandMentions(
   content: string,
   workDir: string,
-  workspace: WorkspaceService,
+  workspace: WorkspacePort,
 ): Promise<string | null> {
   const tokens = extractMentions(content);
   if (tokens.length === 0) return null;

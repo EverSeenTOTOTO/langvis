@@ -4,10 +4,10 @@ import type {
   ToolRunResult,
 } from '../port/agent-run-context.port';
 import type { ToolCallContext } from '../port/tool-call-context.port';
-import type { LlmPort } from '@/server/infrastructure/llm/llm.port';
+import type { LlmPort } from '@/server/shared/llm.port';
 import { Entity } from '@/server/shared/ddd';
 import type { Tool } from './tool.base';
-import { classifyError } from '@/server/utils/error-code';
+import { classifyError } from '@/server/modules/agent/domain/errors/error-code';
 
 /** ToolCall — 一次工具调用的完整业务流程（聚合内实体）。 */
 export class ToolCall extends Entity<string> {

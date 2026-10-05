@@ -9,8 +9,10 @@ import {
   Res,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { SSEServerTransport } from '@/server/modules/conversation/infrastructure/transport';
-import { AuthService } from '@/server/modules/user/infrastructure/auth.service';
+import type { SseTransportFactory } from './conversation.di-tokens';
+import { SSE_TRANSPORT_FACTORY } from './conversation.di-tokens';
+import type { AuthPort } from '@/server/modules/user/user.di-tokens';
+import { AUTH_PORT } from '@/server/modules/user/user.di-tokens';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import {
   CancelChatRequestDto,
@@ -29,10 +31,12 @@ export class ChatController {
   constructor(
     @Inject(CommandBus) private commandBus: CommandBus,
     @Inject(QueryBus) private queryBus: QueryBus,
-    @Inject(AuthService) private authService: AuthService,
+    @Inject(AUTH_PORT) private authService: AuthPort,
+    @Inject(SSE_TRANSPORT_FACTORY)
+    private readonly sseTransportFactory: SseTransportFactory,
   ) {}
 
-  // SSE 端点：transport 在此构造（该请求的组合根）经 command 入 session；
+  // SSE 端点：transport 经工厂 token 构造（实现归 infrastructure），经 command 入 session；
   // 自持 res，返回值语义不适用。
   @Get('activate/:conversationId')
   async activate(
@@ -45,7 +49,7 @@ export class ChatController {
       new ConversationActivateCommand(
         conversationId,
         userId,
-        new SSEServerTransport(req, res),
+        this.sseTransportFactory(req, res),
       ),
     );
     req.log.info('SSE session established', {

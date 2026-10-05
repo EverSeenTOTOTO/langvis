@@ -1,4 +1,4 @@
-import type { LlmStreamChunk } from '@/server/infrastructure/llm/llm.port';
+import type { LlmStreamChunk } from '@/server/shared/llm.port';
 import { describe, it, expect, vi, afterAll } from 'vitest';
 import {
   backoffDelayMs,

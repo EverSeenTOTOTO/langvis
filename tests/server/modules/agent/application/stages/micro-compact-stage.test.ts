@@ -5,7 +5,7 @@ import type { AgentRunContext } from '@/server/modules/agent/domain/port/agent-r
 import type { RunEvent } from '@/shared/types/events';
 import { RunConfigVO } from '@/server/modules/agent/domain/model/run-config.vo';
 import { MicroCompactStage } from '@/server/modules/agent/application/stages/micro-compact-stage';
-import { serializeAction } from '@/server/modules/agent/application/service/react-message';
+import { serializeAction } from '@/server/modules/agent/domain/model/react-message';
 import type { ContextConfig } from '@/server/shared/context';
 
 async function collect(

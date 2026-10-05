@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   parseResponse,
   restoreReactMessage,
-} from '@/server/modules/agent/application/service/react-message';
+} from '@/server/modules/agent/domain/model/react-message';
 import type { LlmMessage } from '@/shared/types/entities';
 import { AgentRunExecutor } from '@/server/modules/agent/application/service/agent-run-executor';
 import { RunConfigVO } from '@/server/modules/agent/domain/model/run-config.vo';

@@ -1,5 +1,8 @@
 import { FileController } from '@/server/modules/file/file.controller';
-import { FileService, FileValidationError } from '@/server/modules/file';
+import {
+  FileService,
+  FileValidationError,
+} from '@/server/modules/file/file.service';
 import type { Request, Response } from 'express';
 import { Readable } from 'stream';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';

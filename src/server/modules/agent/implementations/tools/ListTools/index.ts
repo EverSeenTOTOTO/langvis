@@ -10,7 +10,7 @@ import { SkillService } from '@/server/modules/agent/application/service/skill.s
 import {
   formatToolsToMarkdown,
   formatSkillsToMarkdown,
-} from '@/server/utils/formatTools';
+} from '@/server/modules/agent/application/service/format-tools';
 import { retrieveRelevantTools } from './retrieval';
 import type { ListToolsInput, ListToolsOutput } from './config';
 

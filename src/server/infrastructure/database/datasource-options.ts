@@ -11,10 +11,10 @@ import {
   entities,
   migrations as authMigrations,
 } from '@hedystia/better-auth-typeorm';
-import { appMigrations } from './migrations';
+import { appMigrations } from '@/server/db-migrations';
 
-// 共享 DataSource 配置——服务（database.service.ts）与 CLI（datasource.ts）同源。
-// synchronize 关闭：schema 变更走受控迁移（migrations + migrationsRun）。
+// 共享 DataSource 配置——服务运行时（database.service.ts）与迁移 CLI
+// （db-migrations/datasource.cli.ts）同源。synchronize 关闭：schema 变更走受控迁移。
 export function buildDataSourceOptions(): DataSourceOptions {
   return {
     type: 'postgres',

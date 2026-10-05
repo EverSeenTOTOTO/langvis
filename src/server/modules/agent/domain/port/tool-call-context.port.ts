@@ -1,5 +1,5 @@
-import type { LlmPort } from '@/server/infrastructure/llm/llm.port';
-import type { ConversationConfig } from '@/server/modules/conversation/domain/config';
+import type { LlmPort } from '@/server/shared/llm.port';
+import type { ConversationConfig } from '@/server/modules/conversation/contracts';
 import type { AuthorizationPort } from './authorization.port';
 import type { AgentRun } from '../model/agent-run.entity';
 

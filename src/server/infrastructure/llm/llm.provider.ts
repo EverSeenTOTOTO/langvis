@@ -6,20 +6,17 @@ import type {
   ChatCompletionMessageParam,
 } from 'openai/resources/chat/completions';
 import logger from '@/server/utils/logger';
-import { traceGen, traceSync } from '@/server/otel';
+import { traceGen, traceSync } from '@/server/utils/otel';
 import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
-import { stripThinking } from '@/server/utils/llm-text';
+import { stripThinking } from '@/server/modules/agent/domain/model/llm-text';
 import type { ModelDefinition, ModelType } from '@/shared/types/provider';
-import type {
-  LlmPort,
-  LlmStreamChunk,
-} from '@/server/infrastructure/llm/llm.port';
+import type { LlmPort, LlmStreamChunk } from '@/server/shared/llm.port';
 import type {
   TextToSpeechInput,
   TextToSpeechOutput,
   SpeechToTextInput,
   SpeechToTextOutput,
-} from '@/server/infrastructure/llm/llm.types';
+} from '@/server/shared/llm.types';
 import { Inject } from '@nestjs/common';
 import { Role, type LlmMessage, type Message } from '@/shared/types/entities';
 import {

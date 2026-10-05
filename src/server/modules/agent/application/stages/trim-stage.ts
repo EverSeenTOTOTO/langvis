@@ -6,7 +6,8 @@ import type {
   StageEvent,
 } from '@/server/shared/context';
 import { estimateTokens } from '@/server/utils/estimateTokens';
-import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
+import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
 import Logger from '@/server/utils/logger';
 import { classifyRecallParsed } from '@/server/modules/agent/domain/offload/offload-recall';
 import { isPinnedObservation } from '@/server/modules/agent/domain/offload/pin';
@@ -35,8 +36,8 @@ export class TrimStage implements ContextStage {
   private readonly logger = Logger.child({ source: 'TrimStage' });
 
   constructor(
-    @Inject(ModelRegistryService)
-    private readonly modelRegistry: ModelRegistryService,
+    @Inject(MODEL_REGISTRY_PORT)
+    private readonly modelRegistry: ModelRegistryPort,
   ) {}
 
   async *apply(target: StageTarget): AsyncGenerator<StageEvent, void> {

@@ -9,7 +9,7 @@ import { TrimStage } from '@/server/modules/agent/application/stages/trim-stage'
 import {
   parseResponse,
   serializeAction,
-} from '@/server/modules/agent/application/service/react-message';
+} from '@/server/modules/agent/domain/model/react-message';
 import type { ContextConfig } from '@/server/shared/context';
 
 // estimateTokens 用内容字符数代理（确定性、可控）。

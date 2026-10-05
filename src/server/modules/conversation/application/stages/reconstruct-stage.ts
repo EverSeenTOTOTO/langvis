@@ -12,7 +12,8 @@ import {
   toLlmMessages,
   RECONSTRUCTED_HEAD_CHARS,
 } from '@/server/modules/conversation/application/service/history-projection';
-import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
+import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
 import { estimateTokens } from '@/server/utils/estimateTokens';
 import Logger from '@/server/utils/logger';
 
@@ -26,8 +27,8 @@ export class ReconstructStage implements ContextStage {
   constructor(
     @Inject(MESSAGE_REPOSITORY)
     private readonly messageRepo: MessageRepositoryPort,
-    @Inject(ModelRegistryService)
-    private readonly modelRegistry: ModelRegistryService,
+    @Inject(MODEL_REGISTRY_PORT)
+    private readonly modelRegistry: ModelRegistryPort,
   ) {}
 
   async *apply(target: StageTarget): AsyncGenerator<StageEvent, void> {

@@ -17,7 +17,7 @@ trace.setGlobalTracerProvider(provider);
 context.setGlobalContextManager(new AsyncLocalStorageContextManager());
 
 // 动态 import：此时全局 provider 已就位，otel.ts 的 trace.getTracer 拿到真 tracer。
-const { traceGen, traceSync } = await import('@/server/otel');
+const { traceGen, traceSync } = await import('@/server/utils/otel');
 
 afterAll(async () => {
   await provider.forceFlush();

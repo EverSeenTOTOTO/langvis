@@ -1,3 +1,6 @@
+// BC 公共面:命令/事件契约 + 对外领域面
+export { configSchema } from './domain/config';
+
 import { Command, Query } from '@nestjs/cqrs';
 import type { Conversation } from '@/shared/types/entities';
 import type { MessageAttachment } from '@/shared/types/entities';
@@ -141,3 +144,5 @@ export interface TurnInitiatedPayload {
 
 // Run* 领域事件契约（RunStarted / RunEvent / CancelRun / RunCompleted）归 agent 模块所有，
 // 见 @/server/modules/agent/contracts.ts——agent 拥有并外发，conv 按需 import。
+
+export type { ConversationConfig } from './domain/config';

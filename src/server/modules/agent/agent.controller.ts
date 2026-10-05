@@ -1,6 +1,6 @@
 import { Controller, Get, HttpException, Inject, Param } from '@nestjs/common';
 import { QueryBus } from '@nestjs/cqrs';
-import { configSchema } from '@/server/modules/conversation/domain/config';
+import { configSchema } from '@/server/modules/conversation/contracts';
 import { SkillService } from './application/service/skill.service';
 import { GetRunViewQuery } from '@/server/modules/conversation/contracts';
 

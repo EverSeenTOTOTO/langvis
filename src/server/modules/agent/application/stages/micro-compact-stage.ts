@@ -7,7 +7,8 @@ import type {
   StageTarget,
   StageEvent,
 } from '@/server/shared/context';
-import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
+import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
 import Logger from '@/server/utils/logger';
 import {
   OBSERVATION_PREFIX,
@@ -31,8 +32,8 @@ export class MicroCompactStage implements ContextStage {
   private readonly logger = Logger.child({ source: 'MicroCompactStage' });
 
   constructor(
-    @Inject(ModelRegistryService)
-    private readonly modelRegistry: ModelRegistryService,
+    @Inject(MODEL_REGISTRY_PORT)
+    private readonly modelRegistry: ModelRegistryPort,
   ) {}
 
   async *apply(target: StageTarget): AsyncGenerator<StageEvent, void> {

@@ -6,7 +6,8 @@ import type {
   StageEvent,
 } from '@/server/shared/context';
 import { estimateTokens } from '@/server/utils/estimateTokens';
-import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
+import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
 import Logger from '@/server/utils/logger';
 
 /** 不可恢复超窗时向用户解释的消息（与兄弟 stop hook 的文案风格一致）。 */
@@ -21,8 +22,8 @@ export class WindowCheckStage implements ContextStage {
   private readonly logger = Logger.child({ source: 'WindowCheckStage' });
 
   constructor(
-    @Inject(ModelRegistryService)
-    private readonly modelRegistry: ModelRegistryService,
+    @Inject(MODEL_REGISTRY_PORT)
+    private readonly modelRegistry: ModelRegistryPort,
   ) {}
 
   async *apply(target: StageTarget): AsyncGenerator<StageEvent, void> {

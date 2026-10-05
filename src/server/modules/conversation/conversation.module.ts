@@ -1,6 +1,9 @@
 import { Module } from '@nestjs/common';
 import { CqrsModule } from '@nestjs/cqrs';
+import type { Request, Response } from 'express';
 import { ChatController } from './chat.controller';
+import { SSE_TRANSPORT_FACTORY } from './conversation.di-tokens';
+import { SSEServerTransport } from './infrastructure/transport';
 import { ConversationController } from './conversation.controller';
 import { ConversationGroupController } from './conversation-group.controller';
 import { ConversationActivateHandler } from './application/command/conversation-activate.handler';
@@ -44,6 +47,11 @@ import { StagePlan } from '@/server/shared/context';
     ConversationGroupController,
   ],
   providers: [
+    {
+      provide: SSE_TRANSPORT_FACTORY,
+      useFactory: () => (req: Request, res: Response) =>
+        new SSEServerTransport(req, res),
+    },
     MessageRepository,
     { provide: MESSAGE_REPOSITORY, useExisting: MessageRepository },
     ConversationRepository,
