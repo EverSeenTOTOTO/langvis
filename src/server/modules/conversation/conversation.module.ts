@@ -21,13 +21,13 @@ import { RunEventHandler } from './application/event/run-event.handler';
 import { CompleteTurnHandler } from './application/event/complete-turn.handler';
 import { ChatService } from './application/service/chat.service';
 import {
-  BakeSummaryStage,
   ReconstructStage,
   ConvFoldStage,
   UsageStage,
   CONTEXT_STAGES,
 } from './application/stages';
 import { SessionManager } from './application/service/session-manager';
+import { RunMessageProjector } from './application/service/run-message-projector';
 import { RunViewCache } from './application/service/run-view-cache';
 import { OrphanRunReconciler } from './application/service/orphan-run-reconciler';
 import { MessageRepository } from './infrastructure/persistence/message.repository';
@@ -58,21 +58,20 @@ import { StagePlan } from '@/server/shared/context';
     { provide: CONVERSATION_REPOSITORY, useExisting: ConversationRepository },
     ChatService,
     SessionManager,
+    RunMessageProjector,
     RunViewCache,
     OrphanRunReconciler,
-    BakeSummaryStage,
     ReconstructStage,
     ConvFoldStage,
     UsageStage,
     {
       provide: CONTEXT_STAGES,
       useFactory: (
-        bake: BakeSummaryStage,
         reconstruct: ReconstructStage,
         convFold: ConvFoldStage,
         usage: UsageStage,
-      ) => new StagePlan([bake, reconstruct, convFold, usage]),
-      inject: [BakeSummaryStage, ReconstructStage, ConvFoldStage, UsageStage],
+      ) => new StagePlan([reconstruct, convFold, usage]),
+      inject: [ReconstructStage, ConvFoldStage, UsageStage],
     },
     ConversationActivateHandler,
     CreateConversationHandler,

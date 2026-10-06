@@ -141,9 +141,9 @@ export async function* responseUser(
   });
 }
 
-/** assistant 文本 → response_user XML（思维链归原生 reasoning 通道，信封不带 thought）。 */
+/** assistant 文本 → response_user XML（思维链归原生 reasoning 通道，信封不带 thought）。raw=已是工具调用信封，原样透传。 */
 export function restoreReactMessage(m: LlmMessage): LlmMessage {
-  return m.role === 'assistant'
+  return m.role === 'assistant' && !m.raw
     ? {
         role: 'assistant' as const,
         content: serializeAction({

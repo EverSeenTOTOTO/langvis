@@ -60,7 +60,7 @@ describe('SSE 激活（chat activate）', () => {
       .post('/api/conversation')
       .set('content-type', 'application/json')
       .set('cookie', cookieHeader)
-      .send({ name: 'sse-e2e-conv' });
+      .send({ name: 'sse-e2e-conv', config: {} });
     expect(created.status).toBe(201);
     const conversationId = created.body.id as string;
     expect(conversationId).toBeTruthy();

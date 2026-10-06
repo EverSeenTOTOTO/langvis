@@ -33,6 +33,8 @@ export interface HookContext {
   readonly runId: string;
   readonly messages: LlmMessage[];
   readonly config: RunConfigVO;
+  /** 本 tick LLM 视图（pre-llm 投影后由 loop 赋值）；成本类 hook 按此估算真实发送量。 */
+  readonly projected?: readonly LlmMessage[];
   readonly pendingActions?: readonly {
     tool: string;
     input: Record<string, unknown>;

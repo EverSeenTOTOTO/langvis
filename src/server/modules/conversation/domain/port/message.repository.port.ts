@@ -11,6 +11,7 @@ export interface MessageRepositoryPort {
       content: string;
       attachments?: MessageAttachment[] | null;
       meta?: Record<string, any> | null;
+      agentRunId?: string | null;
       createdAt?: Date;
     }>,
   ): Promise<Message[]>;

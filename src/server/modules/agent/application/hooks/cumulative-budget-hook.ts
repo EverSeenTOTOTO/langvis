@@ -25,7 +25,8 @@ export class CumulativeBudgetHook implements Hook {
     if (!guard)
       return this.logger.debug(`skip (run ${ctx.runId}): guard config off`);
     const budget = guard.maxTokenUsage;
-    this.consumed += estimateTokens(ctx.messages);
+    // 成本口径 = 本 tick 实际发送的投影视图（pre-llm 已投影；无投影回落日志全量）。
+    this.consumed += estimateTokens(ctx.projected ?? ctx.messages);
     if (this.consumed <= budget)
       return this.logger.debug(
         `skip (run ${ctx.runId}): consumed ${this.consumed} <= budget ${budget}`,

@@ -4,10 +4,7 @@ import type {
   StageTarget,
   StageEvent,
 } from '@/server/shared/context';
-import {
-  findLatestCompactionSummary,
-  toLlmMessages,
-} from '@/server/modules/conversation/application/service/history-projection';
+import { projectToLlmMessages } from '@/server/modules/conversation/application/service/history-projection';
 import type { Message } from '@/shared/types/entities';
 import {
   estimateTokens,
@@ -17,16 +14,13 @@ import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.p
 import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
 import Logger from '@/server/utils/logger';
 
-/** 有效历史用量：最新压缩摘要 C + 其后 turn（与 compact-transform 同口径）。 */
+/** 有效历史用量：与种子装配同一投影（detail/summary 视图不双计，含 system 前缀）。 */
 export function computeContextUsage(
   messages: Message[],
   contextSize: number,
 ): ContextUsage {
-  const { summary, index } = findLatestCompactionSummary(messages);
-  const tail = summary ? messages.slice(index + 1) : messages;
-  const effective = summary ? [summary, ...tail] : tail;
   return {
-    used: estimateTokens(toLlmMessages(effective)),
+    used: estimateTokens(projectToLlmMessages(messages, contextSize)),
     total: contextSize,
   };
 }

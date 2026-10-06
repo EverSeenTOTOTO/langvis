@@ -17,22 +17,38 @@ export class MessageRepository implements MessageRepositoryPort {
       content: string;
       attachments?: MessageAttachment[] | null;
       meta?: Record<string, any> | null;
+      agentRunId?: string | null;
       createdAt?: Date;
     }>,
   ): Promise<Message[]> {
-    const repo = this.db.getRepository(MessageEntity);
-    const messages = messagesData.map(data =>
-      repo.create({
-        ...(data.id && { id: data.id }),
-        conversationId,
-        role: data.role,
-        content: data.content,
-        attachments: data.attachments,
-        meta: data.meta,
-        ...(data.createdAt && { createdAt: data.createdAt }),
-      }),
-    );
-    return await repo.save(messages);
+    // seq 分配须库侧仲裁（手动 POST /:id/messages 不持会话锁，可能与投影器并发）：
+    // 会话级 advisory xact lock 串行化 MAX+1；repo.manager 已被 ALS 补丁绑到本事务。
+    return this.db.transaction(async () => {
+      const repo = this.db.getRepository(MessageEntity);
+      await repo.query(
+        `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+        [conversationId],
+      );
+      const maxRows: Array<{ max: string | number }> = await repo.query(
+        `SELECT COALESCE(MAX(seq), 0) AS max FROM messages WHERE "conversationId" = $1`,
+        [conversationId],
+      );
+      let next = Number(maxRows[0]?.max ?? 0) + 1;
+      const messages = messagesData.map(data =>
+        repo.create({
+          ...(data.id && { id: data.id }),
+          conversationId,
+          role: data.role,
+          content: data.content,
+          attachments: data.attachments,
+          meta: data.meta,
+          agentRunId: data.agentRunId ?? null,
+          ...(data.createdAt && { createdAt: data.createdAt }),
+          seq: next++,
+        }),
+      );
+      return await repo.save(messages);
+    });
   }
 
   async findLastAssistantMessage(
@@ -41,7 +57,7 @@ export class MessageRepository implements MessageRepositoryPort {
     const repo = this.db.getRepository(MessageEntity);
     return await repo.findOne({
       where: { conversationId, role: Role.ASSIST },
-      order: { createdAt: 'DESC' },
+      order: { seq: 'DESC' },
     });
   }
 
@@ -54,7 +70,7 @@ export class MessageRepository implements MessageRepositoryPort {
     const repo = this.db.getRepository(MessageEntity);
     return await repo.find({
       where: { conversationId },
-      order: { createdAt: 'ASC' },
+      order: { seq: 'ASC' },
     });
   }
 
@@ -108,9 +124,7 @@ export class MessageRepository implements MessageRepositoryPort {
       .delete()
       .from(MessageEntity)
       .where('conversationId = :conversationId', { conversationId })
-      .andWhere('createdAt > :createdAt', {
-        createdAt: targetMessage.createdAt,
-      })
+      .andWhere('seq > :seq', { seq: targetMessage.seq })
       .execute();
     return true;
   }
@@ -130,6 +144,7 @@ export class MessageRepository implements MessageRepositoryPort {
       .select('m.conversationId', 'cid')
       .addSelect('COUNT(*)', 'n')
       .where('m.conversationId IN (:...ids)', { ids: conversationIds })
+      .andWhere(`(m.meta->>'kind') IS NULL`)
       .groupBy('m.conversationId')
       .getRawMany();
     for (const row of countRows) {
@@ -146,7 +161,7 @@ export class MessageRepository implements MessageRepositoryPort {
         `SELECT DISTINCT ON ("conversationId") "conversationId" AS cid, content
          FROM messages
          WHERE "conversationId" = ANY($1) AND role = $2 AND (meta->>'kind') IS NULL
-         ORDER BY "conversationId", "createdAt" DESC`,
+         ORDER BY "conversationId", seq DESC`,
         [conversationIds, Role.USER],
       );
     for (const row of latestRows) {

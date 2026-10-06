@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { CompleteTurnHandler } from '@/server/modules/conversation/application/event/complete-turn.handler';
 import type { SessionManager } from '@/server/modules/conversation/application/service/session-manager';
 import type { ChatService } from '@/server/modules/conversation/application/service/chat.service';
+import type { RunMessageProjector } from '@/server/modules/conversation/application/service/run-message-projector';
 import { RunCompleted } from '@/server/modules/agent/contracts';
 import type { EventBus } from '@nestjs/cqrs';
 import type { EnrichedEvent } from '@/shared/types/events';
@@ -27,6 +28,16 @@ function makeCtx() {
   };
 }
 
+function makeProjector() {
+  return {
+    drain: vi.fn().mockResolvedValue(undefined),
+  } as unknown as RunMessageProjector & {
+    drain: ReturnType<typeof vi.fn>;
+  };
+}
+
+const stubModelRegistry = { resolveContextSize: () => 128_000 };
+
 function setup(
   eventStream: EnrichedEvent[] | undefined,
   persistResult: Message | null = assistantMsg,
@@ -37,6 +48,7 @@ function setup(
     getRunEvents: vi.fn().mockReturnValue(eventStream),
     getFinalContent: vi.fn().mockReturnValue('answer'),
     getCtx: vi.fn(() => ctx),
+    upsertContextRow: vi.fn(),
     flushRunView: vi.fn(),
     sendFrame: vi.fn().mockReturnValue(true),
     beginMaintenance: vi.fn(),
@@ -45,17 +57,24 @@ function setup(
     withConversationLock: (_id: string, fn: () => Promise<unknown>) => fn(),
     markTurnStarting: vi.fn(),
     unmarkTurnStarting: vi.fn(),
-  } as unknown as SessionManager;
+  } as unknown as SessionManager & {
+    upsertContextRow: ReturnType<typeof vi.fn>;
+  };
   const chatService = {
     persistAssistantContent: vi.fn().mockResolvedValue(persistResult),
-  } as unknown as ChatService;
+  } as unknown as ChatService & {
+    persistAssistantContent: ReturnType<typeof vi.fn>;
+  };
   const eventBus = { publish: vi.fn() } as unknown as EventBus;
+  const projector = makeProjector();
   const handler = new CompleteTurnHandler(
     sessionManager,
     chatService,
+    projector,
     eventBus,
+    stubModelRegistry as never,
   );
-  return { handler, sessionManager, chatService, ctx };
+  return { handler, sessionManager, chatService, projector, ctx };
 }
 
 describe('CompleteTurnHandler — turn-end 触发适配器（线性屏障）', () => {
@@ -65,8 +84,8 @@ describe('CompleteTurnHandler — turn-end 触发适配器（线性屏障）', (
     payload: { conversationId, messageId, agentRunId: 'run_1' },
   } as RunCompleted;
 
-  it('有事件流：persist + append + flushRunView + usage 帧 + begin/end 维护 + finalize', async () => {
-    const { handler, sessionManager, chatService, ctx } = setup([
+  it('有事件流：drain 屏障 → persist → upsert 刷新占位行 + flushRunView + begin/end 维护 + finalize', async () => {
+    const { handler, sessionManager, chatService, projector } = setup([
       ev({ type: 'start' }),
       ev({ type: 'final' }),
     ]);
@@ -77,7 +96,10 @@ describe('CompleteTurnHandler — turn-end 触发适配器（线性屏障）', (
       messageId,
       'answer',
     );
-    expect(ctx.messages.length).toBe(1); // assistant appended
+    expect(sessionManager.upsertContextRow).toHaveBeenCalledWith(
+      conversationId,
+      assistantMsg,
+    );
     expect(sessionManager.flushRunView).toHaveBeenCalledWith(
       conversationId,
       messageId,
@@ -92,17 +114,18 @@ describe('CompleteTurnHandler — turn-end 触发适配器（线性屏障）', (
       conversationId,
       messageId,
     );
+    // drain 先于 persist（turn-end 策略读到完整轮次日志）
+    expect(projector.drain.mock.invocationCallOrder[0]).toBeLessThan(
+      chatService.persistAssistantContent.mock.invocationCallOrder[0],
+    );
   });
 
-  it('persist 返回 null：不 append，但仍 flush/usage/finalize', async () => {
-    const { handler, sessionManager, ctx } = setup(
-      [ev({ type: 'final' })],
-      null,
-    );
+  it('persist 返回 null：不 upsert，但仍 flush/usage/finalize', async () => {
+    const { handler, sessionManager } = setup([ev({ type: 'final' })], null);
 
     await handler.handle(event);
 
-    expect(ctx.messages.length).toBe(0);
+    expect(sessionManager.upsertContextRow).not.toHaveBeenCalled();
     expect(sessionManager.flushRunView).toHaveBeenCalled();
     expect(sessionManager.finalizeRun).toHaveBeenCalledWith(
       conversationId,
@@ -110,11 +133,13 @@ describe('CompleteTurnHandler — turn-end 触发适配器（线性屏障）', (
     );
   });
 
-  it('无事件流：只 finalize，不 persist/flush/发帧', async () => {
-    const { handler, sessionManager, chatService } = setup(undefined);
+  it('无事件流：只 finalize + drain（early-return 路径也等投影队列），不 persist/flush/发帧', async () => {
+    const { handler, sessionManager, chatService, projector } =
+      setup(undefined);
 
     await handler.handle(event);
 
+    expect(projector.drain).toHaveBeenCalledWith(conversationId);
     expect(chatService.persistAssistantContent).not.toHaveBeenCalled();
     expect(sessionManager.flushRunView).not.toHaveBeenCalled();
     expect(sessionManager.sendFrame).not.toHaveBeenCalled();
@@ -130,6 +155,7 @@ describe('CompleteTurnHandler — turn-end 触发适配器（线性屏障）', (
       getRunEvents: vi.fn().mockReturnValue([ev({ type: 'final' })]),
       getFinalContent: vi.fn().mockReturnValue('answer'),
       getCtx: vi.fn(() => makeCtx()),
+      upsertContextRow: vi.fn(),
       flushRunView: vi.fn(),
       sendFrame: vi.fn(),
       beginMaintenance: vi.fn(),
@@ -139,9 +165,13 @@ describe('CompleteTurnHandler — turn-end 触发适配器（线性屏障）', (
     const chatService = {
       persistAssistantContent: vi.fn().mockRejectedValue(new Error('boom')),
     } as unknown as ChatService;
-    const handler = new CompleteTurnHandler(sessionManager, chatService, {
-      publish: vi.fn(),
-    } as unknown as EventBus);
+    const handler = new CompleteTurnHandler(
+      sessionManager,
+      chatService,
+      makeProjector(),
+      { publish: vi.fn() } as unknown as EventBus,
+      stubModelRegistry as never,
+    );
 
     await expect(handler.handle(event)).resolves.toBeUndefined();
     expect(sessionManager.endMaintenance).toHaveBeenCalledWith(conversationId);
@@ -169,7 +199,9 @@ describe('CompleteTurnHandler — turn-end 触发适配器（线性屏障）', (
     const handler = new CompleteTurnHandler(
       sessionManager,
       { persistAssistantContent: vi.fn() } as unknown as ChatService,
+      makeProjector(),
       { publish: vi.fn() } as unknown as EventBus,
+      stubModelRegistry as never,
     );
 
     await expect(handler.handle(event)).resolves.toBeUndefined();

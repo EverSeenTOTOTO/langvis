@@ -21,8 +21,15 @@ export interface MessageAttachment {
   size?: number;
 }
 
-// 消息子类别判别键（meta.kind）：'context' 注入 / 'compact' 压缩摘要；带 kind 即脚手架，隐藏出时间线。
-export type MessageKind = 'context' | 'compact';
+// 消息子类别判别键（meta.kind）：'context' 注入 / 'compact' 压缩摘要 / 'run_action'+'run_observation' 轮次工件 /
+// 'run_snapshot' run 内折叠快照 / 'files' @file 展开合成行；带 kind 即脚手架，隐藏出时间线。
+export type MessageKind =
+  | 'context'
+  | 'compact'
+  | 'run_action'
+  | 'run_observation'
+  | 'run_snapshot'
+  | 'files';
 
 export type Message = {
   id: string;
@@ -38,6 +45,8 @@ export type Message = {
   /** Re-derived from run events, not a Message DB column */
   audio?: { filePath: string; voice?: string } | null;
   meta?: Record<string, unknown> | null;
+  /** 会话内单调序号（DB 列）；合成行（如 @file 展开）无 seq。 */
+  seq?: number;
   createdAt: Date;
   conversationId: string;
   loading?: boolean;
@@ -57,8 +66,8 @@ export type LlmMessage = {
   role: Role | 'system' | 'user' | 'assistant';
   content: string;
   attachments?: MessageAttachment[] | null;
-  /** Prior turn processSummary; → thought at agent seed restoration. */
-  summary?: string;
+  /** content 已是工具调用信封（轮次明细行）——restoreReactMessage 跳过 response_user 包装。 */
+  raw?: boolean;
 };
 
 export type Conversation = {

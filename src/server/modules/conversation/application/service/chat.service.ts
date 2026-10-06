@@ -229,22 +229,28 @@ export class ChatService {
     return parse(configSchema, conv.config) as ConversationConfig;
   }
 
-  async persistAgentRunId(messageId: string, agentRunId: string) {
+  /** 占位行挂 runId；返回更新后行（投影器镜像用），失败仅告警返回 null。 */
+  async persistAgentRunId(
+    messageId: string,
+    agentRunId: string,
+  ): Promise<Message | null> {
     try {
-      await this.messageRepo.update(messageId, { agentRunId });
+      return await this.messageRepo.update(messageId, { agentRunId });
     } catch (err) {
       this.logger.warn('Failed to persist agentRunId', err);
+      return null;
     }
   }
 
   // Find assistant messages with active agent runs (Message + AgentRun repos).
+  // 排除 meta.kind 行：轮次工件行不参与孤儿对账（内容不覆写、非 UI 锚点）。
   async findActiveAssistantMessages(
     conversationId: string,
   ): Promise<Message[]> {
     const messages =
       await this.messageRepo.findByConversationId(conversationId);
     const assistantMsgs = messages.filter(
-      m => m.role === Role.ASSIST && m.agentRunId,
+      m => m.role === Role.ASSIST && m.agentRunId && !m.meta?.kind,
     );
     const agentRunIds = assistantMsgs.map(m => m.agentRunId!);
     const agentRuns = await this.agentRunRepo.findByIds(agentRunIds);
@@ -296,6 +302,8 @@ export class ChatService {
         });
       }
       for (const m of messages) {
+        // 轮次工件行（meta.kind）不覆写——崩溃后保留已落库的部分轮次明细。
+        if (m.meta?.kind) continue;
         const run = m.agentRunId ? byRunId.get(m.agentRunId) : undefined;
         const projected = run?.events?.length
           ? projectRun(run.events).content

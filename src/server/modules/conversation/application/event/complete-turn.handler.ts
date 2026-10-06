@@ -3,9 +3,12 @@ import { EventBus, EventsHandler } from '@nestjs/cqrs';
 import { RunCompleted } from '@/server/modules/agent/contracts';
 import { SessionManager } from '../service/session-manager';
 import { ChatService } from '../service/chat.service';
+import { RunMessageProjector } from '../service/run-message-projector';
 import { convStages } from '@/server/shared/context';
 import { TurnInitiated } from '../../contracts';
 import { projectToLlmMessages } from '../service/history-projection';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
+import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
 import Logger from '@/server/utils/logger';
 
 // RunCompleted 订阅者，线性编排 turn-end。finalizeRun + drainQueuedTurn 恒执行——
@@ -19,14 +22,20 @@ export class CompleteTurnHandler {
     private sessionManager: SessionManager,
     @Inject(ChatService)
     private chatService: ChatService,
+    @Inject(RunMessageProjector)
+    private readonly projector: RunMessageProjector,
     @Inject(EventBus)
     private eventBus: EventBus,
+    @Inject(MODEL_REGISTRY_PORT)
+    private readonly modelRegistry: ModelRegistryPort,
   ) {}
 
   async handle(event: RunCompleted): Promise<void> {
     const { conversationId, messageId, agentRunId } = event.payload;
     try {
       await this.sessionManager.awaitMaintenance(conversationId);
+      // 轮次行落库屏障：turn-end 策略（fold/reconstruct/usage）读到完整日志后再跑。
+      await this.projector.drain(conversationId);
 
       const events = this.sessionManager.getRunEvents(
         conversationId,
@@ -44,11 +53,13 @@ export class CompleteTurnHandler {
           messageId,
           content,
         );
-        if (assistant) ctx.messages.push(assistant);
+        // 占位行已由 RunStarted 镜像进 ctx；此处原位刷新填充后的终稿。
+        if (assistant) {
+          this.sessionManager.upsertContextRow(conversationId, assistant);
+        }
 
         this.sessionManager.flushRunView(conversationId, messageId);
-        // turn-end transform（process-summary 烘焙 meta.summary → compact 折叠历史 → usage 量压缩后用量）。
-        // runCtx 透传本次 RunCompleted 的 run 标识，供 per-run transform（如 process-summary）取 events。
+        // turn-end transform（reconstruct 截头标记 → compact 折叠历史 → usage 量压缩后用量）。
         for await (const frame of convStages(ctx, 'turn-end', {
           messageId,
           runId: agentRunId,
@@ -68,6 +79,8 @@ export class CompleteTurnHandler {
         `turn completion aborted before maintenance: ${(err as Error)?.message ?? err}`,
       );
     } finally {
+      // early-return（无事件）路径也等投影队列排干，防轮次行漏进下一 turn 读窗。
+      await this.projector.drain(conversationId).catch(() => {});
       this.sessionManager.finalizeRun(conversationId, messageId);
       await this.drainQueuedTurn(conversationId).catch(err => {
         this.logger.error(`drain queued turn failed: ${err}`);
@@ -108,7 +121,10 @@ export class CompleteTurnHandler {
             conversationId,
             assistantMessage,
             runtimeConfig: ctx.runtimeConfig,
-            effectiveHistory: projectToLlmMessages(ctx.messages),
+            effectiveHistory: projectToLlmMessages(
+              ctx.messages,
+              this.modelRegistry.resolveContextSize(ctx.runtimeConfig),
+            ),
             workDir,
           }),
         );

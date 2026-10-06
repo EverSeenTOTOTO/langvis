@@ -125,6 +125,29 @@ describe('ConversationSession —— handleRunEvent → run_view 投影帧', () 
     expect(s.getRunEvents('m1')).toEqual([]);
   });
 
+  it('round/observation 轮次工件不缓冲、不下发（仅供消息投影器持久化）', () => {
+    const s = makeSession();
+    s.registerRun('m1', 'r1');
+    const sendFrame = vi.spyOn(s, 'sendFrame');
+
+    s.handleRunEvent('m1', {
+      type: 'round',
+      content: '<tool_call>…</tool_call>',
+      runId: 'r1',
+      at: 0,
+    } as EnrichedEvent);
+    s.handleRunEvent('m1', {
+      type: 'observation',
+      content: 'Observation: ok\n',
+      runId: 'r1',
+      at: 0,
+    } as EnrichedEvent);
+    vi.advanceTimersByTime(30);
+
+    expect(s.getRunEvents('m1')).toEqual([]);
+    expect(sendFrame).not.toHaveBeenCalled();
+  });
+
   it('普通事件缓冲，合并窗口后下发 run_view（取最新视图）', () => {
     const s = makeSession();
     s.registerRun('m1', 'r1');

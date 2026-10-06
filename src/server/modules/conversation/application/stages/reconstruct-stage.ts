@@ -9,7 +9,7 @@ import type {
 } from '@/server/shared/context';
 import {
   findLatestCompactionSummary,
-  toLlmMessages,
+  projectTailToLlmMessages,
   RECONSTRUCTED_HEAD_CHARS,
 } from '@/server/modules/conversation/application/service/history-projection';
 import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
@@ -55,11 +55,8 @@ export class ReconstructStage implements ContextStage {
     const { summary, index } = findLatestCompactionSummary(history);
     const tailStart = summary ? index + 1 : 0;
 
-    // used 读 toLlmMessages（已重构者按标记截断）；本 turn 待标记的尚全量 → used 偏高触发，符合预期。
-    const effective = summary
-      ? [summary, ...history.slice(tailStart)]
-      : history.slice(tailStart);
-    const used = estimateTokens(toLlmMessages(effective));
+    // used 与种子装配同源投影；本 turn 待标记的尚全量 → used 偏高触发，符合预期。
+    const used = estimateTokens(projectTailToLlmMessages(history, contextSize));
     const limit = contextSize * threshold;
     if (used <= limit) {
       this.logger.debug(
@@ -71,12 +68,12 @@ export class ReconstructStage implements ContextStage {
     const keepRecent = convFold.reconstructKeepRecent ?? 0;
     const lastMutable = history.length - keepRecent;
     let flagged = 0;
-    // 仅打标 tail 内、近窗口之前的长 USER 消息（用户提问/正文最长；assistant 动作短不碰）。
-    // 已标记 / compact 类 / 短于头部的不动。in-memory 改 meta 供同 turn 下游读，并落库过刷新/重启。
+    // 仅打标 tail 内、近窗口之前的长 USER 消息；已标记 / 带 kind（compact·轮次工件——detail 视图须逐字）
+    // / 短于头部的不动。in-memory 改 meta 供同 turn 下游读，并落库过刷新/重启。
     for (let i = tailStart; i < lastMutable; i++) {
       const msg = history[i]!;
       if (msg.role !== Role.USER) continue;
-      if ((msg.meta?.kind as string | undefined) === 'compact') continue;
+      if (msg.meta?.kind) continue;
       if (msg.meta?.reconstructed) continue; // 已重构（幂等）
       if (msg.content.length <= RECONSTRUCTED_HEAD_CHARS) continue;
       const meta = { ...(msg.meta ?? {}), reconstructed: true };
@@ -93,9 +90,8 @@ export class ReconstructStage implements ContextStage {
     }
 
     ctx.messages = history;
-    const tailAfter = history.slice(tailStart);
     const afterTokens = estimateTokens(
-      toLlmMessages(summary ? [summary, ...tailAfter] : tailAfter),
+      projectTailToLlmMessages(history, contextSize),
     );
     this.logger.info(
       `reconstructed (conv ${ctx.conversationId}): flagged ${flagged} long USER msg(s), ${used}→${afterTokens} tokens`,

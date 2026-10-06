@@ -156,6 +156,14 @@ export class ConversationSession {
     this.runtimeConfig = runtimeConfig;
   }
 
+  /** 消息投影镜像：按 id 原位替换（placeholder 内容更新），缺则按落库序追加（轮次行）。仅已激活 ctx 生效。 */
+  upsertContextRow(row: Message): void {
+    if (!this.messages) return;
+    const idx = this.messages.findIndex(m => m.id === row.id);
+    if (idx >= 0) this.messages[idx] = row;
+    else this.messages.push(row);
+  }
+
   hasCtx(): boolean {
     return this.runtimeConfig !== undefined;
   }

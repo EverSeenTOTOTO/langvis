@@ -45,6 +45,11 @@ export type RunEvent =
   | { type: 'error'; error: string; code?: RunErrorCode }
   | { type: 'audio'; filePath: string; voice?: string }
   | { type: 'loop_usage'; used: number; total: number }
+  // 轮次定稿工件：loop 各 push 点的全文（≡ LLM 所见），仅供会话侧消息投影持久化——不入 eventStream
+  // （与 text_chunk 重复）、不进客户端缓冲（ActiveRun 短路）。snapshot = run 内折叠快照（run_snapshot 行）。
+  | { type: 'round'; content: string }
+  | { type: 'observation'; content: string }
+  | { type: 'snapshot'; content: string }
   | { type: 'hook'; hookId: string; summary: string; data?: unknown };
 
 // ─── 应用层富化 ───

@@ -18,7 +18,7 @@ import {
   ContinueTick,
   StopLoop,
 } from '@/server/modules/agent/domain/model/hook';
-import { runStagePlan, type ContextPhase } from '@/server/shared/context';
+import { overflowMessage } from './run-context-projector';
 import Logger from '@/server/utils/logger';
 import { traceGen } from '@/server/utils/otel';
 
@@ -116,24 +116,28 @@ async function* executeBatch(
   return results;
 }
 
-/** 上下文相位（pre-llm/post-observation）：stage 阶梯先跑，残余 hooks 随后。 */
-async function* applyStages(
+/** 不可恢复超窗：解释 + StopLoop 前置事件（文案自 window-check 时代逐字保留）。 */
+function* overflowEvents(
   ctx: AgentRunContext,
-  phase: ContextPhase,
-): AsyncGenerator<RunEvent, void, void> {
-  if (!ctx.stages) return;
-  for await (const ev of runStagePlan(ctx.stages, phase, {
-    kind: 'run',
-    runId: ctx.runId,
-    signal: ctx.signal,
-    messages: ctx.messages,
-    base: ctx.base,
-    runtimeConfig: ctx.config.runtimeConfig,
-    workDir: ctx.workDir,
-    cache: ctx.cache,
-  })) {
-    if (ev && ev.type !== undefined) yield ev as RunEvent;
-  }
+  used: number,
+  total: number | undefined,
+  seedFills: boolean,
+): Generator<RunEvent, void> {
+  const reason = seedFills
+    ? "the conversation seed already fills the model's context window"
+    : "the conversation already fills the model's context window";
+  logger.error(
+    `unrecoverable overflow (run ${ctx.runId}): ${used} > ${total} (${reason})`,
+  );
+  yield {
+    type: 'hook',
+    hookId: 'window-check',
+    summary: 'unrecoverable overflow (context fills window)',
+    data: { usage: { used, total: total ?? 0 } },
+  };
+  const text = overflowMessage(reason);
+  yield { type: 'text_chunk', content: text };
+  ctx.messages.push({ role: Role.ASSIST, content: text });
 }
 
 export async function* runReactLoop(
@@ -146,7 +150,41 @@ export async function* runReactLoop(
   for (;;) {
     ctx.signal.throwIfAborted();
     try {
-      yield* applyStages(ctx, 'pre-llm');
+      // 读时投影：append-only 日志 → 本 tick LLM 视图（trim/micro-compact 过滤 + 遥测）。
+      const view = await ctx.projector.project(ctx);
+      ctx.projected = view.messages;
+      if (view.stubbedDelta > 0) {
+        yield {
+          type: 'hook',
+          hookId: 'trim',
+          summary: `trimmed ${view.stubbedDelta} aged message(s) to hint stubs`,
+          data: {
+            usage: { used: view.tokens, total: view.total ?? 0 },
+            trimmed: view.stubbedDelta,
+          },
+        };
+      }
+      if (view.droppedDelta > 0) {
+        yield {
+          type: 'hook',
+          hookId: 'micro-compact',
+          summary: `dropped ${view.droppedDelta} aged tool-result stub(s)`,
+          data: {
+            usage: { used: 0, total: view.total ?? 0 },
+            dropped: view.droppedDelta,
+          },
+        };
+      }
+      if (view.overflow) {
+        yield* overflowEvents(
+          ctx,
+          view.tokens,
+          view.total,
+          view.overflow.seedFills,
+        );
+        throw new StopLoop();
+      }
+
       yield* applyHooks(ctx, 'pre-llm');
 
       // 流式消费：正文 delta 边流边发（thought / response_user 的 text_chunk），
@@ -156,7 +194,7 @@ export async function* runReactLoop(
       for await (const chunk of ctx.llm.chat(
         model.modelId,
         {
-          messages: ctx.messages,
+          messages: ctx.projected,
           temperature: model.temperature,
           stop: ['Observation:', 'Observation：'],
         },
@@ -179,18 +217,19 @@ export async function* runReactLoop(
       emptyResponses = 0;
       logger.debug(`ReAct origin response: ${content}`);
       ctx.messages.push({ role: Role.ASSIST, content });
+      yield { type: 'round', content };
 
       // 解析成功挂到 ctx.pendingActions 供 pre-action hook 直读。
       let actions: ParsedAction[];
       try {
         actions = parseResponse(content);
       } catch (error) {
-        ctx.messages.push({
-          role: Role.USER,
-          content:
-            PARSE_ERROR_OBSERVATION_PREFIX +
-            ((error as Error)?.message ?? String(error)),
-        });
+        const observation =
+          PARSE_ERROR_OBSERVATION_PREFIX +
+          ((error as Error)?.message ?? String(error));
+        ctx.messages.push({ role: Role.USER, content: observation });
+        yield { type: 'observation', content: observation };
+        yield* ctx.projector.afterObservation(ctx);
         yield* applyHooks(ctx, 'post-observation');
         continue;
       }
@@ -214,22 +253,20 @@ export async function* runReactLoop(
         if (tool === ToolIds.RESPONSE_USER && result.status === 'completed')
           return yield* exitLoop(ctx);
 
-        ctx.messages.push({
-          role: Role.USER,
-          content: `Observation: ${result.observation}\n`,
-        });
+        const observation = `Observation: ${result.observation}\n`;
+        ctx.messages.push({ role: Role.USER, content: observation });
+        yield { type: 'observation', content: observation };
       } else {
         // 多动作批：parallel 段并发、serial 栅栏；Observation 按发射序回灌（配对不变式）。
         // response_user 等控制流工具已在 parse 层禁止出现在多块响应中。
         const results = yield* executeBatch(ctx, actions, runTool);
         for (const result of results) {
-          ctx.messages.push({
-            role: Role.USER,
-            content: `Observation: ${result.observation}\n`,
-          });
+          const observation = `Observation: ${result.observation}\n`;
+          ctx.messages.push({ role: Role.USER, content: observation });
+          yield { type: 'observation', content: observation };
         }
       }
-      yield* applyStages(ctx, 'post-observation');
+      yield* ctx.projector.afterObservation(ctx);
       yield* applyHooks(ctx, 'post-observation');
     } catch (e) {
       // hook 经 sentinel 表态：ContinueTick→下一轮，StopLoop→退出（接 loop-exit）；其余上抛。

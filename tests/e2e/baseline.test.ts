@@ -81,7 +81,9 @@ describe('e2e 基线（旧栈 + Nest 双挂载）', () => {
       .send({ email: testEmail, password: testPassword });
     expect(signIn.status).toBe(200);
 
-    const protectedRes = await agent.get('/api/conversation/workspace');
+    const protectedRes = await agent.get(
+      '/api/conversation/workspace?workspacePath=/tmp/ln-e2e-baseline',
+    );
     expect(protectedRes.status).toBe(200);
 
     const nestRes = await agent.get('/api/models');

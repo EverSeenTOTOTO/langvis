@@ -22,9 +22,8 @@ import { TraceContext } from '@/server/utils/trace-context';
 import type { LlmMessage } from '@/shared/types/entities';
 import type { ConversationConfig } from '@/server/modules/conversation/contracts';
 import { HookPlan } from '@/server/modules/agent/domain/model/hook';
-import { StagePlan, type ContextStage } from '@/server/shared/context';
 import { HOOK_TYPES } from '@/server/modules/agent/application/hooks/registry';
-import { STAGE_TYPES } from '@/server/modules/agent/application/stages';
+import { RunContextProjector } from './run-context-projector';
 import { AgentService } from './agent.service';
 import { restoreReactMessage } from '@/server/modules/agent/domain/model/react-message';
 import { runReactLoop } from './react-loop';
@@ -50,6 +49,9 @@ const FINALIZE_MAX_RETRIES = 2;
 
 /** 每累积这么多非终态事件，就 checkpoint 一次事件流快照（崩溃恢复投影依赖它）。 */
 const CHECKPOINT_EVERY = 50;
+
+/** 消息投影事件：不入 eventStream（全文与 text_chunk 重复持久化），富化后仅经 CQRS 送会话侧投影器。 */
+const PROJECTOR_EVENT_TYPES = new Set(['round', 'observation', 'snapshot']);
 
 /** 对话无关的 run 启动参数——conv 与子 agent 都用它驱动 Launcher。 */
 export interface LaunchParams {
@@ -132,7 +134,7 @@ export class AgentRunExecutor {
       base: params.seed.length + 1,
       // per-run 瞬态：TRANSIENT providers 经 ModuleRef.resolve 每次 promise 新建
       hooks: new HookPlan(await this.resolveHooks()),
-      stages: new StagePlan(await this.resolveStages()),
+      projector: await this.moduleRef.resolve(RunContextProjector),
       toolSet: params.toolSet,
       interactive: params.interactive,
     };
@@ -237,7 +239,9 @@ export class AgentRunExecutor {
         async function* (this: AgentRunExecutor) {
           try {
             for await (const event of runReactLoop(ctx, runTool)) {
-              const enriched = run.append(event);
+              const enriched = PROJECTOR_EVENT_TYPES.has(event.type)
+                ? ({ ...event, runId: run.runId, at: Date.now() } as const)
+                : run.append(event);
               if (!enriched) continue;
               tracker.observe(enriched);
               await this.maybeCheckpoint(run);
@@ -302,11 +306,6 @@ export class AgentRunExecutor {
   /** per-run 瞬态 hooks：resolve 对 TRANSIENT 每次新建（get 不支持 scoped provider）。 */
   private resolveHooks(): Promise<Hook[]> {
     return Promise.all(HOOK_TYPES.map(T => this.moduleRef.resolve(T)));
-  }
-
-  /** per-run 瞬态 context stages（同 TRANSIENT 语义）。 */
-  private resolveStages(): Promise<ContextStage[]> {
-    return Promise.all(STAGE_TYPES.map(T => this.moduleRef.resolve(T)));
   }
 
   private executeTool(

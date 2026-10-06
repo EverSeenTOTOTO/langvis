@@ -3,6 +3,7 @@ import {
   AgentRunExecutor,
   type LaunchParams,
 } from '@/server/modules/agent/application/service/agent-run-executor';
+import { RunContextProjector } from '@/server/modules/agent/application/service/run-context-projector';
 import { serializeAction } from '@/server/modules/agent/domain/model/react-message';
 import { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import { ToolSet } from '@/server/modules/agent/domain/model/tool-set.vo';
@@ -18,11 +19,10 @@ import type { AgentService } from '@/server/modules/agent/application/service/ag
 import type { EnrichedEvent, RunEvent } from '@/shared/types/events';
 import type { ToolConfig } from '@/shared/types';
 
-import type { ContextStage } from '@/server/shared/context';
 import type { Hook } from '@/server/modules/agent/domain/model/hook';
 
 /** 无操作 hook：防止 resolveAll 因未注册 token 而抛。 */
-class NoopHook implements Hook, ContextStage {
+class NoopHook implements Hook {
   readonly id = 'noop';
   readonly phase = 'pre-llm' as const;
   apply(): AsyncGenerator<RunEvent, void> {
@@ -106,13 +106,25 @@ const params: LaunchParams = {
 };
 
 describe('AgentRunExecutor.launch — 终态写冲突重试', () => {
-  // ModuleRef stub：hook 全走 NoopHook、RESPONSE_USER 工具走 Stub（原容器注册语义）
+  // ModuleRef stub：hook 全走 NoopHook、RESPONSE_USER 工具走 Stub、projector 走恒等视图（原容器注册语义）
   const moduleRef = {
     get: (token: unknown) => {
       if (token === ToolIds.RESPONSE_USER) return new StubResponseUserTool();
       return new NoopHook();
     },
-    resolve: async () => new NoopHook(),
+    resolve: async (token: unknown) =>
+      token === RunContextProjector
+        ? {
+            project: async (ctx: { messages: unknown[] }) => ({
+              messages: ctx.messages,
+              tokens: 0,
+              total: undefined,
+              stubbedDelta: 0,
+              droppedDelta: 0,
+            }),
+            afterObservation: async function* () {},
+          }
+        : new NoopHook(),
   };
   beforeEach(() => {
     // NoopHook/Stub 经 moduleRef.get 按次构造
@@ -164,6 +176,31 @@ describe('AgentRunExecutor.launch — 终态写冲突重试', () => {
     // 中途快照非终态（无 final），终态仅由 commit 写入。
     for (const snap of checkpoints) {
       expect(snap.some(e => e.type === 'final')).toBe(false);
+    }
+  });
+
+  it('round 轮次工件随流 yield（供 CQRS 投影器），但不入 eventStream/checkpoint', async () => {
+    const { repo, committed, checkpoints } = makeRepoMock();
+    const executor = new AgentRunExecutor(
+      llmMock as unknown as LlmPort,
+      cacheMock,
+      authMock,
+      repo,
+      agentServiceStub,
+      moduleRef as never,
+      { collectConversationFeed: () => null } as never,
+    );
+    executor.checkpointEvery = 1;
+
+    const events: EnrichedEvent[] = [];
+    for await (const event of executor.launch(params)) {
+      events.push(event);
+    }
+
+    expect(events.some(e => e.type === 'round')).toBe(true);
+    expect(committed[0]!.events.some(e => e.type === 'round')).toBe(false);
+    for (const snap of checkpoints) {
+      expect(snap.some(e => e.type === 'round')).toBe(false);
     }
   });
 });

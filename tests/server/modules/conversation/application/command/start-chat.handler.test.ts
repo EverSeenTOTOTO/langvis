@@ -15,6 +15,9 @@ const stubEventBus = { publish: vi.fn() } as unknown as EventBus;
 const stubWorkspace = {
   readFile: vi.fn().mockResolvedValue(null),
 } as unknown as WorkspaceService;
+const stubModelRegistry = {
+  resolveContextSize: vi.fn().mockReturnValue(128_000),
+};
 
 function makeSessionManager(seed: Message[] = []) {
   const ctx = {
@@ -48,6 +51,7 @@ describe('StartChatHandler', () => {
       makeSessionManager(),
       stubEventBus,
       stubWorkspace,
+      stubModelRegistry as never,
     );
 
     await expect(
@@ -80,6 +84,7 @@ describe('StartChatHandler', () => {
       sm,
       stubEventBus,
       stubWorkspace,
+      stubModelRegistry as never,
     );
 
     const result = await handler.execute(

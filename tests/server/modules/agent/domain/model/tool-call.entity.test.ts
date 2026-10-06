@@ -8,6 +8,7 @@ import type {
   ToolRunResult,
 } from '@/server/modules/agent/domain/port/agent-run-context.port';
 import type { CachePort } from '@/server/modules/agent/domain/port/cache.port';
+import type { LlmMessage } from '@/shared/types/entities';
 import type { AuthorizationPort } from '@/server/modules/agent/domain/port/authorization.port';
 import type { LlmPort } from '@/server/shared/llm.port';
 import type { RunEvent } from '@/shared/types/events';
@@ -64,6 +65,16 @@ function makeCtx(): AgentRunContext {
     auth: noopAuth(),
     messages: [],
     base: 0,
+    projector: {
+      project: async (ctx: AgentRunContext) => ({
+        messages: ctx.messages as LlmMessage[],
+        tokens: 0,
+        total: undefined,
+        stubbedDelta: 0,
+        droppedDelta: 0,
+      }),
+      afterObservation: async function* () {},
+    },
     interactive: true,
   };
 }

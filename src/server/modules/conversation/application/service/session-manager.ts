@@ -303,6 +303,11 @@ export class SessionManager implements OnApplicationShutdown {
     );
   }
 
+  /** 消息投影镜像入口：仅已激活会话生效（未激活时行已在 DB，激活时全量读回）。 */
+  upsertContextRow(conversationId: string, row: Message): void {
+    this.sessions.get(conversationId)?.upsertContextRow(row);
+  }
+
   /** 配置变更后刷新已激活会话的 runtimeConfig 缓存；未激活会话 no-op。 */
   refreshRuntimeConfig(
     conversationId: string,

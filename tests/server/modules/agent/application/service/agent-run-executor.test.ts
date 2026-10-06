@@ -5,7 +5,25 @@ import {
 } from '@/server/modules/agent/domain/model/react-message';
 import type { LlmMessage } from '@/shared/types/entities';
 import { AgentRunExecutor } from '@/server/modules/agent/application/service/agent-run-executor';
+import { RunContextProjector } from '@/server/modules/agent/application/service/run-context-projector';
 import { RunConfigVO } from '@/server/modules/agent/domain/model/run-config.vo';
+import type {
+  AgentRunContext,
+  RunProjector,
+} from '@/server/modules/agent/domain/port/agent-run-context.port';
+
+function identityProjector(): RunProjector {
+  return {
+    project: async (ctx: AgentRunContext) => ({
+      messages: ctx.messages,
+      tokens: 0,
+      total: undefined,
+      stubbedDelta: 0,
+      droppedDelta: 0,
+    }),
+    afterObservation: async function* () {},
+  };
+}
 
 function makeExecutor(): AgentRunExecutor {
   const noopStageOrHook = { apply: async function* () {} };
@@ -18,17 +36,19 @@ function makeExecutor(): AgentRunExecutor {
       buildResolvedRunConfig: () =>
         RunConfigVO.of({ tools: [], runtimeConfig: { model: {} } }),
     } as never,
-    { resolve: async () => noopStageOrHook } as never,
+    {
+      resolve: async (token: unknown) =>
+        token === RunContextProjector ? identityProjector() : noopStageOrHook,
+    } as never,
     { collectConversationFeed: () => null } as never,
   );
 }
 
 describe('restoreReactMessage', () => {
-  it('assistant（含 summary）→ 纯 response_user XML——summary 不再注入 thought', () => {
+  it('assistant 文本 → 纯 response_user XML（信封统一，无 thought）', () => {
     const m = restoreReactMessage({
       role: 'assistant',
       content: 'hello',
-      summary: 'did X then Y',
     });
     expect(m.role).toBe('assistant');
     expect(parseResponse(m.content)[0]).toEqual({
@@ -37,7 +57,7 @@ describe('restoreReactMessage', () => {
     });
   });
 
-  it('assistant 无 summary → 同形（信封统一无 thought）', () => {
+  it('裸 assistant 与 system 同形透传', () => {
     const m = restoreReactMessage({ role: 'assistant', content: 'hi' });
     expect(parseResponse(m.content)[0]).toEqual({
       tool: 'response_user',
@@ -56,12 +76,20 @@ describe('restoreReactMessage', () => {
     });
   });
 
+  it('raw assistant（轮次明细行）原样透传——已是工具调用信封，不再包 response_user', () => {
+    const envelope =
+      '<tool_call><tool>t1</tool><input><x>1</x></input></tool_call>';
+    expect(
+      restoreReactMessage({ role: 'assistant', content: envelope, raw: true }),
+    ).toEqual({ role: 'assistant', content: envelope });
+  });
+
   it('作为 Array.map 的逐项函数：整条种子链式还原', () => {
     // 镜像 createRun 的用法：params.seed.map(restoreReactMessage)
     const seed: LlmMessage[] = [
       { role: 'system', content: 'sys' },
       { role: 'user', content: 'q' },
-      { role: 'assistant', content: 'a', summary: 'S' },
+      { role: 'assistant', content: 'a' },
     ];
     const out = seed.map(restoreReactMessage);
     expect(out[0]).toEqual({ role: 'system', content: 'sys' });

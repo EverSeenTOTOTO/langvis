@@ -33,6 +33,13 @@ export class ActiveRun {
       });
       return;
     }
+    // 轮次定稿工件仅供消息投影器持久化，不进客户端缓冲/视图。
+    if (
+      event.type === 'round' ||
+      event.type === 'observation' ||
+      event.type === 'snapshot'
+    )
+      return;
     this.events.push(event);
     applyEventToView(this.view, event);
     this.scheduleFlush();

@@ -222,6 +222,35 @@ describe('ChatService', () => {
 
       expect(result).toHaveLength(0);
     });
+
+    it('轮次工件行（meta.kind）不参与孤儿对账——崩溃恢复不覆写轮次明细', async () => {
+      (messageRepo.findByConversationId as any).mockResolvedValue([
+        {
+          id: 'msg_1',
+          role: Role.ASSIST,
+          agentRunId: 'run_1',
+          content: '',
+          createdAt: new Date(),
+          conversationId: 'conv_1',
+        },
+        {
+          id: 'msg_r1',
+          role: Role.ASSIST,
+          agentRunId: 'run_1',
+          meta: { kind: 'run_action' },
+          content: '<tool_call>…',
+          createdAt: new Date(),
+          conversationId: 'conv_1',
+        },
+      ]);
+      (agentRunRepo.findByIds as any).mockResolvedValue([
+        { id: 'run_1', status: 'running' },
+      ]);
+
+      const result = await service.findActiveAssistantMessages('conv_1');
+
+      expect(result.map(m => m.id)).toEqual(['msg_1']);
+    });
   });
 
   describe('markMessagesTerminated', () => {
@@ -392,6 +421,32 @@ describe('ChatService', () => {
       expect(agentRunRepo.update).toHaveBeenCalledWith('run_1', {
         status: 'failed',
         completedAt: expect.any(Date),
+      });
+    });
+
+    it('轮次工件行（meta.kind）不被覆写——崩溃后部分轮次明细原样保留', async () => {
+      (agentRunRepo.findNonTerminal as any).mockResolvedValue([
+        { id: 'run_1', events: [] },
+      ]);
+      (messageRepo.findByAgentRunIds as any).mockResolvedValue([
+        { id: 'msg_ph', agentRunId: 'run_1' },
+        {
+          id: 'msg_r1',
+          agentRunId: 'run_1',
+          meta: { kind: 'run_action' },
+        },
+        {
+          id: 'msg_o1',
+          agentRunId: 'run_1',
+          meta: { kind: 'run_observation' },
+        },
+      ]);
+
+      await service.markInterruptedRuns('interrupted');
+
+      expect(messageRepo.update).toHaveBeenCalledTimes(1);
+      expect(messageRepo.update).toHaveBeenCalledWith('msg_ph', {
+        content: 'interrupted',
       });
     });
   });

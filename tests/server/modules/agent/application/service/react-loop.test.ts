@@ -9,15 +9,10 @@ import { AgentRun } from '@/server/modules/agent/domain/model/agent-run.entity';
 import { RunConfigVO } from '@/server/modules/agent/domain/model/run-config.vo';
 import type { HookContext } from '@/server/modules/agent/domain/model/hook';
 import { HookPlan, type Hook } from '@/server/modules/agent/domain/model/hook';
-import { LoopUsageHook } from '@/server/modules/agent/application/hooks/loop-usage-hook';
 import { CumulativeBudgetHook } from '@/server/modules/agent/application/hooks/cumulative-budget-hook';
 import { StuckHook } from '@/server/modules/agent/application/hooks/stuck-hook';
 import { MaxIterationsHook } from '@/server/modules/agent/application/hooks/max-iterations-hook';
-import { TrimStage } from '@/server/modules/agent/application/stages/trim-stage';
-import { MicroCompactStage } from '@/server/modules/agent/application/stages/micro-compact-stage';
-import { WindowCheckStage } from '@/server/modules/agent/application/stages/window-check-stage';
-import { RunFoldStage } from '@/server/modules/agent/application/stages/run-fold-stage';
-import { StagePlan } from '@/server/shared/context';
+import { RunContextProjector } from '@/server/modules/agent/application/service/run-context-projector';
 import { ToolSet } from '@/server/modules/agent/domain/model/tool-set.vo';
 import { ToolNotFoundError } from '@/server/modules/agent/domain/errors';
 import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
@@ -265,7 +260,7 @@ interface BuildCtxOptions {
   seed?: LlmMessage[];
   controller?: AbortController;
   hooks?: HookPlan;
-  stages?: import('@/server/shared/context').StagePlan;
+  projector?: RunContextProjector;
   toolSet?: ToolSet;
 }
 interface BuiltCtx {
@@ -282,17 +277,16 @@ const providerServiceMock = {
   resolveChatModel: () => ({ id: undefined, contextSize: 128_000 }),
 } as unknown as ModelRegistryService;
 const buildHooks = () => [
-  new LoopUsageHook(providerServiceMock),
   new CumulativeBudgetHook(),
   new StuckHook(),
   new MaxIterationsHook(),
 ];
-const buildStages = () => [
-  new TrimStage(providerServiceMock),
-  new MicroCompactStage(providerServiceMock),
-  new WindowCheckStage(providerServiceMock),
-  new RunFoldStage(providerServiceMock, summaryStubLlm() as never),
-];
+const buildProjector = () =>
+  new RunContextProjector(
+    providerServiceMock as never,
+    summaryStubLlm(),
+    makeMockCache(),
+  );
 
 // Assemble a real `AgentRunContext` (real `AgentRun`/`RunConfigVO`) with scripted LLM,
 // faked tool path — enough to drive the real `runReactLoop`.
@@ -320,7 +314,7 @@ function buildCtx(opts: BuildCtxOptions): BuiltCtx {
     messages: seed,
     base: seed.length,
     hooks: opts.hooks ?? new HookPlan(buildHooks()),
-    stages: opts.stages ?? new StagePlan(buildStages()),
+    projector: opts.projector ?? buildProjector(),
     toolSet: opts.toolSet,
     interactive: true,
   };
@@ -368,8 +362,13 @@ describe('runReactLoop', () => {
       const events = await collect(runReactLoop(ctx, runTool));
       const types = events.map(e => e.type);
 
-      // text_chunk 现由 react-loop 流式（splitter）先于 tool_call 发出
-      expect(types).toEqual(['text_chunk', 'tool_call', 'tool_result']);
+      // text_chunk 现由 react-loop 流式（splitter）先于 tool_call 发出；round 随 assistant 定稿发出
+      expect(types).toEqual([
+        'text_chunk',
+        'round',
+        'tool_call',
+        'tool_result',
+      ]);
       expect(types).not.toContain('process_summary');
       expect(types).not.toContain('loop_usage');
       expect(calls).toHaveLength(1);
@@ -608,6 +607,60 @@ describe('runReactLoop', () => {
     });
   });
 
+  describe('RoundObservationEvents', () => {
+    it('round 逐字=assistant 定稿全文，observation 逐字=工作集 USER push（持久化行 ≡ LLM 所见）', async () => {
+      const t1 = call('t1');
+      const final = responseUser('done');
+      const { ctx, runTool } = buildCtx({
+        responses: [t1, final],
+        handler: okHandler,
+      });
+
+      const events = await collect(runReactLoop(ctx, runTool));
+
+      const roundContents = events
+        .filter(e => e.type === 'round')
+        .map(e => (e as { content: string }).content);
+      expect(roundContents).toEqual([t1, final]);
+
+      const obsContents = events
+        .filter(e => e.type === 'observation')
+        .map(e => (e as { content: string }).content);
+      const pushedUser = ctx.messages
+        .filter(m => m.role === 'user')
+        .map(m => m.content);
+      expect(obsContents).toHaveLength(1);
+      expect(pushedUser).toContain(obsContents[0]);
+    });
+
+    it('parse-error 轮也发 round，observation 带 Error parsing 前缀', async () => {
+      const { ctx, runTool } = buildCtx({
+        responses: ['this is not xml at all', responseUser('ok')],
+        handler: okHandler,
+      });
+
+      const events = await collect(runReactLoop(ctx, runTool));
+
+      expect(events.filter(e => e.type === 'round')).toHaveLength(2);
+      const obs = events.find(e => e.type === 'observation') as {
+        content: string;
+      };
+      expect(obs.content).toContain('Error parsing response');
+    });
+
+    it('空响应 nudge 不发 round/observation（策略性不持久化）', async () => {
+      const { ctx, runTool } = buildCtx({
+        responses: ['', responseUser('ok')],
+        handler: okHandler,
+      });
+
+      const events = await collect(runReactLoop(ctx, runTool));
+
+      expect(events.filter(e => e.type === 'round')).toHaveLength(1);
+      expect(events.filter(e => e.type === 'observation')).toHaveLength(0);
+    });
+  });
+
   describe('TerminalResponseUser', () => {
     it('ends the loop on response_user with a single LLM call and no loop_usage', async () => {
       const { ctx, calls, runTool } = buildCtx({
@@ -651,12 +704,6 @@ describe('runReactLoop', () => {
       );
       expect(userObs).toHaveLength(1);
     });
-  });
-
-  describe('ProcessSummary', () => {
-    // process-summary 折叠已迁至 conv 侧 ProcessSummaryTransform（turn-end）；
-    // react-loop 不再在 loop-exit 折叠 processSummary。相关断言见 conv transform 测试。
-    it.todo('（已迁出）process-summary 不再在 react-loop 内折叠');
   });
 
   describe('ParallelBatch', () => {

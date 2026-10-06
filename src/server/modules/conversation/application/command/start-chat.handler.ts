@@ -9,6 +9,8 @@ import { expandMentions } from '../service/file-mention';
 import { TraceContext } from '@/server/utils/trace-context';
 import type { WorkspacePort } from '@/server/infrastructure/workspace/workspace.port';
 import { WORKSPACE_PORT } from '@/server/infrastructure/workspace/workspace.port';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
+import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
 import Logger from '@/server/utils/logger';
 
 @CommandHandler(StartChatCommand)
@@ -24,6 +26,8 @@ export class StartChatHandler {
     private eventBus: EventBus,
     @Inject(WORKSPACE_PORT)
     private workspace: WorkspacePort,
+    @Inject(MODEL_REGISTRY_PORT)
+    private readonly modelRegistry: ModelRegistryPort,
   ) {}
 
   async execute(command: StartChatCommand): Promise<{ assistantId: string }> {
@@ -98,19 +102,20 @@ export class StartChatHandler {
           );
           if (mentionExpansion) {
             ctx.messages.push({
+              ...turn.userMessage,
               id: `${turn.userMessage.id}:files`,
-              role: 'user',
               content: mentionExpansion,
-              createdAt: turn.userMessage.createdAt,
-            } as typeof turn.userMessage);
+              meta: { kind: 'files' },
+            });
           }
 
-          // turn-start transform：本相位当前仅 summary-bake 类无（process-summary 在 turn-end 烘 meta.summary）；
-          // projectToLlmMessages 读 msg.meta.summary 透传至 agent 种子作 thought。
           for await (const frame of convStages(ctx, 'turn-start')) {
             if (frame) this.sessionManager.sendFrame(conversationId, frame);
           }
-          const effectiveHistory = projectToLlmMessages(ctx.messages);
+          const effectiveHistory = projectToLlmMessages(
+            ctx.messages,
+            this.modelRegistry.resolveContextSize(ctx.runtimeConfig),
+          );
 
           this.eventBus.publish(
             new TurnInitiated(conversationId, {

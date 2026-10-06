@@ -14,7 +14,7 @@ import { AgentService } from './application/service/agent.service';
 import { SkillService } from './application/service/skill.service';
 import { ToolService } from './application/service/tool.service';
 import { HOOK_TYPES } from './application/hooks/registry';
-import { STAGE_TYPES } from './application/stages';
+import { RunContextProjector } from './application/service/run-context-projector';
 import { createTool, toolIdOf } from './application/tools/register-tool';
 import { TOOL_REGISTRY } from './implementations/tools/registry';
 import {
@@ -27,7 +27,6 @@ import type { Tool } from './domain/model/tool.base';
 import { CacheProvider } from './infrastructure/cache.provider';
 import { AuthorizationProvider } from './infrastructure/authorization.provider';
 
-// 工具构造依赖接线表（createTool 经 useFactory 定参注入，esbuild 无 paramtypes 故显式）
 @Module({
   imports: [CqrsModule, DocumentModule],
   controllers: [HumanInputController, AgentController, SttController],
@@ -49,11 +48,11 @@ import { AuthorizationProvider } from './infrastructure/authorization.provider';
       useClass: T,
       scope: Scope.TRANSIENT,
     })),
-    ...STAGE_TYPES.map(T => ({
-      provide: T,
-      useClass: T,
+    {
+      provide: RunContextProjector,
+      useClass: RunContextProjector,
       scope: Scope.TRANSIENT,
-    })),
+    },
     // 工具:类自注册(Nest 经构造器 @Inject 元数据解析依赖,单一事实源=构造器),
     // string-token 工厂只做 createTool 收尾(config/id/logger)——LLM 运行期按 id 寻址。
     ...TOOL_REGISTRY.map(({ clazz }) => clazz),

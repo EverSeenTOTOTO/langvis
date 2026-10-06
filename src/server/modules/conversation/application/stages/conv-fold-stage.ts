@@ -10,6 +10,7 @@ import type {
 import { SNAPSHOT_PROMPT } from '@/server/shared/context';
 import {
   findLatestCompactionSummary,
+  projectTailToLlmMessages,
   toLlmMessages,
 } from '@/server/modules/conversation/application/service/history-projection';
 import { fold } from '@/server/shared/compaction';
@@ -58,8 +59,9 @@ export class ConvFoldStage implements ContextStage {
     const tail = summary ? history.slice(index + 1) : history;
     if (tail.length === 0) return;
 
-    const effective = summary ? [summary, ...tail] : tail;
-    const used = estimateTokens(toLlmMessages(effective));
+    // 折叠输入与种子装配同源投影（C 前缀 + detail/summary 视图，不双计占位与轮次）。
+    const messages = projectTailToLlmMessages(history, contextSize);
+    const used = estimateTokens(messages);
     const limit = contextSize * convFold.threshold;
     if (used <= limit) {
       this.logger.debug(
@@ -71,11 +73,6 @@ export class ConvFoldStage implements ContextStage {
     this.logger.info(
       `History over fold threshold (${used}/${contextSize}) — folding ${tail.length} messages`,
     );
-
-    const tailMessages = toLlmMessages(tail);
-    const messages = summary
-      ? [{ role: 'user' as const, content: summary.content }, ...tailMessages]
-      : tailMessages;
     const content = await fold({
       llm: this.llm,
       messages,
