@@ -24,7 +24,7 @@ import {
 import {
   createActivationMessages,
   createTurnMessages,
-} from '../../domain/service/message-factory';
+} from './message-factory';
 import {
   configSchema,
   type ConversationConfig,

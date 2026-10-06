@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import type { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import { createTool } from '@/server/modules/agent/application/tools/register-tool';
 import type { ToolCallContext } from '@/server/modules/agent/domain/port/tool-call-context.port';
 import DocumentMetadataExtractTool from '@/server/modules/agent/implementations/tools/DocumentMetadataExtract/index';
@@ -33,9 +34,12 @@ const META_JSON = JSON.stringify({
 });
 
 function makeTool(workspace: unknown) {
-  return createTool(DocumentMetadataExtractTool as never, config as never, [
-    workspace,
-  ]);
+  return createTool(
+    new (DocumentMetadataExtractTool as unknown as new (...a: any[]) => Tool)(
+      workspace,
+    ),
+    config as never,
+  );
 }
 
 describe('DocumentMetadataExtract 契约', () => {

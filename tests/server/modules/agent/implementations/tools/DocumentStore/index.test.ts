@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import type { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import { createTool } from '@/server/modules/agent/application/tools/register-tool';
 import type { ToolCallContext } from '@/server/modules/agent/domain/port/tool-call-context.port';
 import DocumentStoreTool from '@/server/modules/agent/implementations/tools/DocumentStore/index';
@@ -48,11 +49,14 @@ function makeTool() {
       .fn()
       .mockResolvedValue({ documentId: 'doc_1', chunkCount: 2 }),
   };
-  const tool = createTool(DocumentStoreTool as never, config as never, [
-    repo,
-    { readFile: vi.fn() },
-    toolService,
-  ]);
+  const tool = createTool(
+    new (DocumentStoreTool as unknown as new (...a: any[]) => Tool)(
+      repo,
+      { readFile: vi.fn() },
+      toolService,
+    ),
+    config as never,
+  );
   return { tool, embedInputs };
 }
 

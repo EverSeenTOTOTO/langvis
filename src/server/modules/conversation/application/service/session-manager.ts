@@ -5,7 +5,7 @@ import { EventBus } from '@nestjs/cqrs';
 import { ChatService } from './chat.service';
 import { ConversationSession } from './conversation-session';
 import { ConversationDisposed } from '../../contracts';
-import type { ConversationContext } from '../../domain/model/conv-transform';
+import type { ConversationContext } from '../../domain/model/context';
 import type { ConversationConfig } from '@/server/modules/conversation/contracts';
 import type { StagePlan } from '@/server/shared/context';
 import { CONTEXT_STAGES } from '../stages';

@@ -48,17 +48,9 @@ export const toolIdOf = (Clz: new (...params: any[]) => Tool): ToolIds => {
   return token;
 };
 
-/** 构造工具实例并注入 config/id/logger（AgentModule 按 string-token 注册为 provider）。 */
-// 构造依赖经 AgentModule 的 TOOL_DEPS 接线表按位传入（esbuild 无 paramtypes）。
-export const createTool = (
-  Clz: new (...params: any[]) => Tool,
-
-  config: any,
-  deps: unknown[] = [],
-): Tool => {
-  const token = toolIdOf(Clz);
-
-  const instance = new (Clz as any)(...deps);
+/** 工具实例收尾:挂 config/id/logger(构造由 Nest 经构造器 @Inject 元数据完成)。 */
+export const createTool = (instance: Tool, config: any): Tool => {
+  const token = toolIdOf(instance.constructor as new () => Tool);
   Reflect.set(instance, 'config', config);
   Reflect.set(instance, 'id', token);
   Reflect.set(instance, 'logger', logger.child({ source: token }));

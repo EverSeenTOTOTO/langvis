@@ -34,6 +34,7 @@ The user's shell aliases `rm`/`mv`/`cp`/`ln` with `-i` (interactive confirm) via
   - `tc_` - tool call
 - **Prefer application-layer timestamps over database-generated ones** (e.g., avoid `@CreateDateColumn`). Use `new Date()` in service layer to ensure consistent timezone handling across all timestamp fields.
 - **Server CQRS layering**: A handler orchestrates one use case (load aggregate → call its method → persist → publish event); it must **never** hold business rules or state-dependent authorization. Invariants live on the aggregate (or repo-scope for ownership). Input-shape validation belongs at the DTO/schema boundary; domain/invariant validation belongs in the aggregate. Full guide + handler decision checklist: [docs/cqrs-layering.md](docs/cqrs-layering.md).
+- **Injection token naming encodes boundaries**: `@Inject(XxService)` (class token) = local collaboration — same-BC service or framework object, no boundary crossed. `@Inject(XX_PORT / XX_REPOSITORY / XX_FACTORY)` (SCREAMING symbol) = crossing an architecture boundary (BC edge or infra edge) via contract/port. Seeing a SCREAMING token means "the other side is behind a seam — check the contract before changing". Rules are machine-enforced by `.dependency-cruiser.cjs` (runs in `make lint`).
 
 ## Testing & Validation
 

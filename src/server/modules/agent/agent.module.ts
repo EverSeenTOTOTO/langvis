@@ -1,4 +1,4 @@
-import { Module, Scope, type InjectionToken } from '@nestjs/common';
+import { Module, Scope } from '@nestjs/common';
 import { CqrsModule } from '@nestjs/cqrs';
 import { DocumentModule } from '@/server/modules/document/document.module';
 import { HumanInputController } from './human-input.controller';
@@ -17,30 +17,17 @@ import { HOOK_TYPES } from './application/hooks/registry';
 import { STAGE_TYPES } from './application/stages';
 import { createTool, toolIdOf } from './application/tools/register-tool';
 import { TOOL_REGISTRY } from './implementations/tools/registry';
-import { ToolIds } from '@/shared/constants';
 import {
   AGENT_RUN_REPOSITORY,
   CACHE_PORT,
   AUTHORIZATION_PORT,
 } from './agent.di-tokens';
 import { AgentRunRepository } from './infrastructure/persistence/agent-run.repository';
+import type { Tool } from './domain/model/tool.base';
 import { CacheProvider } from './infrastructure/cache.provider';
 import { AuthorizationProvider } from './infrastructure/authorization.provider';
-import { WORKSPACE_PORT } from '@/server/infrastructure/workspace/workspace.port';
-import { DOCUMENT_REPOSITORY } from '@/server/modules/document/document.di-tokens';
 
 // 工具构造依赖接线表（createTool 经 useFactory 定参注入，esbuild 无 paramtypes 故显式）
-const TOOL_DEPS: Partial<Record<string, InjectionToken[]>> = {
-  [ToolIds.CALL_SUBAGENTS]: [AgentRunExecutor, AgentService],
-  [ToolIds.BASH]: [BackgroundTaskRegistry],
-  [ToolIds.SKILL_CALL]: [SkillService],
-  [ToolIds.LIST_TOOLS]: [ToolService, SkillService],
-  [ToolIds.DOCUMENT_SEARCH]: [DOCUMENT_REPOSITORY, ToolService],
-  [ToolIds.DOCUMENT_STORE]: [DOCUMENT_REPOSITORY, WORKSPACE_PORT, ToolService],
-  [ToolIds.FILE_EDIT]: [WORKSPACE_PORT, ToolService],
-  [ToolIds.DOCUMENT_METADATA_EXTRACT]: [WORKSPACE_PORT],
-};
-
 @Module({
   imports: [CqrsModule, DocumentModule],
   controllers: [HumanInputController, AgentController, SttController],
@@ -67,16 +54,14 @@ const TOOL_DEPS: Partial<Record<string, InjectionToken[]>> = {
       useClass: T,
       scope: Scope.TRANSIENT,
     })),
-    // 工具实例：静态 registry 生成 string-token providers（LLM 运行期按 id 寻址）
-    ...TOOL_REGISTRY.map(({ clazz, config }) => {
-      const deps = TOOL_DEPS[toolIdOf(clazz)] ?? [];
-      return {
-        provide: toolIdOf(clazz),
-        useFactory: (...resolved: unknown[]) =>
-          createTool(clazz, config, resolved),
-        inject: deps,
-      };
-    }),
+    // 工具:类自注册(Nest 经构造器 @Inject 元数据解析依赖,单一事实源=构造器),
+    // string-token 工厂只做 createTool 收尾(config/id/logger)——LLM 运行期按 id 寻址。
+    ...TOOL_REGISTRY.map(({ clazz }) => clazz),
+    ...TOOL_REGISTRY.map(({ clazz, config }) => ({
+      provide: toolIdOf(clazz),
+      useFactory: (instance: Tool) => createTool(instance, config),
+      inject: [clazz],
+    })),
     AgentRunHandler,
     CancelRunHandler,
     ConversationDisposedHandler,

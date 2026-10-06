@@ -11,7 +11,7 @@ async function drain(gen: AsyncGenerator<unknown, unknown, void>) {
 }
 
 function makeTool() {
-  return createTool(DateTimeGetTool as never, config as never, []);
+  return createTool(new DateTimeGetTool(), config as never);
 }
 
 function ctxOf(input: Record<string, unknown>): ToolCallContext {
