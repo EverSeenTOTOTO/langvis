@@ -52,6 +52,11 @@ build: clean
 start: build
 	NODE_ENV=production node ${DIST}/server.js
 
+# 部署：先构建再拉起——reload 已注册的 ai，未注册则首次 start。
+.PHONY: deploy
+deploy: build
+	NODE_ENV=production pm2 reload ai --update-env 2>/dev/null || NODE_ENV=production pm2 start ${DIST}/server.js --name ai
+
 .PHONY: test
 test:
 	pnpm exec vitest run
