@@ -91,7 +91,7 @@ describe('RunContextProjector — project（trim/micro-compact 读时视图）',
     const view = await p.project(ctx);
 
     expect(view.messages).toEqual(log);
-    expect(view.stubbedDelta).toBe(0);
+    expect(view.events).toEqual([]);
     expect(offload).not.toHaveBeenCalled();
     expect(ctx.messages).toEqual(log); // append-only：日志永不改写
   });
@@ -116,7 +116,9 @@ describe('RunContextProjector — project（trim/micro-compact 读时视图）',
       m.content.includes('[offloaded to file'),
     );
     expect(stubbed).toHaveLength(2);
-    expect(v1.stubbedDelta).toBe(2);
+    expect(
+      v1.events.filter(e => e.type === 'hook' && e.hookId === 'trim'),
+    ).toHaveLength(1);
     // 日志不动：桩只存在于视图
     expect(ctx.messages[1]!.content).toBe(`Observation: ${body(8000)}`);
     // 桩含回取指引与配对动作 hint
@@ -124,7 +126,7 @@ describe('RunContextProjector — project（trim/micro-compact 读时视图）',
     expect(stubbed[0]!.content).toContain('bash-ls');
 
     const v2 = await p.project(ctx);
-    expect(v2.stubbedDelta).toBe(0); // 遥测只在增量时发
+    expect(v2.events).toEqual([]); // 遥测只在增量时发
     expect(offload).toHaveBeenCalledTimes(2);
   });
 
@@ -171,7 +173,11 @@ describe('RunContextProjector — project（trim/micro-compact 读时视图）',
     const view = await p.project(ctx);
 
     // obsA(2)/obsB(5) 满龄桩化且窗外；obsA 被后续回取保护、obsB 未被回取 → 丢弃。
-    expect(view.droppedDelta).toBe(1);
+    expect(
+      view.events.filter(
+        e => e.type === 'hook' && e.hookId === 'micro-compact',
+      ),
+    ).toHaveLength(1);
     expect(
       view.messages.some(m => m.content.includes('cmd1')),
       'obsB 的配对动作仍在视图',
@@ -188,12 +194,14 @@ describe('RunContextProjector — project（trim/micro-compact 读时视图）',
     // seed 1 行 500 字，loop 空 → last 落在 seed 内
     const seedOnly = makeCtx([userMsg(body(500))], { base: 1 });
     const v1 = await p.project(seedOnly);
-    expect(v1.overflow).toEqual({ seedFills: true });
+    expect(v1.overflow?.seedFills).toBe(true);
+    expect(v1.events.map(e => e.type)).toEqual(['hook', 'text_chunk']);
+    expect(v1.overflow?.text).toContain("couldn't be produced");
 
     // loop 有行 → last 在 loop 段
     const withLoop = makeCtx([userMsg(body(500)), obs(body(500))], { base: 1 });
     const v2 = await p.project(withLoop);
-    expect(v2.overflow).toEqual({ seedFills: false });
+    expect(v2.overflow?.seedFills).toBe(false);
   });
 });
 

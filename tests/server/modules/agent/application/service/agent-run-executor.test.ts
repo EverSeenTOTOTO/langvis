@@ -18,8 +18,7 @@ function identityProjector(): RunProjector {
       messages: ctx.messages,
       tokens: 0,
       total: undefined,
-      stubbedDelta: 0,
-      droppedDelta: 0,
+      events: [],
     }),
     afterObservation: async function* () {},
   };

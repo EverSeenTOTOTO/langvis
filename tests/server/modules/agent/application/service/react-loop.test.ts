@@ -661,6 +661,35 @@ describe('runReactLoop', () => {
     });
   });
 
+  describe('WindowOverflow', () => {
+    it('投影视图超窗：直发投影器遥测(hook+text_chunk) + 日志落解释行 + StopLoop 收尾', async () => {
+      const { ctx, runTool } = buildCtx({
+        responses: [call('t1')],
+        handler: okHandler,
+        seed: [{ role: 'user', content: 'x'.repeat(10_000) }],
+        projector: new RunContextProjector(
+          { resolveContextSize: () => 100 } as never,
+          summaryStubLlm(),
+          makeMockCache(),
+        ),
+      });
+
+      const events = await collect(runReactLoop(ctx, runTool));
+      const types = events.map(e => e.type);
+
+      // 投影器塑形的遥测直发；无 LLM 调用
+      expect(types).toContain('hook');
+      expect(types).toContain('text_chunk');
+      expect(types.some(t => t === 'tool_call')).toBe(false);
+      // 解释行落进 append-only 日志（seed 过大分支）
+      const explained = ctx.messages.filter(m =>
+        m.content.includes("couldn't be produced"),
+      );
+      expect(explained).toHaveLength(1);
+      expect(explained[0]!.content).toContain('seed already fills');
+    });
+  });
+
   describe('TerminalResponseUser', () => {
     it('ends the loop on response_user with a single LLM call and no loop_usage', async () => {
       const { ctx, calls, runTool } = buildCtx({

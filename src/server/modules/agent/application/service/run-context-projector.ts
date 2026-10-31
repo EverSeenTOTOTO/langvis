@@ -244,17 +244,48 @@ export class RunContextProjector implements RunProjector {
     this.prevStubbed = this.stubs.size;
     this.prevDropped = dropped;
 
-    return {
-      messages,
-      tokens,
-      total,
-      overflow:
-        total && tokens > total
-          ? { seedFills: messages.length - 1 < base }
-          : undefined,
-      stubbedDelta,
-      droppedDelta,
-    };
+    // 遥测由知情人塑形，loop 直发——trim → micro-compact → 超窗（stages 时代的事件序）。
+    const events: RunEvent[] = [];
+    if (stubbedDelta > 0) {
+      events.push({
+        type: 'hook',
+        hookId: 'trim',
+        summary: `trimmed ${stubbedDelta} aged message(s) to hint stubs`,
+        data: {
+          usage: { used: tokens, total: total ?? 0 },
+          trimmed: stubbedDelta,
+        },
+      });
+    }
+    if (droppedDelta > 0) {
+      events.push({
+        type: 'hook',
+        hookId: 'micro-compact',
+        summary: `dropped ${droppedDelta} aged tool-result stub(s)`,
+        data: { usage: { used: 0, total: total ?? 0 }, dropped: droppedDelta },
+      });
+    }
+    let overflow: RunView['overflow'];
+    if (total && tokens > total) {
+      const seedFills = messages.length - 1 < base;
+      const reason = seedFills
+        ? "the conversation seed already fills the model's context window"
+        : "the conversation already fills the model's context window";
+      const text = overflowMessage(reason);
+      this.logger.error(
+        `unrecoverable overflow (run ${ctx.runId}): ${tokens} > ${total} (${reason})`,
+      );
+      events.push({
+        type: 'hook',
+        hookId: 'window-check',
+        summary: 'unrecoverable overflow (context fills window)',
+        data: { usage: { used: tokens, total } },
+      });
+      events.push({ type: 'text_chunk', content: text });
+      overflow = { seedFills, text };
+    }
+
+    return { messages, tokens, total, overflow, events };
   }
 
   async *afterObservation(

@@ -18,7 +18,7 @@ import {
   ContinueTick,
   StopLoop,
 } from '@/server/modules/agent/domain/model/hook';
-import { overflowMessage } from './run-context-projector';
+import { mergeGenerators } from '@/server/utils/mergeGenerators';
 import Logger from '@/server/utils/logger';
 import { traceGen } from '@/server/utils/otel';
 
@@ -41,51 +41,16 @@ async function* exitLoop(ctx: AgentRunContext): AsyncGenerator<RunEvent, void> {
 
 // ── 多动作批调度：parallel 段内并发、serial 是栅栏（排干在飞行批后独自执行）──
 
-/** 并发段驱动：各生成器事件经共享队列实时交织产出（不等最慢者），返回值按入参序收集。 */
+/** 并发段策略（汇流内核见 utils/mergeGenerators）：事件实时交织，返回值按入参序收集；任一失败整段抛错。 */
 async function* runConcurrent(
   generators: AsyncGenerator<RunEvent, ToolRunResult, void>[],
 ): AsyncGenerator<RunEvent, ToolRunResult[], void> {
-  const queue: RunEvent[] = [];
-  const results = new Array<ToolRunResult>(generators.length);
-  let remaining = generators.length;
-  let firstError: unknown;
-  let resolve: (() => void) | undefined;
-  const notify = () => {
-    resolve?.();
-    resolve = undefined;
-  };
-
-  const workers = Promise.all(
-    generators.map(async (gen, idx) => {
-      try {
-        for (;;) {
-          const r = await gen.next();
-          if (r.done) {
-            results[idx] = r.value;
-            break;
-          }
-          queue.push(r.value);
-        }
-      } catch (err) {
-        firstError ??= err;
-      } finally {
-        remaining--;
-        notify();
-      }
-    }),
-  );
-
-  while (remaining > 0 || queue.length > 0) {
-    if (queue.length === 0) {
-      await new Promise<void>(r => {
-        resolve = r;
-      });
-      continue;
-    }
-    yield queue.shift()!;
+  const outcomes = yield* mergeGenerators(generators);
+  const results: ToolRunResult[] = [];
+  for (const o of outcomes) {
+    if (!o || !o.ok) throw o?.error;
+    results.push(o.value);
   }
-  await workers;
-  if (firstError !== undefined) throw firstError;
   return results;
 }
 
@@ -116,30 +81,6 @@ async function* executeBatch(
   return results;
 }
 
-/** 不可恢复超窗：解释 + StopLoop 前置事件（文案自 window-check 时代逐字保留）。 */
-function* overflowEvents(
-  ctx: AgentRunContext,
-  used: number,
-  total: number | undefined,
-  seedFills: boolean,
-): Generator<RunEvent, void> {
-  const reason = seedFills
-    ? "the conversation seed already fills the model's context window"
-    : "the conversation already fills the model's context window";
-  logger.error(
-    `unrecoverable overflow (run ${ctx.runId}): ${used} > ${total} (${reason})`,
-  );
-  yield {
-    type: 'hook',
-    hookId: 'window-check',
-    summary: 'unrecoverable overflow (context fills window)',
-    data: { usage: { used, total: total ?? 0 } },
-  };
-  const text = overflowMessage(reason);
-  yield { type: 'text_chunk', content: text };
-  ctx.messages.push({ role: Role.ASSIST, content: text });
-}
-
 export async function* runReactLoop(
   ctx: AgentRunContext,
   runTool: ToolExecutor,
@@ -150,38 +91,12 @@ export async function* runReactLoop(
   for (;;) {
     ctx.signal.throwIfAborted();
     try {
-      // 读时投影：append-only 日志 → 本 tick LLM 视图（trim/micro-compact 过滤 + 遥测）。
+      // 读时投影：append-only 日志 → 本 tick LLM 视图；遥测事件由投影器塑形、此处直发。
       const view = await ctx.projector.project(ctx);
       ctx.projected = view.messages;
-      if (view.stubbedDelta > 0) {
-        yield {
-          type: 'hook',
-          hookId: 'trim',
-          summary: `trimmed ${view.stubbedDelta} aged message(s) to hint stubs`,
-          data: {
-            usage: { used: view.tokens, total: view.total ?? 0 },
-            trimmed: view.stubbedDelta,
-          },
-        };
-      }
-      if (view.droppedDelta > 0) {
-        yield {
-          type: 'hook',
-          hookId: 'micro-compact',
-          summary: `dropped ${view.droppedDelta} aged tool-result stub(s)`,
-          data: {
-            usage: { used: 0, total: view.total ?? 0 },
-            dropped: view.droppedDelta,
-          },
-        };
-      }
+      yield* view.events;
       if (view.overflow) {
-        yield* overflowEvents(
-          ctx,
-          view.tokens,
-          view.total,
-          view.overflow.seedFills,
-        );
+        ctx.messages.push({ role: Role.ASSIST, content: view.overflow.text });
         throw new StopLoop();
       }
 

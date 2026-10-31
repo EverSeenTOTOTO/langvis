@@ -26,15 +26,15 @@ export interface ParsedAction {
   input: Record<string, unknown>;
 }
 
-/** 读时投影结果：LLM 所见视图 + 用量 + 溢出信号 + 遥测增量。 */
+/** 读时投影结果：LLM 所见视图 + 用量 + 溢出信号 + 投影器遥测事件（loop 直发）。 */
 export interface RunView {
   messages: LlmMessage[];
   tokens: number;
   total: number | undefined;
-  /** 不可恢复超窗（trim/fold 后仍装不下）；seedFills 区分 seed 自身过大。 */
-  overflow?: { seedFills: boolean };
-  stubbedDelta: number;
-  droppedDelta: number;
+  /** 不可恢复超窗（trim/fold 后仍装不下）；text = 收尾解释文案，loop 落一条 assistant 后停。 */
+  overflow?: { seedFills: boolean; text: string };
+  /** trim/micro-compact 增量遥测 + 超窗 hook/text_chunk——由知情人（投影器）塑形。 */
+  events: RunEvent[];
 }
 
 /** run 上下文投影器：append-only 日志 → LLM 视图（trim/micro-compact 读时过滤 + fold 追加标记）。 */
