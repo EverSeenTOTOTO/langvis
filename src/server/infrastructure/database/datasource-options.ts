@@ -1,11 +1,10 @@
 import type { DataSourceOptions } from 'typeorm';
-import { AgentRunEntity } from '@/shared/entities/AgentRun';
 import { ConversationEntity } from '@/shared/entities/Conversation';
+import { ConversationEventEntity } from '@/shared/entities/ConversationEvent';
 import { ConversationGroupEntity } from '@/shared/entities/ConversationGroup';
 import { DocumentChunkEntity } from '@/shared/entities/DocumentChunk';
 import { DocumentEntity } from '@/shared/entities/Document';
 import { EmailEntity } from '@/shared/entities/Email';
-import { MessageEntity } from '@/shared/entities/Message';
 import { SettingsEntity } from '@/shared/entities/Settings';
 import {
   entities,
@@ -30,9 +29,8 @@ export function buildDataSourceOptions(): DataSourceOptions {
     logging: false,
     entities: [
       ...entities,
-      AgentRunEntity,
       ConversationEntity,
-      MessageEntity,
+      ConversationEventEntity,
       ConversationGroupEntity,
       DocumentEntity,
       DocumentChunkEntity,

@@ -1,5 +1,5 @@
 import { ToolIds } from '@/shared/constants';
-import { Role } from '@/shared/entities/Message';
+import { Role } from '@/shared/types/entities';
 import { stripThinking } from '@/server/modules/agent/domain/model/llm-text';
 import type { ParsedAction } from '@/server/modules/agent/domain/port/agent-run-context.port';
 import type { LlmMessage } from '@/shared/types/entities';
@@ -139,19 +139,6 @@ export async function* responseUser(
       input: { message },
     }),
   });
-}
-
-/** assistant 文本 → response_user XML（思维链归原生 reasoning 通道，信封不带 thought）。raw=已是工具调用信封，原样透传。 */
-export function restoreReactMessage(m: LlmMessage): LlmMessage {
-  return m.role === 'assistant' && !m.raw
-    ? {
-        role: 'assistant' as const,
-        content: serializeAction({
-          tool: ToolIds.RESPONSE_USER,
-          input: { message: m.content },
-        }),
-      }
-    : { role: m.role, content: m.content };
 }
 
 // ── 流式信封切分（react-loop 边流边发；与 parseResponse 同源维护 wire format）──

@@ -14,8 +14,8 @@ export class RunEventHandler {
   ) {}
 
   async handle(event: RunEvent): Promise<void> {
-    const { conversationId, messageId, event: enriched } = event.payload;
-    this.sessionManager.handleRunEvent(conversationId, messageId, enriched);
+    const { conversationId, turnId, event: enriched } = event.payload;
+    this.sessionManager.handleRunEvent(conversationId, turnId, enriched);
     if (
       enriched.type === 'round' ||
       enriched.type === 'observation' ||

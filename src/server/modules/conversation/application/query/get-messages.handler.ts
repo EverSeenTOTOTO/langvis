@@ -1,58 +1,39 @@
 import { Inject } from '@nestjs/common';
 import { QueryHandler } from '@nestjs/cqrs';
-import { MESSAGE_REPOSITORY } from '../../conversation.di-tokens';
-import type { MessageRepositoryPort } from '../../domain/port/message.repository.port';
-import { AGENT_RUN_REPOSITORY } from '@/server/modules/agent/agent.di-tokens';
-import type { AgentRunRepositoryPort } from '@/server/modules/agent/contracts';
-import { Role } from '@/shared/entities/Message';
-import type { Message } from '@/shared/types/entities';
-import { RunViewCache } from '@/server/modules/conversation/application/service/run-view-cache';
+import { CONVERSATION_EVENT_REPOSITORY } from '../../conversation.di-tokens';
+import type { ConversationEventRepositoryPort } from '../../domain/port/conversation-event.repository.port';
+import { projectBubbles } from '@/server/shared/context';
 import { GetMessagesQuery } from '../../contracts';
 
-// 读模型组装：assistant 消息用 projectRun(run.events) 派生 steps/status/audio，不物化派生结果；
-// 终态 run 投影经 RunViewCache 复用，避免每次读对话全量重 fold 历史事件。
+const MESSAGE_TAG_RE = /<message>([\s\S]*?)<\/message>/;
+const ENTITIES: Record<string, string> = {
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&apos;': "'",
+  '&amp;': '&',
+};
+
+/** 终稿信封(response_user <message> 体)解包为纯文本气泡;非终稿信封原样透出。 */
+function unwrapFinal(content: string): string {
+  const m = content.match(MESSAGE_TAG_RE);
+  if (!m) return content;
+  return m[1]!.replace(/&(?:lt|gt|quot|apos|amp);/g, e => ENTITIES[e] ?? e);
+}
+
+// 读模型组装:事件日志 → 气泡投影(user=user_input;assistant=turn 末条输出解信封,
+// 空转降级 run_ended.reason)。steps/status/audio 等 run 派生字段不再输出(CLI 剥弃)。
 @QueryHandler(GetMessagesQuery)
 export class GetMessagesHandler {
   constructor(
-    @Inject(MESSAGE_REPOSITORY) private messageRepo: MessageRepositoryPort,
-    @Inject(AGENT_RUN_REPOSITORY)
-    private agentRunRepo: AgentRunRepositoryPort,
-    @Inject(RunViewCache) private viewCache: RunViewCache,
+    @Inject(CONVERSATION_EVENT_REPOSITORY)
+    private eventRepo: ConversationEventRepositoryPort,
   ) {}
 
-  async execute(query: GetMessagesQuery): Promise<Message[]> {
-    const all = await this.messageRepo.findByConversationId(
+  async execute(query: GetMessagesQuery) {
+    const events = await this.eventRepo.findByConversationId(
       query.conversationId,
     );
-    // 展示读模型：system prompt 与 meta.kind 脚手架（session-context/compact）不是对话内容，
-    // 与 groupIntoTurns 同约定过滤——历史重放不得把它们渲染成气泡
-    const messages = all.filter(m => m.role !== Role.SYSTEM && !m.meta?.kind);
-
-    const agentRunIds = messages
-      .filter(m => m.role === Role.ASSIST && m.agentRunId)
-      .map(m => m.agentRunId!);
-    const agentRuns =
-      agentRunIds.length > 0
-        ? await this.agentRunRepo.findByIds(agentRunIds)
-        : [];
-    const runMap = new Map(agentRuns.map(r => [r.id, r]));
-
-    return messages.map(msg => {
-      if (msg.role === Role.ASSIST && msg.agentRunId) {
-        const run = runMap.get(msg.agentRunId);
-        if (run) {
-          const view = this.viewCache.project(run);
-          return {
-            ...msg,
-            content: msg.content || view.content,
-            steps: view.steps,
-            status: run.status,
-            audio: view.audio,
-          };
-        }
-        return { ...msg, steps: null, status: null, audio: null };
-      }
-      return msg;
-    });
+    return projectBubbles(events, { unwrap: unwrapFinal });
   }
 }

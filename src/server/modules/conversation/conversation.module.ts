@@ -15,32 +15,32 @@ import { TruncateChatHandler } from './application/command/truncate-chat.handler
 import { GetSessionStateHandler } from './application/query/get-session-state.handler';
 import { GetMessagesHandler } from './application/query/get-messages.handler';
 import { GetConversationsByWorkspaceHandler } from './application/query/get-conversations-by-workspace.handler';
-import { GetRunViewHandler } from './application/query/get-run-view.handler';
 import { RunStartedHandler } from './application/event/run-started.handler';
 import { RunEventHandler } from './application/event/run-event.handler';
+import {
+  RunLifecycleStartedHandler,
+  RunLifecycleEndedHandler,
+} from './application/event/run-lifecycle.handler';
 import { CompleteTurnHandler } from './application/event/complete-turn.handler';
 import { ChatService } from './application/service/chat.service';
 import {
-  ReconstructStage,
   ConvFoldStage,
   UsageStage,
   CONTEXT_STAGES,
 } from './application/stages';
 import { SessionManager } from './application/service/session-manager';
 import { RunMessageProjector } from './application/service/run-message-projector';
-import { RunViewCache } from './application/service/run-view-cache';
 import { OrphanRunReconciler } from './application/service/orphan-run-reconciler';
-import { MessageRepository } from './infrastructure/persistence/message.repository';
 import { ConversationRepository } from './infrastructure/persistence/conversation.repository';
+import { ConversationEventRepository } from './infrastructure/persistence/conversation-event.repository';
 import {
-  MESSAGE_REPOSITORY,
   CONVERSATION_REPOSITORY,
+  CONVERSATION_EVENT_REPOSITORY,
 } from './conversation.di-tokens';
-import { AgentModule } from '@/server/modules/agent/agent.module';
 import { StagePlan } from '@/server/shared/context';
 
 @Module({
-  imports: [CqrsModule, AgentModule],
+  imports: [CqrsModule],
   controllers: [
     ChatController,
     ConversationController,
@@ -52,26 +52,24 @@ import { StagePlan } from '@/server/shared/context';
       useFactory: () => (req: Request, res: Response) =>
         new SSEServerTransport(req, res),
     },
-    MessageRepository,
-    { provide: MESSAGE_REPOSITORY, useExisting: MessageRepository },
     ConversationRepository,
     { provide: CONVERSATION_REPOSITORY, useExisting: ConversationRepository },
+    ConversationEventRepository,
+    {
+      provide: CONVERSATION_EVENT_REPOSITORY,
+      useExisting: ConversationEventRepository,
+    },
     ChatService,
     SessionManager,
     RunMessageProjector,
-    RunViewCache,
     OrphanRunReconciler,
-    ReconstructStage,
     ConvFoldStage,
     UsageStage,
     {
       provide: CONTEXT_STAGES,
-      useFactory: (
-        reconstruct: ReconstructStage,
-        convFold: ConvFoldStage,
-        usage: UsageStage,
-      ) => new StagePlan([reconstruct, convFold, usage]),
-      inject: [ReconstructStage, ConvFoldStage, UsageStage],
+      useFactory: (convFold: ConvFoldStage, usage: UsageStage) =>
+        new StagePlan([convFold, usage]),
+      inject: [ConvFoldStage, UsageStage],
     },
     ConversationActivateHandler,
     CreateConversationHandler,
@@ -82,10 +80,12 @@ import { StagePlan } from '@/server/shared/context';
     GetSessionStateHandler,
     GetMessagesHandler,
     GetConversationsByWorkspaceHandler,
-    GetRunViewHandler,
     RunStartedHandler,
     RunEventHandler,
+    RunLifecycleStartedHandler,
+    RunLifecycleEndedHandler,
     CompleteTurnHandler,
   ],
+  exports: [CONVERSATION_EVENT_REPOSITORY],
 })
 export class ConversationModule {}

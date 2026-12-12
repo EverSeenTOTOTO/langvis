@@ -13,6 +13,7 @@ function makeCtx(input: unknown, signal?: AbortSignal) {
     workDir: '/tmp/wd',
     llm: {},
     runId: 'run_parent',
+    run: { runId: 'run_parent' },
     runtimeConfig: { model: { modelId: 'p:m' } },
   } as never;
 }
@@ -159,6 +160,7 @@ describe('CallSubagentsTool', () => {
 
     const params = launch.mock.calls[0][0] as LaunchParams;
     expect(params.parentSignal).toBe(controller.signal);
+    expect(params.parentRunId).toBe('run_parent');
     expect(params.interactive).toBe(false);
     expect(params.workDir).toBe('/tmp/wd');
     expect(params.runtimeConfig).toEqual({ model: { modelId: 'p:m' } });

@@ -30,18 +30,18 @@ class FakeTransport extends Transport<StreamFrame> {
   }
 }
 
-function makeMockChat(activeMessages: unknown[]): ChatService {
+function makeMockChat(): ChatService {
   return {
-    findActiveAssistantMessages: vi.fn().mockResolvedValue(activeMessages),
-    markMessagesTerminated: vi.fn().mockResolvedValue(undefined),
+    findOpenRuns: vi.fn().mockResolvedValue([]),
+    appendRunEnded: vi.fn().mockResolvedValue(undefined),
   } as unknown as ChatService;
 }
 
-function makeManager(activeMessages: unknown[] = []): {
+function makeManager(): {
   manager: SessionManager;
   chat: ChatService;
 } {
-  const chat = makeMockChat(activeMessages);
+  const chat = makeMockChat();
   const provider = {
     resolveContextSize: vi.fn().mockReturnValue(8000),
   } as unknown as ModelRegistryService;
@@ -115,7 +115,7 @@ describe('SessionManager', () => {
 
   describe('取消路径的帧契约（客户端靠 cancelled 事件出 agent_end 清 UI）', () => {
     it('在飞 run 取消：cancelled 事件入缓冲，finalizeRun flush 以 run_events 下发', async () => {
-      const { manager } = makeManager([]);
+      const { manager } = makeManager();
       const transport = new FakeTransport();
       await manager.initSession(conversationId, transport);
 
@@ -150,14 +150,12 @@ describe('SessionManager', () => {
 
   describe('initSession（连接生命周期——孤儿对账已移至启动期 OrphanRunReconciler）', () => {
     it('新会话：attach 传输(发 connected 握手) 并登记进程内会话状态，不对账孤儿、不重放 run_view', async () => {
-      const { manager, chat } = makeManager([
-        { id: 'msg_1', agentRunId: 'run_1' },
-      ]);
+      const { manager, chat } = makeManager();
       const transport = new FakeTransport();
 
       await manager.initSession(conversationId, transport);
 
-      expect(chat.markMessagesTerminated).not.toHaveBeenCalled();
+      expect(chat.appendRunEnded).not.toHaveBeenCalled();
       expect(transport.sent).toEqual([{ type: 'connected' }]);
       expect(manager.getSessionState(conversationId)).toEqual({
         conversationId,
@@ -166,7 +164,7 @@ describe('SessionManager', () => {
     });
 
     it('重连（connection 已存在）时保留既有会话状态，不重置 startedAt', async () => {
-      const { manager } = makeManager([]);
+      const { manager } = makeManager();
       await manager.initSession(conversationId, new FakeTransport());
       const first = manager.getSessionState(conversationId);
 
@@ -176,7 +174,7 @@ describe('SessionManager', () => {
     });
 
     it('disposeChat 后会话状态清空', async () => {
-      const { manager } = makeManager([]);
+      const { manager } = makeManager();
       await manager.initSession(conversationId, new FakeTransport());
       expect(manager.getSessionState(conversationId)).not.toBeNull();
 
@@ -188,19 +186,20 @@ describe('SessionManager', () => {
 
   describe('cancelAllActiveRuns（运行期取消：DB-only，不补发帧）', () => {
     it('activeRuns 为空时仍将孤儿 run 标记 cancelled，但不补发帧', async () => {
-      const { manager, chat } = makeManager([]);
+      const { manager, chat } = makeManager();
       const transport = new FakeTransport();
       await manager.initSession(conversationId, transport);
 
-      // 模拟对账后才出现的孤儿（如 SSE 连不上、run 已死但 DB 仍 running）
-      (
-        chat.findActiveAssistantMessages as ReturnType<typeof vi.fn>
-      ).mockResolvedValue([{ id: 'msg_orphan', agentRunId: 'run_orphan' }]);
+      // 模拟日志开口 run（如 SSE 连不上、run 已死但 run_ended 未落）
+      (chat.findOpenRuns as ReturnType<typeof vi.fn>).mockResolvedValue([
+        'run_orphan',
+      ]);
 
       await manager.cancelAllActiveRuns(conversationId, 'Cancelled by user');
 
-      expect(chat.markMessagesTerminated).toHaveBeenCalledWith(
-        [expect.objectContaining({ id: 'msg_orphan' })],
+      expect(chat.appendRunEnded).toHaveBeenCalledWith(
+        conversationId,
+        'run_orphan',
         'cancelled',
         'Cancelled by user',
       );
@@ -211,17 +210,17 @@ describe('SessionManager', () => {
     });
 
     it('排除本进程仍活跃的 run（不打断在跑的 run）', async () => {
-      const { manager, chat } = makeManager([]);
+      const { manager, chat } = makeManager();
       await manager.initSession(conversationId, new FakeTransport());
       manager.registerRun(conversationId, 'msg_live', 'run_live');
 
-      (
-        chat.findActiveAssistantMessages as ReturnType<typeof vi.fn>
-      ).mockResolvedValue([{ id: 'msg_live', agentRunId: 'run_live' }]);
+      (chat.findOpenRuns as ReturnType<typeof vi.fn>).mockResolvedValue([
+        'run_live',
+      ]);
 
       await manager.cancelAllActiveRuns(conversationId, 'x');
 
-      expect(chat.markMessagesTerminated).not.toHaveBeenCalled();
+      expect(chat.appendRunEnded).not.toHaveBeenCalled();
     });
   });
 });
@@ -232,8 +231,8 @@ describe('SessionManager.onShutdown（关停先 abort 活跃 run 再关池）', 
     dispatch: ReturnType<typeof vi.fn>;
   } {
     const chat = {
-      findActiveAssistantMessages: vi.fn().mockResolvedValue([]),
-      markMessagesTerminated: vi.fn().mockResolvedValue(undefined),
+      findOpenRuns: vi.fn().mockResolvedValue([]),
+      appendRunEnded: vi.fn().mockResolvedValue(undefined),
     } as unknown as ChatService;
     const provider = {
       resolveContextSize: vi.fn().mockReturnValue(8000),
@@ -263,7 +262,7 @@ describe('SessionManager.onShutdown（关停先 abort 活跃 run 再关池）', 
     const { manager, dispatch } = makeManagerWithDispatch((evt: never) => {
       const payload = (evt as CancelRun).payload;
       if (!payload) return;
-      manager.finalizeRun(payload.conversationId, payload.messageId);
+      manager.finalizeRun(payload.conversationId, payload.turnId);
     });
     await registerRun(manager, 'conv_1', 'msg_1', 'run_1');
     await registerRun(manager, 'conv_2', 'msg_2', 'run_2');

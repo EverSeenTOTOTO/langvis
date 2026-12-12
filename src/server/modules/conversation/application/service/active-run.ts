@@ -17,7 +17,7 @@ export class ActiveRun {
   private sentEventCount = 0;
 
   constructor(
-    readonly messageId: string,
+    readonly turnId: string,
     readonly runId: string,
     private readonly send: (frame: StreamFrame) => boolean,
   ) {}
@@ -49,11 +49,6 @@ export class ActiveRun {
     return this.events;
   }
 
-  /** 终态文案——live view 的 content，事件增量 fold 维护，turn 收尾直接取用。 */
-  getFinalContent(): string {
-    return this.view.content;
-  }
-
   /** 子 run（call_subagents 的 child）事件——从 tool_progress 进度块按 childRunId 解包。 */
   extractChildEvents(childRunId: string): readonly EnrichedEvent[] {
     return extractChildEvents(this.events, childRunId);
@@ -68,7 +63,7 @@ export class ActiveRun {
   buildFrame(): StreamFrame {
     return {
       type: 'run_view',
-      messageId: this.messageId,
+      messageId: this.turnId,
       runId: this.runId,
       content: this.view.content,
       steps: this.view.steps,
@@ -94,7 +89,7 @@ export class ActiveRun {
     const pending = this.events.slice(this.sentEventCount);
     const delivered = this.send({
       type: 'run_events',
-      messageId: this.messageId,
+      messageId: this.turnId,
       runId: this.runId,
       events: pending,
     });

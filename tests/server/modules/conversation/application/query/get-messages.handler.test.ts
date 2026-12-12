@@ -1,241 +1,121 @@
 import { describe, it, expect, vi } from 'vitest';
 import { GetMessagesHandler } from '@/server/modules/conversation/application/query/get-messages.handler';
 import { GetMessagesQuery } from '@/server/modules/conversation/contracts';
-import { RunViewCache } from '@/server/modules/conversation/application/service/run-view-cache';
-import type { MessageRepositoryPort } from '@/server/modules/conversation/domain/port/message.repository.port';
-import type { AgentRunRepositoryPort } from '@/server/modules/agent/domain/port/agent-run.repository.port';
-import { Role } from '@/shared/entities/Message';
-import type { EnrichedEvent } from '@/shared/types/events';
+import type { ConversationEventRepositoryPort } from '@/server/modules/conversation/domain/port/conversation-event.repository.port';
 
-function makeEnriched(event: Record<string, unknown>): EnrichedEvent {
-  return { ...event, runId: 'run_1', at: 0 } as EnrichedEvent;
+function ev(
+  id: string,
+  seq: number,
+  type: string,
+  payload: unknown,
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    id,
+    conversationId: 'conv_1',
+    seq,
+    type,
+    runId: null,
+    parentRunId: null,
+    payload,
+    at: new Date(0),
+    ...extra,
+  };
 }
 
-describe('GetMessagesHandler', () => {
-  it('excludes system prompt and meta.kind scaffolding from the display read model', async () => {
-    const messages = [
-      {
-        id: 'sys',
-        role: Role.SYSTEM,
-        content: 'system prompt',
-        conversationId: 'conv_1',
-      },
-      {
-        id: 'ctx',
-        role: Role.USER,
-        content: '<session-context>…</session-context>',
-        meta: { kind: 'context' },
-        conversationId: 'conv_1',
-      },
-      { id: 'm1', role: Role.USER, content: 'hi', conversationId: 'conv_1' },
-    ];
-    const messageRepo = {
-      findByConversationId: vi.fn().mockResolvedValue(messages),
-    } as unknown as MessageRepositoryPort;
+function makeRepo(events: unknown[]) {
+  return {
+    findByConversationId: vi.fn(async () => events),
+  } as unknown as ConversationEventRepositoryPort;
+}
 
-    const handler = new GetMessagesHandler(
-      messageRepo,
-      {
-        findByIds: vi.fn().mockResolvedValue([]),
-      } as unknown as AgentRunRepositoryPort,
-      new RunViewCache(),
-    );
+describe('GetMessagesHandler —— 事件日志 → 气泡读模型', () => {
+  it('user_input→user 气泡;终稿解信封→assistant 气泡;context/轮次不冒泡', async () => {
+    const events = [
+      ev('e1', 1, 'context', { content: 'session-context' }),
+      ev('e2', 2, 'user_input', { content: 'hi', files: null }),
+      ev('e3', 3, 'run_started', {}, { runId: 'run_1' }),
+      ev(
+        'e4',
+        4,
+        'assistant_output',
+        { content: 'not final' },
+        { runId: 'run_1' },
+      ),
+      ev(
+        'e5',
+        5,
+        'tool_result',
+        { observation: 'Observation: ok' },
+        { runId: 'run_1' },
+      ),
+      ev(
+        'e6',
+        6,
+        'assistant_output',
+        { content: '<message>hello &amp; hi</message>' },
+        { runId: 'run_1' },
+      ),
+      ev('e7', 7, 'run_ended', { status: 'completed' }, { runId: 'run_1' }),
+    ];
+    const handler = new GetMessagesHandler(makeRepo(events));
+
     const result = await handler.execute(new GetMessagesQuery('conv_1'));
 
-    expect(result.map(m => m.id)).toEqual(['m1']);
+    expect(result.map(b => [b.role, b.content])).toEqual([
+      ['user', 'hi'],
+      ['assistant', 'hello & hi'], // 末条输出解信封+实体解码
+    ]);
+    expect(result[0]!.id).toBe('e2');
+    expect(result[1]!.id).toBe('e6');
   });
 
-  it('merges steps/status for assistant messages with an agent run', async () => {
-    const messages = [
-      { id: 'm1', role: Role.USER, content: 'hi', conversationId: 'conv_1' },
-      {
-        id: 'm2',
-        role: Role.ASSIST,
-        content: 'hello',
-        agentRunId: 'run_1',
-        conversationId: 'conv_1',
-      },
+  it('非终稿信封无 <message> 标签 → 原样透出(不误吞)', async () => {
+    const events = [
+      ev('e1', 1, 'user_input', { content: 'q' }),
+      ev('e2', 2, 'run_started', {}, { runId: 'run_1' }),
+      ev(
+        'e3',
+        3,
+        'assistant_output',
+        { content: 'plain text answer' },
+        { runId: 'run_1' },
+      ),
+      ev('e4', 4, 'run_ended', { status: 'completed' }, { runId: 'run_1' }),
     ];
-    const messageRepo = {
-      findByConversationId: vi.fn().mockResolvedValue(messages),
-    } as unknown as MessageRepositoryPort;
-    const agentRunRepo = {
-      findByIds: vi.fn().mockResolvedValue([
-        {
-          id: 'run_1',
-          status: 'completed',
-          events: [makeEnriched({ type: 'text_chunk', content: 'hello' })],
-        },
-      ]),
-    } as unknown as AgentRunRepositoryPort;
+    const handler = new GetMessagesHandler(makeRepo(events));
 
-    const handler = new GetMessagesHandler(
-      messageRepo,
-      agentRunRepo,
-      new RunViewCache(),
-    );
     const result = await handler.execute(new GetMessagesQuery('conv_1'));
 
-    // 非 assistant 透传
-    expect(result[0]).toEqual(messages[0]);
-    // assistant 合并 steps（空，无 tool_call）+ status（来自 run.status）+ audio（无 audio 事件 → null）
-    expect(result[1]).toMatchObject({
-      id: 'm2',
-      content: 'hello',
-      steps: [],
-      status: 'completed',
-      audio: null,
-    });
-    expect(agentRunRepo.findByIds).toHaveBeenCalledWith(['run_1']);
+    expect(result[1]!.content).toBe('plain text answer');
   });
 
-  it('merges audio re-derived from run events (ignoring any stale meta.audio snapshot)', async () => {
-    const messages = [
-      {
-        id: 'm2',
-        role: Role.ASSIST,
-        content: 'hello',
-        agentRunId: 'run_1',
-        // stale snapshot — must be ignored; audio comes from run events now
-        meta: { audio: { filePath: 'stale.mp3' } },
-        conversationId: 'conv_1',
-      },
+  it('空转 turn(崩溃/取消,无输出)→ reason 气泡;子 run 轮次不可见', async () => {
+    const events = [
+      ev('e1', 1, 'user_input', { content: 'q' }),
+      ev('e2', 2, 'run_started', {}, { runId: 'run_1' }),
+      ev(
+        'e3',
+        3,
+        'assistant_output',
+        { content: 'child stuff' },
+        { runId: 'run_2', parentRunId: 'run_1' },
+      ),
+      ev(
+        'e4',
+        4,
+        'run_ended',
+        { status: 'failed', reason: 'LLM blew up' },
+        { runId: 'run_1' },
+      ),
     ];
-    const messageRepo = {
-      findByConversationId: vi.fn().mockResolvedValue(messages),
-    } as unknown as MessageRepositoryPort;
-    const agentRunRepo = {
-      findByIds: vi.fn().mockResolvedValue([
-        {
-          id: 'run_1',
-          status: 'completed',
-          events: [
-            makeEnriched({
-              type: 'audio',
-              filePath: 'tts/run_1.mp3',
-              voice: 'V',
-            }),
-          ],
-        },
-      ]),
-    } as unknown as AgentRunRepositoryPort;
+    const handler = new GetMessagesHandler(makeRepo(events));
 
-    const handler = new GetMessagesHandler(
-      messageRepo,
-      agentRunRepo,
-      new RunViewCache(),
-    );
     const result = await handler.execute(new GetMessagesQuery('conv_1'));
 
-    expect(result[0].audio).toEqual({
-      filePath: 'tts/run_1.mp3',
-      voice: 'V',
-    });
-  });
-
-  it('returns null steps/status when the agent run is missing', async () => {
-    const messages = [
-      {
-        id: 'm2',
-        role: Role.ASSIST,
-        content: 'hello',
-        agentRunId: 'run_missing',
-        conversationId: 'conv_1',
-      },
-    ];
-    const messageRepo = {
-      findByConversationId: vi.fn().mockResolvedValue(messages),
-    } as unknown as MessageRepositoryPort;
-    const agentRunRepo = {
-      findByIds: vi.fn().mockResolvedValue([]),
-    } as unknown as AgentRunRepositoryPort;
-
-    const handler = new GetMessagesHandler(
-      messageRepo,
-      agentRunRepo,
-      new RunViewCache(),
-    );
-    const result = await handler.execute(new GetMessagesQuery('conv_1'));
-
-    expect(result[0]).toMatchObject({
-      id: 'm2',
-      steps: null,
-      status: null,
-      audio: null,
-    });
-  });
-
-  it('falls back to projected content when message.content is empty', async () => {
-    const messages = [
-      {
-        id: 'm2',
-        role: Role.ASSIST,
-        content: '',
-        agentRunId: 'run_1',
-        conversationId: 'conv_1',
-      },
-    ];
-    const messageRepo = {
-      findByConversationId: vi.fn().mockResolvedValue(messages),
-    } as unknown as MessageRepositoryPort;
-    const agentRunRepo = {
-      findByIds: vi.fn().mockResolvedValue([
-        {
-          id: 'run_1',
-          status: 'completed',
-          events: [makeEnriched({ type: 'text_chunk', content: 'projected' })],
-        },
-      ]),
-    } as unknown as AgentRunRepositoryPort;
-
-    const handler = new GetMessagesHandler(
-      messageRepo,
-      agentRunRepo,
-      new RunViewCache(),
-    );
-    const result = await handler.execute(new GetMessagesQuery('conv_1'));
-
-    expect(result[0].content).toBe('projected');
-  });
-
-  it('连续两次读同一终态 run：steps 同一引用（读路径吃到投影缓存）', async () => {
-    const messages = [
-      {
-        id: 'm2',
-        role: Role.ASSIST,
-        content: 'hello',
-        agentRunId: 'run_1',
-        conversationId: 'conv_1',
-      },
-    ];
-    const messageRepo = {
-      findByConversationId: vi.fn().mockResolvedValue(messages),
-    } as unknown as MessageRepositoryPort;
-    const agentRunRepo = {
-      findByIds: vi.fn().mockResolvedValue([
-        {
-          id: 'run_1',
-          status: 'completed',
-          events: [
-            makeEnriched({
-              type: 'tool_call',
-              callId: 'tc_1',
-              toolName: 'bash',
-            }),
-          ],
-        },
-      ]),
-    } as unknown as AgentRunRepositoryPort;
-
-    const handler = new GetMessagesHandler(
-      messageRepo,
-      agentRunRepo,
-      new RunViewCache(),
-    );
-    const first = await handler.execute(new GetMessagesQuery('conv_1'));
-    const second = await handler.execute(new GetMessagesQuery('conv_1'));
-
-    expect(second[0].steps).toBe(first[0].steps);
-    expect(first[0].steps?.length).toBeGreaterThan(0);
+    expect(result.map(b => [b.role, b.content])).toEqual([
+      ['user', 'q'],
+      ['assistant', 'LLM blew up'],
+    ]);
   });
 });

@@ -6,12 +6,10 @@ import {
   Entity,
   Index,
   ManyToOne,
-  OneToMany,
   PrimaryColumn,
 } from 'typeorm';
 import { generateId } from '@/shared/utils';
 import { ConversationGroupEntity } from './ConversationGroup';
-import { MessageEntity } from './Message';
 import { UserEntity } from './User';
 
 export { Conversation };
@@ -57,7 +55,4 @@ export class ConversationEntity implements Conversation {
 
   @ManyToOne(() => UserEntity)
   user!: typeof UserEntity;
-
-  @OneToMany(() => MessageEntity, message => message.conversation)
-  messages!: MessageEntity[];
 }

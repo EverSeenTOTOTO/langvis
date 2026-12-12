@@ -4,7 +4,7 @@ import {
   ConversationActivateCommand,
   StartChatCommand,
 } from '@/server/modules/conversation/contracts';
-import { Role } from '@/shared/entities/Message';
+import { Role } from '@/shared/types/entities';
 import { EmailArchived } from '../../contracts';
 import { EmailService } from '../service/email.service';
 

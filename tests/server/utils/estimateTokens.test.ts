@@ -1,16 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { estimateTokens } from '@/server/utils/estimateTokens';
 import { getEncoding } from 'js-tiktoken';
-import type { Message } from '@/shared/types/entities';
+import type { LlmMessage } from '@/shared/types/entities';
 import { Role } from '@/shared/types/entities';
 
 describe('estimateTokens', () => {
-  const createMessage = (role: Role, content: string): Message => ({
-    id: 'msg_test',
+  const createMessage = (role: Role, content: string): LlmMessage => ({
     role,
     content,
-    createdAt: new Date(),
-    conversationId: 'conv_test',
   });
 
   describe('basic estimation', () => {

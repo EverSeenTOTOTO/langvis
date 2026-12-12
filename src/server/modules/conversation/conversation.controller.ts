@@ -4,14 +4,12 @@ import {
   GetConversationsByWorkspaceRequestDto,
   UpdateConversationRequestDto,
   AddMessageToConversationRequestDto,
-  BatchDeleteMessagesInConversationRequestDto,
 } from '@/shared/dto/controller';
 import {
   Body,
   Controller,
   Delete,
   Get,
-  HttpCode,
   HttpException,
   Inject,
   Param,
@@ -21,14 +19,15 @@ import {
   Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { Role } from '@/shared/entities/Message';
+import { Role } from '@/shared/types/entities';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import {
-  MESSAGE_REPOSITORY,
   CONVERSATION_REPOSITORY,
+  CONVERSATION_EVENT_REPOSITORY,
 } from './conversation.di-tokens';
-import type { MessageRepositoryPort } from './domain/port/message.repository.port';
 import type { ConversationRepositoryPort } from './domain/port/conversation.repository.port';
+import type { ConversationEventRepositoryPort } from './domain/port/conversation-event.repository.port';
+import { projectTurns } from '@/server/shared/context';
 import {
   ConversationUpdateCommand,
   CreateConversationCommand,
@@ -50,8 +49,8 @@ export class ConversationController {
   constructor(
     @Inject(CONVERSATION_REPOSITORY)
     private convRepo: ConversationRepositoryPort,
-    @Inject(MESSAGE_REPOSITORY)
-    private messageRepo: MessageRepositoryPort,
+    @Inject(CONVERSATION_EVENT_REPOSITORY)
+    private eventRepo: ConversationEventRepositoryPort,
     @Inject(CommandBus) private commandBus: CommandBus,
     @Inject(QueryBus) private queryBus: QueryBus,
     @Inject(SessionManager) private sessionManager: SessionManager,
@@ -147,16 +146,15 @@ export class ConversationController {
     @Body(new DtoValidationPipe(AddMessageToConversationRequestDto))
     dto: { role: Role; content: string },
   ) {
-    const message = await this.messageRepo.batchCreate(id, [
+    if (dto.role === Role.SYSTEM)
+      throw new HttpException({ error: 'system role not allowed' }, 400);
+    const rows = await this.eventRepo.append(id, [
       {
-        role: dto.role,
-        content: dto.content,
+        type: dto.role === Role.USER ? 'user_input' : 'assistant_output',
+        payload: { content: dto.content },
       },
     ]);
-    if (!message) {
-      throw new HttpException({ error: `Conversation ${id} not found` }, 404);
-    }
-    return message;
+    return rows;
   }
 
   // steps/status 读模型组装在 GetMessagesHandler；controller 只做 HTTP 适配。
@@ -181,20 +179,19 @@ export class ConversationController {
         );
       }
 
-      const messages = await this.messageRepo.findByConversationId(id);
-      const idx = messages.findIndex(
-        m => m.id === messageId && m.role === Role.USER,
+      const events = await this.eventRepo.findByConversationId(id);
+      const anchor = events.find(
+        e => e.id === messageId && e.type === 'user_input',
       );
-      if (idx === -1) {
+      if (!anchor) {
         throw new HttpException({ error: 'No such turn' }, 404);
       }
-      const doomed = messages.slice(idx).map(m => m.id);
-      await this.messageRepo.batchDeleteInConversation(id, doomed);
+      const deleted = await this.eventRepo.deleteFromSeq(id, anchor.seq);
 
       // 逐出内存会话——下一 turn 从 DB 重建上下文；后台 bash 任务一并清理
       this.sessionManager.disposeChat(id);
 
-      return { id, messageId, restored: true, deletedMessages: doomed.length };
+      return { id, messageId, restored: true, deletedMessages: deleted };
     });
   }
 
@@ -212,27 +209,11 @@ export class ConversationController {
       throw new HttpException({ error: 'Conversation not found' }, 404);
     }
 
-    const messages = await this.messageRepo.findByConversationId(id);
-    // meta.kind 标脚手架（session-context/compact），非对话 turn——与 groupIntoTurns 同约定
-    const turns = messages
-      .filter(m => m.role === Role.USER && !m.meta?.kind)
-      .map(m => ({
-        messageId: m.id,
-        createdAt: new Date(m.createdAt).toISOString(),
-        userPreview: m.content.slice(0, 120),
-      }))
-      .reverse();
+    const events = await this.eventRepo.findByConversationId(id);
+    const turns = projectTurns(events).map(t => ({
+      ...t,
+      createdAt: new Date(t.createdAt).toISOString(),
+    }));
     return { turns };
-  }
-
-  @Delete(':id/messages')
-  @HttpCode(204)
-  async batchDeleteMessagesInConversation(
-    @Param('id') id: string,
-    @Body(new DtoValidationPipe(BatchDeleteMessagesInConversationRequestDto))
-    dto: { messageIds: string[] },
-  ) {
-    await this.messageRepo.batchDeleteInConversation(id, dto.messageIds);
-    return { id };
   }
 }

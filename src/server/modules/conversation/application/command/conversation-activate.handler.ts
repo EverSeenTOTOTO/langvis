@@ -2,8 +2,6 @@ import { Inject } from '@nestjs/common';
 import { CommandHandler } from '@nestjs/cqrs';
 import { ChatService } from '../service/chat.service';
 import { SessionManager } from '../service/session-manager';
-import type { AgentPromptPort } from '@/server/modules/agent/agent.di-tokens';
-import { AGENT_PROMPT_PORT } from '@/server/modules/agent/agent.di-tokens';
 import { ConversationActivateCommand } from '../../contracts';
 import { convStages } from '@/server/shared/context';
 import { TraceContext } from '@/server/utils/trace-context';
@@ -13,8 +11,6 @@ export class ConversationActivateHandler {
   constructor(
     @Inject(ChatService)
     private chatService: ChatService,
-    @Inject(AGENT_PROMPT_PORT)
-    private readonly agentService: AgentPromptPort,
     @Inject(SessionManager)
     private readonly sessionManager: SessionManager,
   ) {}
@@ -26,26 +22,17 @@ export class ConversationActivateHandler {
     // ensure
     await this.chatService.requireConversation(conversationId, userId);
 
-    const systemPrompt = await this.agentService.getSystemPrompt();
+    // 首激活写 context 事件(session-context);system prompt 由 agent 读时派生。
+    await this.chatService.activate({ conversationId, userId });
 
-    await this.chatService.activate({
-      conversationId,
-      userId,
-      systemPrompt,
-    });
-
-    // 激活会话上下文：一次性灌入当前消息 + 解析后的 runtimeConfig + 解析 transform 管道。
-    const [messages, runtimeConfig] = await Promise.all([
-      this.chatService.getConversationMessages(conversationId),
+    // 激活会话上下文：一次性灌入事件日志 + 解析后的 runtimeConfig + transform 管道。
+    const [events, runtimeConfig] = await Promise.all([
+      this.chatService.getConversationEvents(conversationId),
       this.chatService.resolveConversationConfig(conversationId),
     ]);
     if (!runtimeConfig) return;
 
-    this.sessionManager.activateContext(
-      conversationId,
-      messages,
-      runtimeConfig,
-    );
+    this.sessionManager.activateContext(conversationId, events, runtimeConfig);
 
     // Attach the transport before the activated-phase transforms (absent for
     // background re-activations with no client).

@@ -1,13 +1,14 @@
 import { Module, Scope } from '@nestjs/common';
 import { CqrsModule } from '@nestjs/cqrs';
 import { DocumentModule } from '@/server/modules/document/document.module';
+import { ConversationModule } from '@/server/modules/conversation/conversation.module';
 import { HumanInputController } from './human-input.controller';
 import { AgentController } from './agent.controller';
 import { SttController } from './stt.controller';
 import { AgentRunHandler } from './application/event/agent-run.handler';
 import { ConversationDisposedHandler } from './application/event/conversation-disposed.handler';
 import { CancelRunHandler } from './application/event/cancel-run.handler';
-import { AGENT_PROMPT_PORT, AGENT_TOOL_CATALOG_PORT } from './agent.di-tokens';
+import { AGENT_PROMPT_PORT } from './agent.di-tokens';
 import { AgentRunExecutor } from './application/service/agent-run-executor';
 import { BackgroundTaskRegistry } from './application/service/background-task-registry';
 import { AgentService } from './application/service/agent.service';
@@ -17,22 +18,15 @@ import { HOOK_TYPES } from './application/hooks/registry';
 import { RunContextProjector } from './application/service/run-context-projector';
 import { createTool, toolIdOf } from './application/tools/register-tool';
 import { TOOL_REGISTRY } from './implementations/tools/registry';
-import {
-  AGENT_RUN_REPOSITORY,
-  CACHE_PORT,
-  AUTHORIZATION_PORT,
-} from './agent.di-tokens';
-import { AgentRunRepository } from './infrastructure/persistence/agent-run.repository';
+import { CACHE_PORT, AUTHORIZATION_PORT } from './agent.di-tokens';
 import type { Tool } from './domain/model/tool.base';
 import { CacheProvider } from './infrastructure/cache.provider';
 import { AuthorizationProvider } from './infrastructure/authorization.provider';
 
 @Module({
-  imports: [CqrsModule, DocumentModule],
+  imports: [CqrsModule, DocumentModule, ConversationModule],
   controllers: [HumanInputController, AgentController, SttController],
   providers: [
-    AgentRunRepository,
-    { provide: AGENT_RUN_REPOSITORY, useExisting: AgentRunRepository },
     CacheProvider,
     { provide: CACHE_PORT, useExisting: CacheProvider },
     AuthorizationProvider,
@@ -65,13 +59,7 @@ import { AuthorizationProvider } from './infrastructure/authorization.provider';
     CancelRunHandler,
     ConversationDisposedHandler,
     { provide: AGENT_PROMPT_PORT, useExisting: AgentService },
-    { provide: AGENT_TOOL_CATALOG_PORT, useExisting: ToolService },
   ],
-  exports: [
-    AGENT_RUN_REPOSITORY,
-    AGENT_PROMPT_PORT,
-    AGENT_TOOL_CATALOG_PORT,
-    SkillService,
-  ],
+  exports: [AGENT_PROMPT_PORT, SkillService],
 })
 export class AgentModule {}

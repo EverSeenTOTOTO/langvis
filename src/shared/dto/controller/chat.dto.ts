@@ -1,4 +1,4 @@
-import { Role } from '@/shared/entities/Message';
+import { Role } from '@/shared/types/entities';
 import type { MessageAttachment } from '@/shared/types/entities';
 import { BaseDto, dto } from '../base';
 
@@ -36,11 +36,13 @@ export class CancelMessageRequestDto
 }
 
 export interface CancelChatRequest {
-  conversationId: string;
-  messageId: string;
+  /** 全可选:CLI 取消发空 body(路径已键控会话);per-message 取消经 path 传 messageId。 */
+  conversationId?: string;
+  messageId?: string;
   reason?: string;
 }
 
+// @ts-expect-error ajv JSONSchemaType 对全可选 payload 的 required 推断不收敛
 @dto<CancelChatRequest>({
   type: 'object',
   properties: {
@@ -48,12 +50,11 @@ export interface CancelChatRequest {
     messageId: { type: 'string' },
     reason: { type: 'string', nullable: true },
   },
-  required: ['conversationId', 'messageId'],
   additionalProperties: false,
 })
 export class CancelChatRequestDto extends BaseDto implements CancelChatRequest {
-  conversationId!: string;
-  messageId!: string;
+  conversationId?: string;
+  messageId?: string;
   reason?: string;
 }
 

@@ -9,7 +9,7 @@ import { WorkspaceService } from './workspace/workspace.service';
 import { WORKSPACE_PORT } from './workspace/workspace.port';
 import { WorkspaceLocalStore } from './workspace/workspace-local-store';
 import { TerminalServer } from '../terminal/terminal.server';
-import { SsrMountHook } from '../middleware/ssr-mount.hook';
+import { SsrMountHook } from '../middleware/ssr';
 import { VectorIndexInitializer } from './database/vector-index-initializer';
 import { TRANSACTION_PORT } from './database/transaction.port';
 import { LLM_PORT } from './llm/llm.tokens';

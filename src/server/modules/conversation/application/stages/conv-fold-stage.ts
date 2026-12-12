@@ -1,35 +1,29 @@
 import { Inject } from '@nestjs/common';
-import { Role } from '@/shared/entities/Message';
-import { MESSAGE_REPOSITORY } from '@/server/modules/conversation/conversation.di-tokens';
-import type { MessageRepositoryPort } from '@/server/modules/conversation/domain/port/message.repository.port';
 import type {
   ContextStage,
   StageTarget,
   StageEvent,
 } from '@/server/shared/context';
-import { SNAPSHOT_PROMPT } from '@/server/shared/context';
-import {
-  findLatestCompactionSummary,
-  projectTailToLlmMessages,
-  toLlmMessages,
-} from '@/server/modules/conversation/application/service/history-projection';
+import { assembleContext, SNAPSHOT_PROMPT } from '@/server/shared/context';
 import { fold } from '@/server/shared/compaction';
 import { LLM_PORT } from '@/server/infrastructure/llm/llm.tokens';
 import type { LlmPort } from '@/server/shared/llm.port';
 import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
 import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
+import { CONVERSATION_EVENT_REPOSITORY } from '@/server/modules/conversation/conversation.di-tokens';
+import type { ConversationEventRepositoryPort } from '@/server/modules/conversation/domain/port/conversation-event.repository.port';
 import { estimateTokens } from '@/server/utils/estimateTokens';
 import Logger from '@/server/utils/logger';
 
-/** 会话域折叠（turn-end）：高阈、折叠为结构化快照 C、上下文趋近清空。与 reconstruct 截头划界。C 落库 reload-safe。 */
+/** 会话域折叠（turn-end）：高阈、折叠为结构化快照 C。C 落事件日志(append-only),投影按 seq 覆盖其前历史。 */
 export class ConvFoldStage implements ContextStage {
   readonly id = 'conv-fold';
   readonly phase = 'turn-end' as const;
   private readonly logger = Logger.child({ source: 'ConvFoldStage' });
 
   constructor(
-    @Inject(MESSAGE_REPOSITORY)
-    private readonly messageRepo: MessageRepositoryPort,
+    @Inject(CONVERSATION_EVENT_REPOSITORY)
+    private readonly eventRepo: ConversationEventRepositoryPort,
     @Inject(MODEL_REGISTRY_PORT)
     private readonly modelRegistry: ModelRegistryPort,
     @Inject(LLM_PORT) private readonly llm: LlmPort,
@@ -54,13 +48,8 @@ export class ConvFoldStage implements ContextStage {
       return;
     }
 
-    const history = ctx.messages;
-    const { summary, index } = findLatestCompactionSummary(history);
-    const tail = summary ? history.slice(index + 1) : history;
-    if (tail.length === 0) return;
-
-    // 折叠输入与种子装配同源投影（C 前缀 + detail/summary 视图，不双计占位与轮次）。
-    const messages = projectTailToLlmMessages(history, contextSize);
+    // 用量与种子装配同源(assembleContext——compact 覆盖窗口 + detail/summary 视图)。
+    const messages = assembleContext(ctx.events, { contextSize });
     const used = estimateTokens(messages);
     const limit = contextSize * convFold.threshold;
     if (used <= limit) {
@@ -71,8 +60,9 @@ export class ConvFoldStage implements ContextStage {
     }
 
     this.logger.info(
-      `History over fold threshold (${used}/${contextSize}) — folding ${tail.length} messages`,
+      `History over fold threshold (${used}/${contextSize}) — folding`,
     );
+
     const content = await fold({
       llm: this.llm,
       messages,
@@ -88,24 +78,15 @@ export class ConvFoldStage implements ContextStage {
       return;
     }
 
-    const [compactMessage] = await this.messageRepo.batchCreate(
-      ctx.conversationId,
-      [
-        {
-          role: Role.USER,
-          content,
-          meta: { kind: 'compact' },
-          createdAt: new Date(),
-        },
-      ],
-    );
-    ctx.messages.push(compactMessage);
+    const [compactEvent] = await this.eventRepo.append(ctx.conversationId, [
+      { type: 'compact', payload: { content } },
+    ]);
+    ctx.events.push(compactEvent);
     this.logger.info(
-      `folded (conv ${ctx.conversationId}): ${tail.length} msgs → 1 snapshot`,
+      `folded (conv ${ctx.conversationId}): ${used} tokens → 1 compact event`,
       {
-        folded: tail.length,
         usedBefore: used,
-        summaryTokens: estimateTokens(toLlmMessages([compactMessage])),
+        summaryTokens: estimateTokens([{ role: 'user', content }]),
       },
     );
   }

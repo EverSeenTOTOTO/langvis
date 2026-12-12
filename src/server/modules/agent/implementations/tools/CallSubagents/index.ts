@@ -82,6 +82,8 @@ export default class CallSubagentsTool extends Tool<CallSubagentsOutput> {
         toolSet: childToolSet,
         interactive: false,
         parentSignal: ctx.signal,
+        parentRunId: ctx.run.runId,
+        seedBase: 2,
       };
       return this.executor.launch(params);
     });

@@ -8,3 +8,10 @@ export type {
   ConvFoldSection,
 } from './fragment';
 export { SNAPSHOT_PROMPT } from './snapshot';
+export {
+  assembleContext,
+  assembleSeed,
+  projectBubbles,
+  projectTurns,
+  type Bubble,
+} from './assembler';

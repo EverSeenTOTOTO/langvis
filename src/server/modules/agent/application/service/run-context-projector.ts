@@ -1,5 +1,5 @@
 import { Inject } from '@nestjs/common';
-import { Role } from '@/shared/entities/Message';
+import { Role } from '@/shared/types/entities';
 import type { LlmMessage } from '@/shared/types/entities';
 import type { RunEvent } from '@/shared/types/events';
 import { SNAPSHOT_PROMPT } from '@/server/shared/context';

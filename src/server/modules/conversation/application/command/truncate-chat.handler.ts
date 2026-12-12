@@ -5,7 +5,7 @@ import { SessionManager } from '../service/session-manager';
 import { TruncateConversationCommand } from '../../contracts';
 import { MessageNotFoundError } from '../../domain/errors';
 
-// 截断到某条消息之前：删该消息及之后（含折叠 summary），重置 ctx.messages。重发走常规发送路径。
+// 截断到某 turn 之前:删该 user_input 事件及之后(含 compact/轮次),重置 ctx 事件镜像。重发走常规发送路径。
 @CommandHandler(TruncateConversationCommand)
 export class TruncateChatHandler {
   constructor(
@@ -16,18 +16,16 @@ export class TruncateChatHandler {
   ) {}
 
   async execute(command: TruncateConversationCommand): Promise<void> {
-    const { conversationId, messageId, userId } = command;
+    const { conversationId, turnId, userId } = command;
 
     await this.chatService.requireConversation(conversationId, userId);
 
-    const messages =
-      await this.chatService.getConversationMessages(conversationId);
-    const idx = messages.findIndex(m => m.id === messageId);
-    if (idx < 0) throw new MessageNotFoundError(messageId);
+    const events = await this.chatService.getConversationEvents(conversationId);
+    const anchor = events.find(e => e.id === turnId);
+    if (!anchor || anchor.type !== 'user_input')
+      throw new MessageNotFoundError(turnId);
 
-    const toDelete = messages.slice(idx).map(m => m.id);
-
-    // 在飞 run 及其 DB 残留先清零——reconcileOrphanedRuns 需在删除前仍看到 assistant 行。
+    // 在飞 run 先清零(取消事件回流后再删,防投影器往已截断的日志尾追加)。
     await this.sessionManager.cancelAllActiveRuns(
       conversationId,
       'Retry truncation',
@@ -35,12 +33,12 @@ export class TruncateChatHandler {
     // 屏障：等上一 turn-end 维护（compact 等）落定，别让折叠写回被截断后的残留时序覆盖。
     await this.sessionManager.awaitMaintenance(conversationId);
 
-    await this.chatService.deleteMessages(conversationId, toDelete);
+    await this.chatService.deleteEventsFromSeq(conversationId, anchor.seq);
 
-    // ctx.messages 是 LLM 历史真源，截断后须重置为删除后的剩余，否则旧消息漏进 effectiveHistory。
+    // ctx 事件镜像是读路径基础,截断后须重置为删除后的剩余。
     if (this.sessionManager.hasCtx(conversationId)) {
       const remaining =
-        await this.chatService.getConversationMessages(conversationId);
+        await this.chatService.getConversationEvents(conversationId);
       this.sessionManager.activateContext(
         conversationId,
         remaining,

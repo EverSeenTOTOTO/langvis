@@ -1,5 +1,5 @@
-import { Role } from '@/shared/entities/Message';
-import { Conversation, Message } from '@/shared/types/entities';
+import { Role } from '@/shared/types/entities';
+import { Conversation } from '@/shared/types/entities';
 import { BaseDto, dto } from '../base';
 
 export interface CreateConversationRequest {
@@ -196,38 +196,4 @@ export class GetMessagesByConversationIdRequestDto
   implements GetMessagesByConversationIdRequest
 {
   id!: string;
-}
-
-export interface GetMessagesByConversationIdResponse {
-  messages: Message[];
-}
-
-export interface BatchDeleteMessagesInConversationRequest {
-  id: string;
-  messageIds: string[];
-}
-
-@dto<BatchDeleteMessagesInConversationRequest>({
-  type: 'object',
-  properties: {
-    id: { type: 'string' },
-    messageIds: {
-      type: 'array',
-      items: { type: 'string' },
-      minItems: 1,
-    },
-  },
-  required: ['id', 'messageIds'],
-  additionalProperties: false,
-})
-export class BatchDeleteMessagesInConversationRequestDto
-  extends BaseDto
-  implements BatchDeleteMessagesInConversationRequest
-{
-  id!: string;
-  messageIds!: string[];
-}
-
-export interface BatchDeleteMessagesInConversationResponse {
-  id: string;
 }

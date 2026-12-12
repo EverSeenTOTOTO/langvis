@@ -1,30 +1,16 @@
-import { promises as fs } from 'fs';
-import type {
-  Conversation,
-  Message,
-  MessageAttachment,
-} from '@/shared/types/entities';
+import type { Conversation } from '@/shared/types/entities';
 import type { RunStatus } from '@/shared/types/agent';
-import { Role } from '@/shared/entities/Message';
+import type { ConversationEvent } from '@/shared/types/conversation-event';
+import { Role } from '@/shared/types/entities';
 import type { WorkspacePort } from '@/server/infrastructure/workspace/workspace.port';
 import { WORKSPACE_PORT } from '@/server/infrastructure/workspace/workspace.port';
 import {
-  MESSAGE_REPOSITORY,
   CONVERSATION_REPOSITORY,
+  CONVERSATION_EVENT_REPOSITORY,
 } from '../../conversation.di-tokens';
-import type { MessageRepositoryPort } from '../../domain/port/message.repository.port';
-import { projectRun } from './run-projection';
 import type { ConversationRepositoryPort } from '../../domain/port/conversation.repository.port';
-import { AGENT_RUN_REPOSITORY } from '@/server/modules/agent/agent.di-tokens';
-import type { AgentRunRepositoryPort } from '@/server/modules/agent/contracts';
-import {
-  TRANSACTION_PORT,
-  type TransactionPort,
-} from '@/server/infrastructure/database/transaction.port';
-import {
-  createActivationMessages,
-  createTurnMessages,
-} from './message-factory';
+import type { ConversationEventRepositoryPort } from '../../domain/port/conversation-event.repository.port';
+import { expandMentions } from './file-mention';
 import {
   configSchema,
   type ConversationConfig,
@@ -33,32 +19,29 @@ import { parse } from '@/server/utils/schemaValidator';
 import { ConversationNotFoundError } from '../../domain/errors';
 import { Inject } from '@nestjs/common';
 import Logger from '@/server/utils/logger';
+import { promises as fs } from 'fs';
 
 export class ChatService {
   private readonly logger = Logger.child({ source: 'ChatService' });
 
   constructor(
-    @Inject(MESSAGE_REPOSITORY)
-    private messageRepo: MessageRepositoryPort,
+    @Inject(CONVERSATION_EVENT_REPOSITORY)
+    private eventRepo: ConversationEventRepositoryPort,
     @Inject(CONVERSATION_REPOSITORY)
     private convRepo: ConversationRepositoryPort,
-    @Inject(AGENT_RUN_REPOSITORY)
-    private agentRunRepo: AgentRunRepositoryPort,
-    @Inject(TRANSACTION_PORT)
-    private readonly tx: TransactionPort,
     @Inject(WORKSPACE_PORT)
     private workspaceService: WorkspacePort,
   ) {}
 
+  /** 激活:写 context 事件(session-context;system prompt 由 agent 读时派生,不持久化)。 */
   async activate(params: {
     conversationId: string;
     userId: string;
-    systemPrompt: string;
   }): Promise<void> {
-    const existing = await this.messageRepo.findByConversationId(
+    const existing = await this.eventRepo.findByConversationId(
       params.conversationId,
     );
-    if (existing.length > 0) return;
+    if (existing.some(e => e.type === 'context')) return;
 
     const workDir = await this.resolveWorkDir(
       params.conversationId,
@@ -66,12 +49,14 @@ export class ChatService {
     );
     const environment =
       await this.workspaceService.environmentSnapshot(workDir);
-    const messages = createActivationMessages({
-      ...params,
-      workDir,
-      environment,
-    });
-    await this.messageRepo.batchCreate(params.conversationId, messages);
+    await this.eventRepo.append(params.conversationId, [
+      {
+        type: 'context',
+        payload: {
+          content: `<session-context>\nUser ID: ${params.userId}\n${environment}\n</session-context>`,
+        },
+      },
+    ]);
   }
 
   /** workDir = conversation.workspacePath(CLI cwd / web 临时路径);null 老会话回退 /tmp 现算。 */
@@ -93,7 +78,7 @@ export class ChatService {
     return this.workspaceService.getWorkDir(conversationId);
   }
 
-  // 加载并校验会话归属:repo 按 (id, userId) 过滤,不存在/非本人统一 NotFound (不泄露存在性)。所有需要 ownership 的用例走这里,取代各 handler 各凭良心。
+  // 加载并校验会话归属:repo 按 (id, userId) 过滤,不存在/非本人统一 NotFound (不泄露存在性)。
   async requireConversation(
     conversationId: string,
     userId: string,
@@ -103,107 +88,75 @@ export class ChatService {
     return conversation;
   }
 
-  async appendMessage(params: {
-    conversationId: string;
-    userMessage: {
-      role: Role;
-      content: string;
-      attachments?: MessageAttachment[] | null;
-      meta?: Record<string, unknown> | null;
-    };
-    assistantId?: string;
-  }): Promise<{
-    userMessage: Message;
-    assistantId: string;
-    assistantMessage: Message;
-  }> {
-    const { userMessage, assistantMessage } = createTurnMessages({
-      conversationId: params.conversationId,
-      userMessage: params.userMessage,
-      assistantId: params.assistantId,
-    });
-
-    await this.messageRepo.batchCreate(params.conversationId, [
-      userMessage,
-      assistantMessage,
-    ]);
-
-    return {
-      userMessage,
-      assistantId: assistantMessage.id,
-      assistantMessage,
-    };
-  }
-
-  // 开 turn 编排：校验归属 → 追加 user/assistant 消息。激活由客户端 /activate 保证先行，此处不再探针校验。
+  // 开 turn 编排:校验归属 → @file 展开(持久化步,排队 turn 同样展开)→ 追加 user_input 事件。
   async startTurn(params: {
     conversationId: string;
     userId: string;
     userMessage: {
       role: Role;
       content: string;
-      attachments?: MessageAttachment[] | null;
-      meta?: Record<string, unknown> | null;
+      attachments?: unknown;
     };
-    assistantId?: string;
   }): Promise<{
-    userMessage: Message;
-    assistantMessage: Message;
+    turnId: string;
+    turnEvent: ConversationEvent;
     userConfig: Record<string, unknown>;
+    workDir: string;
   }> {
     const conversation = await this.requireConversation(
       params.conversationId,
       params.userId,
     );
+    const workDir = await this.resolveWorkDir(
+      params.conversationId,
+      params.userId,
+    );
+    const files = await expandMentions(
+      params.userMessage.content,
+      workDir,
+      this.workspaceService,
+    );
 
-    const setup = await this.appendMessage({
-      conversationId: params.conversationId,
-      userMessage: params.userMessage,
-      assistantId: params.assistantId,
-    });
+    const [event] = await this.eventRepo.append(params.conversationId, [
+      {
+        type: 'user_input',
+        payload: {
+          content: params.userMessage.content,
+          files,
+        },
+      },
+    ]);
 
     return {
-      userMessage: setup.userMessage,
-      assistantMessage: setup.assistantMessage,
+      turnId: event!.id,
+      turnEvent: event,
       userConfig: conversation.config ?? {},
+      workDir,
     };
   }
 
-  getConversationMessages(conversationId: string): Promise<Message[]> {
-    return this.messageRepo.findByConversationId(conversationId);
+  getConversationEvents(conversationId: string): Promise<ConversationEvent[]> {
+    return this.eventRepo.findByConversationId(conversationId);
   }
 
-  /** steering 出队：按 assistantMessageId 找 (user, assistant) 消息对——turn 已在排队时持久化。 */
-  async listPendingTurns(
-    conversationId: string,
-    assistantIds: string[],
-  ): Promise<{
-    turns: Array<{ userMessage: Message; assistantMessage: Message }>;
-    workDir: string;
-  }> {
-    const [messages, workDir] = await Promise.all([
-      this.messageRepo.findByConversationId(conversationId),
-      this.getConversationWorkspace(conversationId),
-    ]);
-    const turns: Array<{ userMessage: Message; assistantMessage: Message }> =
-      [];
-    for (const id of assistantIds) {
-      const idx = messages.findIndex(m => m.id === id);
-      if (idx < 1) continue;
-      const assistant = messages[idx]!;
-      // user 消息紧邻其前（appendMessage 的顺序保证）
-      const user = messages[idx - 1]!;
-      if (user.role === Role.USER) {
-        turns.push({ userMessage: user, assistantMessage: assistant });
-      }
-    }
-    return { turns, workDir };
+  /** 该会话的开口 run(run_started 无 run_ended)——孤儿对账用。 */
+  async findOpenRuns(conversationId: string): Promise<string[]> {
+    const all = await this.eventRepo.findOpenRuns();
+    return all
+      .filter(r => r.conversationId === conversationId)
+      .map(r => r.runId);
   }
 
-  /** workspace 路径（steering 出队发起 TurnInitiated 用；无 workspace 返回会话工作目录）。 */
-  private async getConversationWorkspace(
+  /** 删除 seq ≥ 起点的全部事件(截断/rewind)。 */
+  async deleteEventsFromSeq(
     conversationId: string,
-  ): Promise<string> {
+    seq: number,
+  ): Promise<number> {
+    return this.eventRepo.deleteFromSeq(conversationId, seq);
+  }
+
+  /** 会话级 workDir(无归属校验)——queued turn 出队/截断等非用户请求路径用。 */
+  async resolveConversationWorkspace(conversationId: string): Promise<string> {
     const conv = await this.convRepo.findById(conversationId);
     if (conv?.workspacePath) {
       await fs.mkdir(conv.workspacePath, { recursive: true });
@@ -212,15 +165,7 @@ export class ChatService {
     return this.workspaceService.getWorkDir(conversationId);
   }
 
-  /** 按消息 id 批量删除（retry 截断用）：保留目标之前的历史，含目标本身 + 其后消息。 */
-  deleteMessages(conversationId: string, messageIds: string[]): Promise<void> {
-    return this.messageRepo.batchDeleteInConversation(
-      conversationId,
-      messageIds,
-    );
-  }
-
-  /** 解析会话配置为 runtimeConfig（configSchema 全量 parse，边界处一次 as）。contextSize 不在此——按需派生。 */
+  /** 解析会话配置为 runtimeConfig（configSchema 全量 parse，边界处一次 as）。contextSize 按需派生。 */
   async resolveConversationConfig(
     conversationId: string,
   ): Promise<ConversationConfig | null> {
@@ -229,96 +174,36 @@ export class ChatService {
     return parse(configSchema, conv.config) as ConversationConfig;
   }
 
-  /** 占位行挂 runId；返回更新后行（投影器镜像用），失败仅告警返回 null。 */
-  async persistAgentRunId(
-    messageId: string,
-    agentRunId: string,
-  ): Promise<Message | null> {
+  /** run 终态追加(幂等:部分唯一索引,重复追加吞错)。孤儿对账/取消收尾/boot 清扫共用。 */
+  async appendRunEnded(
+    conversationId: string,
+    runId: string,
+    status: RunStatus,
+    reason: string,
+  ): Promise<void> {
     try {
-      return await this.messageRepo.update(messageId, { agentRunId });
+      await this.eventRepo.append(conversationId, [
+        { type: 'run_ended', runId, payload: { status, reason } },
+      ]);
     } catch (err) {
-      this.logger.warn('Failed to persist agentRunId', err);
-      return null;
+      this.logger.warn(`run_ended append skipped (likely duplicate)`, {
+        conversationId,
+        runId,
+        err: (err as Error)?.message ?? err,
+      });
     }
   }
 
-  // Find assistant messages with active agent runs (Message + AgentRun repos).
-  // 排除 meta.kind 行：轮次工件行不参与孤儿对账（内容不覆写、非 UI 锚点）。
-  async findActiveAssistantMessages(
-    conversationId: string,
-  ): Promise<Message[]> {
-    const messages =
-      await this.messageRepo.findByConversationId(conversationId);
-    const assistantMsgs = messages.filter(
-      m => m.role === Role.ASSIST && m.agentRunId && !m.meta?.kind,
-    );
-    const agentRunIds = assistantMsgs.map(m => m.agentRunId!);
-    const agentRuns = await this.agentRunRepo.findByIds(agentRunIds);
-    const activeIds = agentRuns
-      .filter(r => r.status === 'initialized' || r.status === 'running')
-      .map(r => r.id);
-    return assistantMsgs.filter(m => activeIds.includes(m.agentRunId!));
-  }
-
-  // 终止活跃 assistant 消息：更新 content 与 status。终态与文案由调用方决定（failed + 原因 / cancelled + reason）。
-  async markMessagesTerminated(
-    messages: Message[],
-    status: RunStatus,
-    content: string,
-  ): Promise<void> {
-    const now = new Date();
-    const agentRunIds = messages
-      .map(m => m.agentRunId)
-      .filter((id): id is string => !!id);
-
-    // 跨 message+run 两表多写须原子：任一抛错（含乐观锁冲突）回滚，不留半截状态。
-    // 同一 queryrunner 不支持并发查询 → 事务内顺序写（孤儿数 N 通常 0–很小，代价可忽略）。
-    await this.tx.transaction(async () => {
-      for (const msg of messages) {
-        await this.messageRepo.update(msg.id, { content });
-      }
-      for (const runId of agentRunIds) {
-        await this.agentRunRepo.update(runId, { status, completedAt: now });
-      }
-    });
-  }
-
-  // 全局清扫（启动用例）：重启残留 run 批量标 failed；有中途 checkpoint 事件的 run 文案用投影的部分回复，否则回退 reason。
+  /** boot 清扫:开口 run(有 run_started 无 run_ended)统一驱至 failed。崩溃前的轮次已实时落日志。 */
   async markInterruptedRuns(reason: string): Promise<number> {
-    const runs = await this.agentRunRepo.findNonTerminal();
-    if (runs.length === 0) return 0;
-
-    const messages = await this.messageRepo.findByAgentRunIds(
-      runs.map(r => r.id),
-    );
-    const byRunId = new Map(runs.map(r => [r.id, r] as const));
-    const now = new Date();
-    // 跨 message+run 两表多写须原子：任一抛错回滚。读 phase 留事务外（启动清扫幂等）。
-    await this.tx.transaction(async () => {
-      for (const r of runs) {
-        await this.agentRunRepo.update(r.id, {
-          status: 'failed',
-          completedAt: now,
-        });
-      }
-      for (const m of messages) {
-        // 轮次工件行（meta.kind）不覆写——崩溃后保留已落库的部分轮次明细。
-        if (m.meta?.kind) continue;
-        const run = m.agentRunId ? byRunId.get(m.agentRunId) : undefined;
-        const projected = run?.events?.length
-          ? projectRun(run.events).content
-          : '';
-        await this.messageRepo.update(m.id, { content: projected || reason });
-      }
-    });
-    return runs.length;
-  }
-
-  // 收 turn 持久化接缝：落库 assistant 消息文案。content 取自 live view，与实时流/历史读回同源，audio 由 GetMessagesHandler 复算。
-  async persistAssistantContent(
-    messageId: string,
-    content: string,
-  ): Promise<Message | null> {
-    return this.messageRepo.update(messageId, { content });
+    const openRuns = await this.eventRepo.findOpenRuns();
+    for (const run of openRuns)
+      await this.appendRunEnded(
+        run.conversationId,
+        run.runId,
+        'failed',
+        reason,
+      );
+    return openRuns.length;
   }
 }

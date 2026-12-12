@@ -14,13 +14,13 @@ export class CancelRunHandler {
   ) {}
 
   async handle(event: CancelRun): Promise<void> {
-    const { runId, conversationId, messageId, reason } = event.payload;
+    const { runId, conversationId, turnId, reason } = event.payload;
     const cancelled = this.executor.cancel(runId, reason);
     if (cancelled) {
       this.eventBus.publish(
         new RunEvent(runId, {
           conversationId,
-          messageId,
+          turnId,
           event: cancelled,
         } satisfies RunEventPayload),
       );

@@ -1,5 +1,5 @@
 import { ToolIds } from '@/shared/constants';
-import { Role } from '@/shared/entities/Message';
+import { Role } from '@/shared/types/entities';
 import type { RunEvent } from '@/shared/types/events';
 import {
   EMPTY_RESPONSE_NUDGE,

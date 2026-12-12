@@ -1,25 +1,25 @@
 import type { StreamFrame, EnrichedEvent } from '@/shared/types/events';
 import type { Transport } from '@/shared/transport';
+import type { ConversationEvent } from '@/shared/types/conversation-event';
 import { Connection } from './connection';
 import { ActiveRun } from './active-run';
-import type { Message } from '@/shared/types/entities';
-import Logger from '@/server/utils/logger';
 import type { ConversationConfig } from '@/server/modules/conversation/contracts';
 import type { ConversationContext } from '../../domain/model/context';
 import type { StagePlan } from '@/server/shared/context';
+import Logger from '@/server/utils/logger';
 
 const logger = Logger.child({ source: 'ConversationSession' });
 
 export class ConversationSession {
   private connection: Connection | undefined;
   private readonly activeRuns = new Map<string, ActiveRun>();
-  private messages: Message[] | undefined;
+  private events: ConversationEvent[] | undefined;
   private runtimeConfig: ConversationConfig | undefined;
   private stages: StagePlan | undefined;
   private maintenance:
     | { promise: Promise<void>; resolve: () => void }
     | undefined;
-  // steering 排队：活跃 run 期间到达的 assistantMessageId（turn 已持久化），
+  // steering 排队：活跃 run 期间到达的 turnId（user_input 已落日志），
   // 本轮 RunCompleted 后按 FIFO 出队发起。
   private readonly queuedTurnIds: string[] = [];
 
@@ -60,7 +60,7 @@ export class ConversationSession {
       run.flushEvents();
       logger.info(`Replayed run_view (run ${run.runId})`, {
         chatId: this.conversationId,
-        messageId: run.messageId,
+        turnId: run.turnId,
       });
     }
 
@@ -75,24 +75,15 @@ export class ConversationSession {
     this.connection?.markIdle();
   }
 
-  registerRun(messageId: string, runId: string): void {
+  registerRun(turnId: string, runId: string): void {
     this.activeRuns.set(
-      messageId,
-      new ActiveRun(messageId, runId, f => this.sendFrame(f)),
+      turnId,
+      new ActiveRun(turnId, runId, f => this.sendFrame(f)),
     );
   }
 
-  hasActiveRun(messageId: string): boolean {
-    return this.activeRuns.has(messageId);
-  }
-
-  getRunEvents(messageId: string): readonly EnrichedEvent[] | undefined {
-    return this.activeRuns.get(messageId)?.getEvents();
-  }
-
-  /** 活跃 run 的 live 投影文案（turn 收尾持久化用，免重 fold）。 */
-  getFinalContent(messageId: string): string | undefined {
-    return this.activeRuns.get(messageId)?.getFinalContent();
+  hasActiveRun(turnId: string): boolean {
+    return this.activeRuns.has(turnId);
   }
 
   getChildRunEvents(childRunId: string): readonly EnrichedEvent[] | undefined {
@@ -103,33 +94,38 @@ export class ConversationSession {
     return undefined;
   }
 
-  getRun(messageId: string): ActiveRun | undefined {
-    return this.activeRuns.get(messageId);
+  getRun(turnId: string): ActiveRun | undefined {
+    return this.activeRuns.get(turnId);
   }
 
-  runMessageIds(): string[] {
+  runTurnIds(): string[] {
     return [...this.activeRuns.keys()];
+  }
+
+  /** 活跃 run 的 runId 集——孤儿对账判定"本进程仍在跑"。 */
+  activeRunIds(): string[] {
+    return [...this.activeRuns.values()].map(r => r.runId);
   }
 
   get hasNoRuns(): boolean {
     return this.activeRuns.size === 0;
   }
 
-  handleRunEvent(messageId: string, event: EnrichedEvent): void {
-    this.activeRuns.get(messageId)?.handleEvent(event);
+  handleRunEvent(turnId: string, event: EnrichedEvent): void {
+    this.activeRuns.get(turnId)?.handleEvent(event);
   }
 
-  flushRunView(messageId: string): void {
-    this.activeRuns.get(messageId)?.flush();
+  flushRunView(turnId: string): void {
+    this.activeRuns.get(turnId)?.flush();
   }
 
-  removeRun(messageId: string): void {
-    this.activeRuns.get(messageId)?.flush();
-    this.activeRuns.delete(messageId);
+  removeRun(turnId: string): void {
+    this.activeRuns.get(turnId)?.flush();
+    this.activeRuns.delete(turnId);
   }
 
-  enqueueTurn(assistantMessageId: string): void {
-    this.queuedTurnIds.push(assistantMessageId);
+  enqueueTurn(turnId: string): void {
+    this.queuedTurnIds.push(turnId);
   }
 
   /** FIFO 出队一个排队的 turn（无排队返回 undefined）。 */
@@ -142,11 +138,11 @@ export class ConversationSession {
   }
 
   activateContext(
-    messages: Message[],
+    events: ConversationEvent[],
     runtimeConfig: ConversationConfig,
     stages: StagePlan,
   ): void {
-    this.messages = messages;
+    this.events = events;
     this.runtimeConfig = runtimeConfig;
     this.stages = stages;
   }
@@ -156,26 +152,24 @@ export class ConversationSession {
     this.runtimeConfig = runtimeConfig;
   }
 
-  /** 消息投影镜像：按 id 原位替换（placeholder 内容更新），缺则按落库序追加（轮次行）。仅已激活 ctx 生效。 */
-  upsertContextRow(row: Message): void {
-    if (!this.messages) return;
-    const idx = this.messages.findIndex(m => m.id === row.id);
-    if (idx >= 0) this.messages[idx] = row;
-    else this.messages.push(row);
-  }
-
   hasCtx(): boolean {
     return this.runtimeConfig !== undefined;
   }
 
-  /** session 即 ctx：返回 this 经窄接口 ConversationContext（stage 只够到 messages/runtimeConfig/stages）。 */
+  /** session 即 ctx：返回 this 经窄接口 ConversationContext（stage 只够到 events/runtimeConfig/stages）。 */
   getCtx(): ConversationContext {
-    if (!this.runtimeConfig || !this.messages || !this.stages) {
+    if (!this.runtimeConfig || !this.events || !this.stages) {
       throw new Error(
         `ConversationContext: ${this.conversationId} not activated (activateContext missing)`,
       );
     }
     return this as unknown as ConversationContext;
+  }
+
+  /** 事件日志镜像追加（轮次/生命周期/compact 行落库后）。仅已激活 ctx 生效。 */
+  appendContextEvent(event: ConversationEvent): void {
+    if (!this.events) return;
+    this.events.push(event);
   }
 
   // turn-end 维护屏障：begin 在终态帧前、end 在维护完成后； awaitMaintenance 供 turn-start 等待在飞维护（永不 reject）。
@@ -203,7 +197,7 @@ export class ConversationSession {
     this.connection = undefined;
     this.activeRuns.clear();
     this.queuedTurnIds.length = 0;
-    this.messages = undefined;
+    this.events = undefined;
     this.runtimeConfig = undefined;
     this.stages = undefined;
   }

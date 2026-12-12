@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ConversationSession } from '@/server/modules/conversation/application/service/conversation-session';
 import { Transport } from '@/shared/transport';
-import { Role } from '@/shared/entities/Message';
-import type { Message } from '@/shared/types/entities';
 import type { StreamFrame, EnrichedEvent } from '@/shared/types/events';
 import { StagePlan } from '@/server/shared/context';
 
@@ -29,19 +27,16 @@ function runViews(calls: StreamFrame[][]): RunViewFrame[] {
     .map(c => c[0] as RunViewFrame);
 }
 
-function msg(
-  role: Role,
-  content: string,
-  meta?: Record<string, unknown>,
-): Message {
+function msg(role: string, content: string): Record<string, unknown> {
   return {
     id: `m_${role}_${content}`,
-    role,
-    content,
-    attachments: null,
-    meta: meta ?? null,
-    createdAt: new Date(),
     conversationId: 'c1',
+    seq: Math.random(),
+    type: 'user_input',
+    runId: null,
+    parentRunId: null,
+    payload: { content },
+    at: new Date(),
   };
 }
 
@@ -49,25 +44,33 @@ const CONFIG = { model: { modelId: 'm1' } };
 const makeSession = (id = 'c1') =>
   new ConversationSession(id, 30_000, () => {});
 
-describe('ConversationSession —— 会话上下文（messages/config/transforms 宿主）', () => {
-  it('activateContext + getCtx：messages 可读、config 暴露 contextSize', () => {
+describe('ConversationSession —— 会话上下文（events/config/transforms 宿主）', () => {
+  it('activateContext + getCtx：events 可读、runtimeConfig 暴露', () => {
     const s = makeSession();
     s.activateContext(
-      [msg(Role.SYSTEM, 'sys'), msg(Role.USER, 'q1'), msg(Role.ASSIST, 'a1')],
+      [
+        msg('system', 'sys'),
+        msg('user', 'q1'),
+        msg('assistant', 'a1'),
+      ] as never,
       CONFIG,
       new StagePlan(),
     );
     const ctx = s.getCtx();
-    expect(ctx.messages.some(m => m.content === 'q1')).toBe(true);
+    expect(
+      ctx.events.some(e => (e.payload as { content: string }).content === 'q1'),
+    ).toBe(true);
     expect(ctx.runtimeConfig).toEqual(CONFIG);
   });
 
   it('append 经 ctx.messages 反映', () => {
     const s = makeSession();
-    s.activateContext([msg(Role.SYSTEM, 'sys')], CONFIG, new StagePlan());
+    s.activateContext([msg('system', 'sys')] as never, CONFIG, new StagePlan());
     const ctx = s.getCtx();
-    ctx.messages.push(msg(Role.USER, 'q2'));
-    expect(ctx.messages.some(m => m.content === 'q2')).toBe(true);
+    ctx.events.push(msg('user', 'q2') as never);
+    expect(
+      ctx.events.some(e => (e.payload as { content: string }).content === 'q2'),
+    ).toBe(true);
   });
 
   it('未 activateContext 时 getCtx 抛错（fail loud）', () => {
@@ -77,7 +80,7 @@ describe('ConversationSession —— 会话上下文（messages/config/transform
 
   it('dispose 后 getCtx 抛错（上下文随会话释放）', () => {
     const s = makeSession();
-    s.activateContext([msg(Role.SYSTEM, 'sys')], CONFIG, new StagePlan());
+    s.activateContext([msg('system', 'sys')] as never, CONFIG, new StagePlan());
     s.dispose();
     expect(() => s.getCtx()).toThrow();
   });
@@ -86,7 +89,7 @@ describe('ConversationSession —— 会话上下文（messages/config/transform
   // （模型/contextSize/contextUsage 跟着刷新）。修前：改配置后下一轮仍用旧 runtimeConfig。
   it('updateRuntimeConfig：已激活会话热更缓存（下一轮 getCtx 取到新配置）', () => {
     const s = makeSession();
-    s.activateContext([msg(Role.SYSTEM, 'sys')], CONFIG, new StagePlan());
+    s.activateContext([msg('system', 'sys')] as never, CONFIG, new StagePlan());
     const next = { model: { modelId: 'm2' } };
     s.updateRuntimeConfig(next);
     expect(s.getCtx().runtimeConfig).toBe(next);
@@ -122,7 +125,7 @@ describe('ConversationSession —— handleRunEvent → run_view 投影帧', () 
       used: 5,
       total: 4096,
     });
-    expect(s.getRunEvents('m1')).toEqual([]);
+    expect(s.getRun('m1')!.getEvents()).toEqual([]);
   });
 
   it('round/observation 轮次工件不缓冲、不下发（仅供消息投影器持久化）', () => {
@@ -144,7 +147,7 @@ describe('ConversationSession —— handleRunEvent → run_view 投影帧', () 
     } as EnrichedEvent);
     vi.advanceTimersByTime(30);
 
-    expect(s.getRunEvents('m1')).toEqual([]);
+    expect(s.getRun('m1')!.getEvents()).toEqual([]);
     expect(sendFrame).not.toHaveBeenCalled();
   });
 
@@ -161,7 +164,12 @@ describe('ConversationSession —— handleRunEvent → run_view 投影帧', () 
     } as EnrichedEvent;
     s.handleRunEvent('m1', thought);
     // 事件缓冲入流（CompleteTurn 仍按事件流持久化）
-    expect(s.getRunEvents('m1')?.map(e => e.type)).toEqual(['thought']);
+    expect(
+      s
+        .getRun('m1')!
+        .getEvents()
+        .map(e => e.type),
+    ).toEqual(['thought']);
     // 合并窗口内尚未下发
     expect(runViews(sendFrame.mock.calls)).toHaveLength(0);
 

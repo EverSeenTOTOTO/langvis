@@ -1,34 +1,20 @@
 // 会话域上下文管理框架：Stage 接口作用于持久记忆（改动落库）。
 // run 域窗口管理已迁 RunContextProjector（读时投影，append-only 日志）。
 
-import type {
-  StreamFrame,
-  RunEvent,
-  EnrichedEvent,
-} from '@/shared/types/events';
-import type { Message } from '@/shared/types/entities';
+import type { StreamFrame, RunEvent } from '@/shared/types/events';
+import type { ConversationEvent } from '@/shared/types/conversation-event';
 import type { ContextConfig } from './fragment';
 
 export type ContextPhase = 'activated' | 'turn-start' | 'turn-end';
 
-/** turn-end per-call run 语境（不入 ctx，多 run 并发会互相覆盖）。 */
-export interface RunCtx {
-  messageId: string;
-  runId: string;
-}
-
-/** 会话域目标：ConversationSession 的窄结构视图（持久记忆，改动落库）。 */
+/** 会话域目标：ConversationSession 的窄结构视图。stage 经 assembler 读事件镜像。 */
 export interface ConvTarget {
   kind: 'conv';
   conversationId: string;
-  /** 会话消息（持久），stage 原地修改并自行落库。 */
-  messages: Message[];
+  /** 事件日志内存镜像(append-only);stage 追加产物(如 compact)自行落库。 */
+  events: ConversationEvent[];
   /** 会话运行时配置的窄视图(结构化兼容各 BC 的完整 config,框架只关心 context 节)。 */
   runtimeConfig: { context?: ContextConfig; model?: { modelId?: string } };
-  /** 本 run 的累积事件流（turn-end 烘过程摘要用）。 */
-  getRunEvents(messageId: string): readonly EnrichedEvent[] | undefined;
-  /** turn-end 透传；其余相位 undefined。 */
-  runCtx?: RunCtx;
 }
 
 export type StageTarget = ConvTarget;
@@ -77,22 +63,18 @@ export async function* runStagePlan(
 export async function* convStages(
   ctx: {
     conversationId: string;
-    messages: Message[];
+    events: ConversationEvent[];
     /** 会话运行时配置的窄视图(结构化兼容各 BC 的完整 config,框架只关心 context 节)。 */
     runtimeConfig: { context?: ContextConfig; model?: { modelId?: string } };
     stages: StagePlan;
-    getRunEvents(messageId: string): readonly EnrichedEvent[] | undefined;
   },
   phase: 'activated' | 'turn-start' | 'turn-end',
-  runCtx?: RunCtx,
 ): AsyncGenerator<StreamFrame | void, void> {
-  const { stages, getRunEvents, ...rest } = ctx;
+  const { stages, ...rest } = ctx;
   const events: (StreamFrame | void)[] = [];
   for await (const ev of runStagePlan(stages, phase, {
     kind: 'conv',
     ...rest,
-    getRunEvents,
-    runCtx,
   })) {
     // conv 域 stage 契约只产 StreamFrame;RunEvent 形态属 run 域,防御性丢弃
     if (ev && ev.type !== undefined && isStreamFrame(ev)) events.push(ev);

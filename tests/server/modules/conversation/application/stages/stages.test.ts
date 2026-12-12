@@ -1,54 +1,47 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { UsageStage } from '@/server/modules/conversation/application/stages/usage-stage';
 import { ConvFoldStage } from '@/server/modules/conversation/application/stages/conv-fold-stage';
-import { ReconstructStage } from '@/server/modules/conversation/application/stages/reconstruct-stage';
 import { StagePlan } from '@/server/shared/context';
-import { projectToLlmMessages } from '@/server/modules/conversation/application/service/history-projection';
-import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
-import { Role } from '@/shared/entities/Message';
-import type { Message } from '@/shared/types/entities';
-import type { StreamFrame, EnrichedEvent } from '@/shared/types/events';
-import type { MessageRepositoryPort } from '@/server/modules/conversation/domain/port/message.repository.port';
+import type { ConversationEvent } from '@/shared/types/conversation-event';
+import type { ConversationEventRepositoryPort } from '@/server/modules/conversation/domain/port/conversation-event.repository.port';
+import type { StreamFrame } from '@/shared/types/events';
 
 const { foldMock } = vi.hoisted(() => ({ foldMock: vi.fn() }));
 vi.mock('@/server/shared/compaction/summarizer', () => ({ fold: foldMock }));
 
 const COMPACTION = { threshold: 0.8, windowSize: 10 };
 
-function makeMessage(
-  role: Role,
-  content: string,
-  extra: Partial<Message> = {},
-): Message {
+function ev(
+  id: string,
+  seq: number,
+  type: string,
+  payload: unknown,
+  extra: Record<string, unknown> = {},
+): ConversationEvent {
   return {
-    id: `msg_${role}_${content}`,
-    role,
-    content,
-    attachments: null,
-    meta: null,
-    createdAt: new Date(),
+    id,
     conversationId: 'conv_test',
+    seq,
+    type: type as ConversationEvent['type'],
+    runId: null,
+    parentRunId: null,
+    payload: payload as ConversationEvent['payload'],
+    at: new Date(0),
     ...extra,
   };
 }
 
-function makeCtx(
-  messages: Message[],
-  runEvents: Record<string, readonly EnrichedEvent[]> = {},
-): import('@/server/shared/context').ConvTarget {
+function makeCtx(events: ConversationEvent[]) {
   return {
-    kind: 'conv',
+    kind: 'conv' as const,
     conversationId: 'conv_test',
-    messages: messages,
+    events,
     runtimeConfig: { context: { convFold: COMPACTION } },
-    getRunEvents: (messageId: string) => runEvents[messageId],
   };
 }
 
-function mockProvider(contextSize: number): ModelRegistryService {
-  return {
-    resolveContextSize: () => contextSize,
-  } as unknown as ModelRegistryService;
+function mockProvider(contextSize: number) {
+  return { resolveContextSize: () => contextSize } as never;
 }
 
 async function collect(gen: AsyncGenerator<any, any, any>) {
@@ -57,54 +50,43 @@ async function collect(gen: AsyncGenerator<any, any, any>) {
   return out;
 }
 
-describe('conv transform 清单（CONTEXT_STAGES 显式发现）', () => {
-  const buildTransforms = () => [
-    new ReconstructStage(
-      {
-        batchCreate: vi.fn(),
-        update: vi.fn(),
-      } as unknown as MessageRepositoryPort,
-      mockProvider(8000),
-    ),
+describe('conv stage 清单（CONTEXT_STAGES 显式发现）', () => {
+  const buildStages = () => [
     new ConvFoldStage(
-      {
-        batchCreate: vi.fn(),
-        update: vi.fn(),
-      } as unknown as MessageRepositoryPort,
+      { append: vi.fn() } as unknown as ConversationEventRepositoryPort,
       mockProvider(8000),
       { chatContent: vi.fn(async () => 'S') } as never,
     ),
     new UsageStage(mockProvider(8000)),
   ];
 
-  it('清单覆盖全部 stage（bake-summary 死链已删）', () => {
-    const registered = buildTransforms().map(s => s.constructor);
-    expect(registered).toHaveLength(3);
+  it('清单覆盖全部 stage（reconstruct 已随事件模型删除）', () => {
+    const registered = buildStages().map(s => s.constructor);
+    expect(registered).toHaveLength(2);
     expect(registered).toContain(UsageStage);
-    expect(registered).toContain(ReconstructStage);
     expect(registered).toContain(ConvFoldStage);
   });
 
-  it('相位分桶：reconstruct+summarize+usage 进 turn-end，usage 进 activated', () => {
-    const plan = new StagePlan(buildTransforms() as never);
+  it('相位分桶：conv-fold+usage 进 turn-end，usage 进 activated', () => {
+    const plan = new StagePlan(buildStages() as never);
     const ids = (ts: readonly { id: string }[]) => ts.map(t => t.id);
     expect(ids(plan.forPhase('activated'))).toEqual(['usage']);
     expect(ids(plan.forPhase('turn-start'))).toEqual([]);
-    // 导入序即运行序：选择性截断胖用户消息 → 折叠全对话为 C → 量压缩后用量
-    expect(ids(plan.forPhase('turn-end'))).toEqual([
-      'reconstruct',
-      'conv-fold',
-      'usage',
-    ]);
+    expect(ids(plan.forPhase('turn-end'))).toEqual(['conv-fold', 'usage']);
   });
 });
 
 describe('UsageStage', () => {
-  it('从 ctx.messages + 派生 contextSize 算用量并 yield conversation_usage', async () => {
-    const ctx = makeCtx([makeMessage(Role.USER, 'hello world question')]);
-    const events = await collect(new UsageStage(mockProvider(8000)).apply(ctx));
-    expect(events).toHaveLength(1);
-    const usage = events[0] as Extract<
+  it('从事件镜像 + 派生 contextSize 算用量并 yield conversation_usage', async () => {
+    const events = [
+      ev('e1', 1, 'context', { content: 'ctx' }),
+      ev('e2', 2, 'user_input', { content: 'hello world question' }),
+    ];
+    const frames = await collect(
+      new UsageStage(mockProvider(8000)).apply(makeCtx(events)),
+    );
+    expect(frames).toHaveLength(1);
+    const usage = frames[0] as Extract<
       StreamFrame,
       { type: 'conversation_usage' }
     >;
@@ -115,217 +97,87 @@ describe('UsageStage', () => {
 });
 
 describe('ConvFoldStage', () => {
-  beforeEach(() => {
-    foldMock.mockReset();
-  });
+  beforeEach(() => foldMock.mockReset());
 
-  it('未超阈时不动（不 fold、不 persist）', async () => {
-    foldMock.mockResolvedValue('RECAP');
-    const messageRepo = {
-      batchCreate: vi.fn(),
-    } as unknown as MessageRepositoryPort;
-    const ctx = makeCtx([
-      makeMessage(Role.USER, 'q'),
-      makeMessage(Role.ASSIST, 'a'),
-    ]);
-    const before = ctx.messages.length;
-    await collect(
-      new ConvFoldStage(messageRepo, mockProvider(1_000_000), {
-        chatContent: vi.fn(async () => 'S'),
-      } as never).apply(ctx),
-    );
-    expect(foldMock).not.toHaveBeenCalled();
-    expect(messageRepo.batchCreate).not.toHaveBeenCalled();
-    expect(ctx.messages.length).toBe(before);
-  });
-
-  it('超阈时 fold → persist C → append 到 ctx.messages（不发帧）', async () => {
-    foldMock.mockResolvedValue('THE RECAP');
-    const messageRepo = {
-      batchCreate: vi.fn(async (convId: string, msgs: any[]) => [
-        {
-          ...msgs[0],
-          id: 'compact_1',
-          conversationId: convId,
-          attachments: null,
-        },
-      ]),
-    } as unknown as MessageRepositoryPort;
-    const ctx = makeCtx([
-      makeMessage(Role.USER, 'question one'),
-      makeMessage(Role.ASSIST, 'answer one'),
-      makeMessage(Role.USER, 'question two'),
-      makeMessage(Role.ASSIST, 'answer two'),
-    ]);
-
-    const events = await collect(
-      new ConvFoldStage(messageRepo, mockProvider(10), {
-        chatContent: vi.fn(async () => 'S'),
-      } as never).apply(ctx),
-    );
-    expect(events).toHaveLength(0); // summarize 不发帧
-    expect(foldMock).toHaveBeenCalledTimes(1);
-    expect(messageRepo.batchCreate).toHaveBeenCalledTimes(1);
-    expect(ctx.messages.length).toBe(5); // 4 + C
-    const compactMsg = ctx.messages[4]!;
-    expect(compactMsg.role).toBe(Role.USER);
-    expect(compactMsg.meta?.kind).toBe('compact');
-    expect(compactMsg.content).toBe('THE RECAP');
-  });
-
-  it('fold 返回空时不 persist', async () => {
-    foldMock.mockResolvedValue('');
-    const messageRepo = {
-      batchCreate: vi.fn(),
-    } as unknown as MessageRepositoryPort;
-    const ctx = makeCtx([
-      makeMessage(Role.USER, 'q one'),
-      makeMessage(Role.ASSIST, 'a one'),
-    ]);
-    await collect(
-      new ConvFoldStage(messageRepo, mockProvider(10), {
-        chatContent: vi.fn(async () => 'S'),
-      } as never).apply(ctx),
-    );
-    expect(messageRepo.batchCreate).not.toHaveBeenCalled();
-    expect(ctx.messages.length).toBe(2);
-  });
-});
-
-describe('ReconstructStage（选择性重构：低阈、保细节、打 meta.reconstructed 标记落库，投影读取时截头部，原正文不改）', () => {
-  function mockRepo() {
+  function makeEventRepo() {
     return {
-      update: vi.fn(async (_id: string, partial: any) => partial),
-    } as unknown as MessageRepositoryPort;
+      append: vi.fn(
+        async (_cid: string, rows: Array<Record<string, unknown>>) =>
+          rows.map((r, i) => ({ ...r, id: `evt_new_${i}`, seq: 999 })),
+      ),
+    } as unknown as ConversationEventRepositoryPort & {
+      append: ReturnType<typeof vi.fn>;
+    };
   }
 
-  it('未超 reconstructThreshold → 不动（不标记、不 update）', async () => {
-    // history 带 reconstructThreshold=0.5；contextSize 大到 used ≤ limit → 跳过。
-    const ctx: Record<string, any> = {
-      conversationId: 'conv_test',
-      messages: [makeMessage(Role.USER, 'q'), makeMessage(Role.ASSIST, 'a')],
-      runtimeConfig: {
-        context: {
-          convFold: {
-            reconstructThreshold: 0.5,
-            threshold: 0.99,
-            windowSize: 10,
-          },
-        },
-      },
-      transforms: new StagePlan(),
-      getRunEvents: () => undefined,
-    } as unknown as Record<string, any>;
-    const before = ctx.messages.length;
-    const repo = mockRepo();
+  it('未超阈时不动（不 fold、不落事件）', async () => {
+    foldMock.mockResolvedValue('RECAP');
+    const eventRepo = makeEventRepo();
+    const events = [
+      ev('e1', 1, 'user_input', { content: 'q' }),
+      ev('e2', 2, 'run_started', {}, { runId: 'r1' }),
+      ev('e3', 3, 'assistant_output', { content: 'a' }, { runId: 'r1' }),
+      ev('e4', 4, 'run_ended', { status: 'completed' }, { runId: 'r1' }),
+    ];
+    const before = events.length;
     await collect(
-      new ReconstructStage(repo, mockProvider(1_000_000)).apply(
-        ctx as import('@/server/shared/context').StageTarget,
+      new ConvFoldStage(eventRepo, mockProvider(1_000_000), {
+        chatContent: vi.fn(async () => 'S'),
+      } as never).apply(makeCtx(events)),
+    );
+    expect(foldMock).not.toHaveBeenCalled();
+    expect(eventRepo.append).not.toHaveBeenCalled();
+    expect(events.length).toBe(before);
+  });
+
+  it('超阈时 fold → 落 compact 事件 → append 到 ctx 事件镜像', async () => {
+    foldMock.mockResolvedValue('THE RECAP');
+    const eventRepo = makeEventRepo();
+    const events = [
+      ev('e1', 1, 'user_input', { content: 'question one' }),
+      ev('e2', 2, 'run_started', {}, { runId: 'r1' }),
+      ev(
+        'e3',
+        3,
+        'assistant_output',
+        { content: 'answer one' },
+        { runId: 'r1' },
       ),
-    );
-    expect(ctx.messages.length).toBe(before);
-    expect(ctx.messages[0]!.meta?.reconstructed).toBeUndefined();
-    expect(repo.update).not.toHaveBeenCalled();
-  });
+      ev('e4', 4, 'run_ended', { status: 'completed' }, { runId: 'r1' }),
+    ];
 
-  it('超 reconstructThreshold → 打 meta.reconstructed 标记并落库；原正文不动、近窗口保真、投影截头部', async () => {
-    // history 带 reconstructThreshold=0.5 + keepRecent=1；长用户消息在 tail 首位、出窗 → 标记。
-    const longBody = 'y'.repeat(10_000);
-    const longMsg = makeMessage(Role.USER, longBody, { id: 'msg_long' });
-    const ctx: Record<string, any> = {
-      conversationId: 'conv_test',
-      messages: [
-        longMsg,
-        makeMessage(Role.ASSIST, 'a1'),
-        makeMessage(Role.USER, 'q2', { id: 'msg_q2' }),
-      ],
-      runtimeConfig: {
-        context: {
-          convFold: {
-            reconstructThreshold: 0.5,
-            reconstructKeepRecent: 1,
-            threshold: 0.99,
-            windowSize: 10,
-          },
-        },
-      },
-      stages: new StagePlan(),
-      getRunEvents: () => undefined,
-    } as unknown as Record<string, any>;
-    const repo = mockRepo();
-    await collect(
-      new ReconstructStage(repo, mockProvider(10)).apply({
-        ...ctx,
-        kind: 'conv',
-      } as import('@/server/shared/context').StageTarget),
+    const frames = await collect(
+      new ConvFoldStage(eventRepo, mockProvider(10), {
+        chatContent: vi.fn(async () => 'S'),
+      } as never).apply(makeCtx(events)),
     );
-    // 原正文不动（非破坏）；打了标记；落库 update。
-    expect(ctx.messages[0]!.content).toBe(longBody);
-    expect(ctx.messages[0]!.meta?.reconstructed).toBe(true);
-    expect(repo.update).toHaveBeenCalledWith('msg_long', {
-      meta: { reconstructed: true },
-    });
-    // 近窗口内的短用户消息不打标。
-    expect(ctx.messages[2]!.content).toBe('q2');
-    expect(ctx.messages[2]!.meta?.reconstructed).toBeUndefined();
-    // 投影读取时按标记截断头部（原正文仍全量在库）。
-    const projected = projectToLlmMessages(ctx.messages);
-    const projectedLong = projected.find(m => m.content.includes('truncated'))!;
-    expect(projectedLong).toBeDefined();
-    expect(projectedLong.content.length).toBeLessThan(longBody.length);
-  });
 
-  it('缺 reconstructThreshold → 跳过', async () => {
-    // COMPACTION 无 reconstructThreshold → 不重构。
-    const ctx = makeCtx([
-      makeMessage(Role.USER, 'y'.repeat(10_000)),
-      makeMessage(Role.ASSIST, 'a'),
+    expect(frames).toHaveLength(0); // fold 不发帧
+    expect(foldMock).toHaveBeenCalledTimes(1);
+    expect(eventRepo.append).toHaveBeenCalledWith('conv_test', [
+      { type: 'compact', payload: { content: 'THE RECAP' } },
     ]);
-    const before = ctx.messages[0]!.content;
-    const repo = mockRepo();
-    await collect(
-      new ReconstructStage(repo, mockProvider(10)).apply({
-        ...ctx,
-        kind: 'conv',
-      } as import('@/server/shared/context').StageTarget),
-    );
-    expect(ctx.messages[0]!.content).toBe(before); // 未动
-    expect(ctx.messages[0]!.meta?.reconstructed).toBeUndefined();
-    expect(repo.update).not.toHaveBeenCalled();
+    expect(events.length).toBe(5);
+    const compact = events[4]!;
+    expect(compact.type).toBe('compact');
+    expect(compact.id).toBe('evt_new_0');
   });
 
-  it('已标记的消息不重复标记（幂等）', async () => {
-    const longBody = 'y'.repeat(10_000);
-    const ctx: Record<string, any> = {
-      conversationId: 'conv_test',
-      messages: [
-        makeMessage(Role.USER, longBody, {
-          id: 'msg_long',
-          meta: { reconstructed: true },
-        }),
-        makeMessage(Role.ASSIST, 'a1'),
-        makeMessage(Role.USER, 'q2', { id: 'msg_q2' }),
-      ],
-      runtimeConfig: {
-        context: {
-          convFold: {
-            reconstructThreshold: 0.5,
-            reconstructKeepRecent: 1,
-            threshold: 0.99,
-            windowSize: 10,
-          },
-        },
-      },
-      stages: new StagePlan(),
-      getRunEvents: () => undefined,
-    } as unknown as Record<string, any>;
-    const repo = mockRepo();
+  it('fold 返回空时不落事件', async () => {
+    foldMock.mockResolvedValue('');
+    const eventRepo = makeEventRepo();
+    const events = [
+      ev('e1', 1, 'user_input', { content: 'q one' }),
+      ev('e2', 2, 'run_started', {}, { runId: 'r1' }),
+      ev('e3', 3, 'assistant_output', { content: 'a one' }, { runId: 'r1' }),
+      ev('e4', 4, 'run_ended', { status: 'completed' }, { runId: 'r1' }),
+    ];
     await collect(
-      new ReconstructStage(repo, mockProvider(10)).apply({
-        ...ctx,
-        kind: 'conv',
-      } as import('@/server/shared/context').StageTarget),
+      new ConvFoldStage(eventRepo, mockProvider(10), {
+        chatContent: vi.fn(async () => 'S'),
+      } as never).apply(makeCtx(events)),
     );
-    expect(repo.update).not.toHaveBeenCalled(); // 已标记 → 不重复 update
+    expect(eventRepo.append).not.toHaveBeenCalled();
+    expect(events.length).toBe(4);
   });
 });

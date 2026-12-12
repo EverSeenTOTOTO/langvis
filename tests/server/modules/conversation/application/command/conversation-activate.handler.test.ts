@@ -9,18 +9,15 @@ import { ConversationNotFoundError } from '@/server/modules/conversation/domain/
 const stubChatService = {
   requireConversation: vi.fn(),
   activate: vi.fn().mockResolvedValue(undefined),
-  getConversationMessages: vi.fn().mockResolvedValue([]),
+  getConversationEvents: vi.fn().mockResolvedValue([]),
   resolveConversationConfig: vi.fn().mockResolvedValue(null),
-};
-const stubAgentService = {
-  getSystemPrompt: vi.fn(() => Promise.resolve('')),
 };
 const stubSessionManager = {
   activateContext: vi.fn(),
   getCtx: vi.fn(() => ({
     conversationId: 'conv_1',
-    messages: { toArray: () => [] },
-    config: { contextSize: 8000, runtimeConfig: {} },
+    events: [],
+    runtimeConfig: {},
     stages: { forPhase: () => [] },
   })),
   sendFrame: vi.fn(),
@@ -29,7 +26,6 @@ const stubSessionManager = {
 function makeHandler() {
   return new ConversationActivateHandler(
     stubChatService as unknown as ChatService,
-    stubAgentService as any,
     stubSessionManager,
   );
 }
@@ -48,7 +44,7 @@ describe('ConversationActivateHandler', () => {
     expect(stubChatService.activate).not.toHaveBeenCalled();
   });
 
-  it('requireConversation 通过后:activate + 激活会话上下文 + 跑 activated transform', async () => {
+  it('requireConversation 通过后:activate(事件化,无 systemPrompt) + 激活事件镜像 + 跑 activated transform', async () => {
     stubChatService.requireConversation.mockResolvedValueOnce(undefined);
     stubChatService.resolveConversationConfig.mockResolvedValueOnce({
       contextSize: 8000,

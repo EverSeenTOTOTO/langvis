@@ -18,7 +18,11 @@ import type {
   SpeechToTextOutput,
 } from '@/server/shared/llm.types';
 import { Inject } from '@nestjs/common';
-import { Role, type LlmMessage, type Message } from '@/shared/types/entities';
+import {
+  Role,
+  type LlmMessage,
+  type MessageAttachment,
+} from '@/shared/types/entities';
 import {
   LLM_STREAM_MAX_RETRIES,
   withRetry,
@@ -46,7 +50,7 @@ function withProxy(init: RequestInit = {}): RequestInit {
 
 function toMultimodalContent(
   content: string,
-  attachments?: Message['attachments'],
+  attachments?: MessageAttachment[] | null,
 ):
   | string
   | Array<{

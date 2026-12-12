@@ -3,10 +3,10 @@ import { QueryHandler } from '@nestjs/cqrs';
 import type { Conversation } from '@/shared/types/entities';
 import {
   CONVERSATION_REPOSITORY,
-  MESSAGE_REPOSITORY,
+  CONVERSATION_EVENT_REPOSITORY,
 } from '../../conversation.di-tokens';
 import type { ConversationRepositoryPort } from '../../domain/port/conversation.repository.port';
-import type { MessageRepositoryPort } from '../../domain/port/message.repository.port';
+import type { ConversationEventRepositoryPort } from '../../domain/port/conversation-event.repository.port';
 import { GetConversationsByWorkspaceQuery } from '../../contracts';
 
 export type WorkspaceConversationView = Conversation & {
@@ -14,14 +14,14 @@ export type WorkspaceConversationView = Conversation & {
   lastUserMessage: string | null;
 };
 
-/** /resume：按 workspace path 列出该用户在该目录下的会话（新到旧）+ 消息统计。 */
+/** /resume：按 workspace path 列出该用户在该目录下的会话（新到旧）+ user_input 统计。 */
 @QueryHandler(GetConversationsByWorkspaceQuery)
 export class GetConversationsByWorkspaceHandler {
   constructor(
     @Inject(CONVERSATION_REPOSITORY)
     private convRepo: ConversationRepositoryPort,
-    @Inject(MESSAGE_REPOSITORY)
-    private messageRepo: MessageRepositoryPort,
+    @Inject(CONVERSATION_EVENT_REPOSITORY)
+    private eventRepo: ConversationEventRepositoryPort,
   ) {}
 
   async execute(
@@ -31,7 +31,7 @@ export class GetConversationsByWorkspaceHandler {
       query.workspacePath,
       query.userId,
     );
-    const stats = await this.messageRepo.statsForConversations(
+    const stats = await this.eventRepo.statsForConversations(
       conversations.map(c => c.id),
     );
     return conversations.map(c => ({

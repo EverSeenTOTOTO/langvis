@@ -10,7 +10,7 @@ import type { ConversationConfig } from '@/server/modules/conversation/contracts
 import type { StagePlan } from '@/server/shared/context';
 import { CONTEXT_STAGES } from '../stages';
 import { computeContextUsage } from '../stages/usage-stage';
-import type { Message } from '@/shared/types/entities';
+import type { ConversationEvent } from '@/shared/types/conversation-event';
 import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
 import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
 import { Inject, OnApplicationShutdown } from '@nestjs/common';
@@ -78,7 +78,7 @@ export class SessionManager implements OnApplicationShutdown {
   private async abortActiveRuns(reason: string): Promise<void> {
     const snapshot: Array<[string, string]> = [];
     for (const [conversationId, session] of this.sessions) {
-      for (const messageId of session.runMessageIds()) {
+      for (const messageId of session.runTurnIds()) {
         snapshot.push([conversationId, messageId]);
       }
     }
@@ -198,25 +198,9 @@ export class SessionManager implements OnApplicationShutdown {
   }
 
   /** RunStarted：登记活跃 run（创建事件缓冲）。须在首条 RunEvent 前同步完成。 */
-  registerRun(conversationId: string, messageId: string, runId: string): void {
-    this.startingTurns.get(conversationId)?.delete(messageId);
-    this.getOrCreate(conversationId).registerRun(messageId, runId);
-  }
-
-  /** 取某活跃 run 的累积事件流（CompleteTurn 投影用）。 */
-  getRunEvents(
-    conversationId: string,
-    messageId: string,
-  ): readonly EnrichedEvent[] | undefined {
-    return this.sessions.get(conversationId)?.getRunEvents(messageId);
-  }
-
-  /** 取某活跃 run 的 live 投影文案（turn 收尾持久化用，免重 fold）。 */
-  getFinalContent(
-    conversationId: string,
-    messageId: string,
-  ): string | undefined {
-    return this.sessions.get(conversationId)?.getFinalContent(messageId);
+  registerRun(conversationId: string, turnId: string, runId: string): void {
+    this.startingTurns.get(conversationId)?.delete(turnId);
+    this.getOrCreate(conversationId).registerRun(turnId, runId);
   }
 
   // 取子 run 事件流：扫描活跃 session 父 run 缓冲，从 tool_progress { childRunId, event } 中提取。
@@ -230,22 +214,22 @@ export class SessionManager implements OnApplicationShutdown {
 
   handleRunEvent(
     conversationId: string,
-    messageId: string,
+    turnId: string,
     event: EnrichedEvent,
   ): void {
-    this.sessions.get(conversationId)?.handleRunEvent(messageId, event);
+    this.sessions.get(conversationId)?.handleRunEvent(turnId, event);
   }
 
-  hasActiveRun(conversationId: string, messageId: string): boolean {
-    return this.sessions.get(conversationId)?.hasActiveRun(messageId) ?? false;
+  hasActiveRun(conversationId: string, turnId: string): boolean {
+    return this.sessions.get(conversationId)?.hasActiveRun(turnId) ?? false;
   }
 
-  finalizeRun(conversationId: string, messageId: string): void {
+  finalizeRun(conversationId: string, turnId: string): void {
     // 兜底：run 从未登记（启动即失败）时清掉发起中标记，防 hasActiveRuns 卡死
-    this.startingTurns.get(conversationId)?.delete(messageId);
+    this.startingTurns.get(conversationId)?.delete(turnId);
     const session = this.sessions.get(conversationId);
     if (!session) return;
-    session.removeRun(messageId);
+    session.removeRun(turnId);
     if (session.hasNoRuns) {
       if (session.hasConnection) {
         session.markIdle();
@@ -258,17 +242,17 @@ export class SessionManager implements OnApplicationShutdown {
 
   cancelActiveRun(
     conversationId: string,
-    messageId: string,
+    turnId: string,
     reason: string,
   ): void {
-    const run = this.sessions.get(conversationId)?.getRun(messageId);
+    const run = this.sessions.get(conversationId)?.getRun(turnId);
     if (!run) return;
     // 事件驱动取消：会话不再直接调 agent 的 executor；agent 取消后 cancelled 事件经 RunEvent 回流。
     this.eventBus.publish(
       new CancelRun(run.runId, {
         runId: run.runId,
         conversationId,
-        messageId,
+        turnId,
         reason,
       }),
     );
@@ -280,7 +264,7 @@ export class SessionManager implements OnApplicationShutdown {
   ): Promise<void> {
     const session = this.sessions.get(conversationId);
     if (session) {
-      for (const messageId of session.runMessageIds()) {
+      for (const messageId of session.runTurnIds()) {
         this.cancelActiveRun(conversationId, messageId, reason);
       }
     }
@@ -290,22 +274,22 @@ export class SessionManager implements OnApplicationShutdown {
     await this.reconcileOrphanedRuns(conversationId, 'cancelled', reason);
   }
 
-  /** 会话上下文激活：messages 上 session + 解析 stage 管道（全局单例，跨会话不变）。 */
+  /** 会话上下文激活：事件日志镜像上 session + 解析 stage 管道（全局单例，跨会话不变）。 */
   activateContext(
     conversationId: string,
-    messages: Message[],
+    events: ConversationEvent[],
     runtimeConfig: ConversationConfig,
   ): void {
     this.getOrCreate(conversationId).activateContext(
-      messages,
+      events,
       runtimeConfig,
       this.stagePlan,
     );
   }
 
-  /** 消息投影镜像入口：仅已激活会话生效（未激活时行已在 DB，激活时全量读回）。 */
-  upsertContextRow(conversationId: string, row: Message): void {
-    this.sessions.get(conversationId)?.upsertContextRow(row);
+  /** 事件日志镜像追加：仅已激活会话生效（未激活时行已在 DB，激活时全量读回）。 */
+  appendContextEvent(conversationId: string, event: ConversationEvent): void {
+    this.sessions.get(conversationId)?.appendContextEvent(event);
   }
 
   /** 配置变更后刷新已激活会话的 runtimeConfig 缓存；未激活会话 no-op。 */
@@ -320,7 +304,7 @@ export class SessionManager implements OnApplicationShutdown {
     if (!session.hasCtx() || !session.hasConnection) return;
     const ctx = session.getCtx();
     const total = this.modelRegistry.resolveContextSize(runtimeConfig);
-    const { used } = computeContextUsage(ctx.messages, total);
+    const { used } = computeContextUsage(ctx.events, total);
     session.sendFrame({ type: 'conversation_usage', used, total });
   }
 
@@ -354,18 +338,19 @@ export class SessionManager implements OnApplicationShutdown {
     );
   }
 
-  // 孤儿 run 对账：扫描已无活跃记录的 run，统一在 DB 驱动到终态（重启残留由 OrphanRunReconciler 清扫）。
+  // 孤儿 run 对账：日志开口(run_started 无 run_ended)且本进程不在跑 → 追加 run_ended 终态
+  //（幂等索引吞重复;重启残留由 OrphanRunReconciler 清扫）。
   private async reconcileOrphanedRuns(
     conversationId: string,
     status: 'failed' | 'cancelled',
     reason: string,
   ): Promise<void> {
-    const active =
-      await this.convService.findActiveAssistantMessages(conversationId);
-    // 排除本进程仍在运行的 run（断线重连/多标签下的活跃 run 不算孤儿）。
-    const orphans = active.filter(
-      m => !this.hasActiveRun(conversationId, m.id),
+    const localRunIds = new Set(
+      this.sessions.get(conversationId)?.activeRunIds() ?? [],
     );
+    const orphans = (
+      await this.convService.findOpenRuns(conversationId)
+    ).filter(runId => !localRunIds.has(runId));
     if (orphans.length === 0) return;
 
     this.logger.warn(`Reconciling orphaned runs`, {
@@ -374,6 +359,12 @@ export class SessionManager implements OnApplicationShutdown {
       status,
     });
 
-    await this.convService.markMessagesTerminated(orphans, status, reason);
+    for (const runId of orphans)
+      await this.convService.appendRunEnded(
+        conversationId,
+        runId,
+        status,
+        reason,
+      );
   }
 }

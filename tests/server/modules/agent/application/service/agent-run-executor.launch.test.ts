@@ -1,25 +1,26 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   AgentRunExecutor,
   type LaunchParams,
 } from '@/server/modules/agent/application/service/agent-run-executor';
-import { RunContextProjector } from '@/server/modules/agent/application/service/run-context-projector';
+import {
+  RunLifecycleEnded,
+  RunLifecycleStarted,
+} from '@/server/modules/agent/contracts';
 import { serializeAction } from '@/server/modules/agent/domain/model/react-message';
 import { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import { ToolSet } from '@/server/modules/agent/domain/model/tool-set.vo';
 import { RunConfigVO } from '@/server/modules/agent/domain/model/run-config.vo';
-import { AgentRunConcurrentModificationError } from '@/server/modules/agent/domain/errors';
 import { ToolIds } from '@/shared/constants';
 import type { Logger } from '@/server/utils/logger';
-import type { AgentRunRepositoryPort } from '@/server/modules/agent/domain/port/agent-run.repository.port';
 import type { CachePort } from '@/server/modules/agent/domain/port/cache.port';
 import type { AuthorizationPort } from '@/server/modules/agent/domain/port/authorization.port';
 import type { LlmPort } from '@/server/shared/llm.port';
 import type { AgentService } from '@/server/modules/agent/application/service/agent.service';
 import type { EnrichedEvent, RunEvent } from '@/shared/types/events';
 import type { ToolConfig } from '@/shared/types';
-
 import type { Hook } from '@/server/modules/agent/domain/model/hook';
+import { RunContextProjector } from '@/server/modules/agent/application/service/run-context-projector';
 
 /** 无操作 hook：防止 resolveAll 因未注册 token 而抛。 */
 class NoopHook implements Hook {
@@ -43,36 +44,6 @@ class StubResponseUserTool extends Tool<{ delivered: boolean }> {
     };
     return { delivered: true };
   }
-}
-
-/** 复刻 TypeORM @Version 的 commit：首次调用抛冲突，之后从"最新版本"成功。 */
-function makeRepoMock() {
-  const committed: Array<{ events: EnrichedEvent[]; status: string }> = [];
-  const checkpoints: EnrichedEvent[][] = [];
-  let commitCalls = 0;
-  const repo = {
-    save: async (run: unknown) => run,
-    commit: async (
-      runId: string,
-      payload: { events: EnrichedEvent[]; status: string },
-    ) => {
-      commitCalls++;
-      if (commitCalls === 1) {
-        throw new AgentRunConcurrentModificationError(runId);
-      }
-      committed.push(payload);
-      return { id: runId, ...payload };
-    },
-    checkpoint: async (runId: string, events: EnrichedEvent[]) => {
-      checkpoints.push(events);
-      return { id: runId, events };
-    },
-    update: async () => null,
-    findById: async () => null,
-    findByIds: async () => [],
-    findNonTerminal: async () => [],
-  } as unknown as AgentRunRepositoryPort;
-  return { repo, committed, checkpoints, commitCallsRef: () => commitCalls };
 }
 
 const responseXml = serializeAction({
@@ -101,12 +72,14 @@ const params: LaunchParams = {
   conversationId: 'conv_exec_test',
   runtimeConfig: { model: { modelId: 'test-model' } },
   seed: [],
+  seedBase: 0,
   toolSet: ToolSet.of([{ id: ToolIds.RESPONSE_USER, mode: 'inline' }]),
   interactive: true,
 };
 
-describe('AgentRunExecutor.launch — 终态写冲突重试', () => {
-  // ModuleRef stub：hook 全走 NoopHook、RESPONSE_USER 工具走 Stub、projector 走恒等视图（原容器注册语义）
+function makeExecutor() {
+  const publishes: unknown[] = [];
+  const eventBus = { publish: vi.fn((e: unknown) => publishes.push(e)) };
   const moduleRef = {
     get: (token: unknown) => {
       if (token === ToolIds.RESPONSE_USER) return new StubResponseUserTool();
@@ -125,81 +98,89 @@ describe('AgentRunExecutor.launch — 终态写冲突重试', () => {
           }
         : new NoopHook(),
   };
-  beforeEach(() => {
-    // NoopHook/Stub 经 moduleRef.get 按次构造
-  });
+  const executor = new AgentRunExecutor(
+    eventBus as never,
+    llmMock as unknown as LlmPort,
+    cacheMock,
+    authMock,
+    agentServiceStub,
+    moduleRef as never,
+    { collectConversationFeed: () => null } as never,
+  );
+  return { executor, publishes };
+}
 
-  it('commit 首次冲突时重试并成功，最终落库含全部事件 + 终态 status', async () => {
-    const { repo, committed, commitCallsRef } = makeRepoMock();
-    const executor = new AgentRunExecutor(
-      llmMock as unknown as LlmPort,
-      cacheMock,
-      authMock,
-      repo,
-      agentServiceStub,
-      moduleRef as never,
-      { collectConversationFeed: () => null } as never,
-    );
+describe('AgentRunExecutor.launch — 生命周期 CQRS + 内存簿记（持久化已迁事件日志）', () => {
+  it('launch 发布 RunLifecycleStarted→…→RunLifecycleEnded(finally),终态 status=completed', async () => {
+    const { executor, publishes } = makeExecutor();
 
     const events: EnrichedEvent[] = [];
     for await (const event of executor.launch(params)) {
       events.push(event);
     }
 
-    expect(commitCallsRef()).toBe(2);
-    expect(committed).toHaveLength(1);
-    expect(committed[0].status).toBe('completed');
-    expect(committed[0].events.some(e => e.type === 'final')).toBe(true);
+    const started = publishes.find(e => e instanceof RunLifecycleStarted);
+    const ended = publishes.find(e => e instanceof RunLifecycleEnded);
+    expect(started).toMatchObject({
+      payload: {
+        conversationId: 'conv_exec_test',
+        runId: 'run_exec_test',
+      },
+    });
+    expect(ended).toMatchObject({
+      payload: {
+        conversationId: 'conv_exec_test',
+        runId: 'run_exec_test',
+        status: 'completed',
+      },
+    });
+    // 终态事件在流末(final),lifecycle started 首于它
+    expect(events.at(-1)!.type).toBe('final');
   });
 
-  it('checkpointEvery=1 时每事件都中途落库快照，终态仍含 final', async () => {
-    const { repo, checkpoints } = makeRepoMock();
-    const executor = new AgentRunExecutor(
-      llmMock as unknown as LlmPort,
-      cacheMock,
-      authMock,
-      repo,
-      agentServiceStub,
-      moduleRef as never,
-      { collectConversationFeed: () => null } as never,
-    );
-    executor.checkpointEvery = 1;
+  it('子 run 透传 parentRunId 进生命周期 payload', async () => {
+    const { executor, publishes } = makeExecutor();
+
+    for await (const _ of executor.launch({
+      ...params,
+      parentSignal: new AbortController().signal,
+      parentRunId: 'run_parent',
+    })) {
+      // drain
+    }
+
+    const started = publishes.find(e => e instanceof RunLifecycleStarted);
+    const ended = publishes.find(e => e instanceof RunLifecycleEnded);
+    expect(started!.payload.parentRunId).toBe('run_parent');
+    expect(ended!.payload.parentRunId).toBe('run_parent');
+  });
+
+  it('run 结束后 activeRuns 注销——cancel 返回 null', async () => {
+    const { executor } = makeExecutor();
 
     for await (const _ of executor.launch(params)) {
       // drain
     }
 
-    expect(checkpoints.length).toBeGreaterThan(1);
-    // 首快照是 [start]，随 append 单调增长（快照含 start 事件）。
-    expect(checkpoints[0].some(e => e.type === 'start')).toBe(true);
-    // 中途快照非终态（无 final），终态仅由 commit 写入。
-    for (const snap of checkpoints) {
-      expect(snap.some(e => e.type === 'final')).toBe(false);
-    }
+    expect(executor.cancel('run_exec_test', 'late')).toBeNull();
   });
 
-  it('round 轮次工件随流 yield（供 CQRS 投影器），但不入 eventStream/checkpoint', async () => {
-    const { repo, committed, checkpoints } = makeRepoMock();
-    const executor = new AgentRunExecutor(
-      llmMock as unknown as LlmPort,
-      cacheMock,
-      authMock,
-      repo,
-      agentServiceStub,
-      moduleRef as never,
-      { collectConversationFeed: () => null } as never,
-    );
-    executor.checkpointEvery = 1;
+  it('round 工件随流 yield(供 CQRS 投影器)但不入 run.eventStream', async () => {
+    const { executor } = makeExecutor();
+    const gen = executor.launch(params);
+    await gen.next(); // start 事件——此刻 run 已登记
+    const run = executor.getActiveRun('run_exec_test');
+    expect(run).toBeDefined();
 
-    const events: EnrichedEvent[] = [];
-    for await (const event of executor.launch(params)) {
-      events.push(event);
+    let sawRound = false;
+    for (;;) {
+      const r = await gen.next();
+      if (r.done) break;
+      if (r.value.type === 'round') sawRound = true;
     }
 
-    expect(events.some(e => e.type === 'round')).toBe(true);
-    expect(committed[0]!.events.some(e => e.type === 'round')).toBe(false);
-    for (const snap of checkpoints) {
-      expect(snap.some(e => e.type === 'round')).toBe(false);
-    }
+    expect(sawRound).toBe(true);
+    expect(run!.eventStream.some(e => e.type === 'round')).toBe(false);
+    expect(run!.eventStream.at(-1)!.type).toBe('final');
   });
 });
