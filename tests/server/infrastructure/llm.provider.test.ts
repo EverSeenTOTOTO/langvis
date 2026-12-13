@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { LlmProvider } from '@/server/infrastructure/llm/llm.provider';
-import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
+import { ModelRegistryService } from '@/server/infrastructure/model-registry/model-registry.service';
 import type { ProviderDefinition } from '@/shared/types/provider';
 
 vi.mock('fs/promises', () => ({

@@ -4,7 +4,10 @@ import { serializeAction } from '@/server/modules/agent/domain/model/react-messa
 import { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import { ToolSet } from '@/server/modules/agent/domain/model/tool-set.vo';
 import { RunConfigVO } from '@/server/modules/agent/domain/model/run-config.vo';
-import type { LaunchParams } from '@/server/modules/agent/domain/port/agent-run-context.port';
+import type {
+  AgentRunContext,
+  LaunchParams,
+} from '@/server/modules/agent/domain/port/agent-run-context.port';
 import { ToolIds } from '@/shared/constants';
 import type { Logger } from '@/server/utils/logger';
 import type { CachePort } from '@/server/modules/agent/domain/port/cache.port';
@@ -15,12 +18,12 @@ import type { EnrichedEvent, RunEvent } from '@/shared/types/events';
 import type { ToolConfig } from '@/shared/types';
 import type { Hook } from '@/server/modules/agent/domain/model/hook';
 import { RunContextProjector } from '@/server/modules/agent/application/service/run-context-projector';
+import { projectContext } from '@/server/shared/context';
 
-/** 无操作 hook:防止 resolveAll 因未注册 token 而抛。 */
+/** 无操作 hook:防止 resolveHooks 因未注册 token 而抛。 */
 class NoopHook implements Hook {
   readonly id = 'noop';
-  readonly phase = 'pre-llm' as const;
-  apply(): AsyncGenerator<RunEvent, void> {
+  review(): AsyncGenerator<RunEvent, void> {
     return (async function* () {})();
   }
 }
@@ -63,8 +66,8 @@ const params: LaunchParams = {
   workDir: '/tmp/langvis-test',
   conversationId: 'conv_exec_test',
   runtimeConfig: { model: { modelId: 'test-model' } },
-  seed: [],
-  seedBase: 0,
+  prefix: [],
+  events: [],
   toolSet: ToolSet.of([{ id: ToolIds.RESPONSE_USER, mode: 'inline' }]),
   interactive: true,
 };
@@ -113,13 +116,15 @@ function makeExecutor(upstream: 'ok' | 'fail' | 'hang' = 'ok') {
     resolve: async (token: unknown) =>
       token === RunContextProjector
         ? {
-            project: async (ctx: { messages: unknown[] }) => ({
-              messages: ctx.messages,
+            project: async (ctx: AgentRunContext) => ({
+              messages: projectContext(ctx.log, {
+                prefix: ctx.prefix,
+                trailer: ctx.trailer,
+              }),
               tokens: 0,
               total: undefined,
               events: [],
             }),
-            afterObservation: async function* () {},
           }
         : new NoopHook(),
   };

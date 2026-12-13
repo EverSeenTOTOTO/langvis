@@ -1,8 +1,8 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-// OpenAI 兼容的假上游:按脚本逐轮出流,支持保持、断流、半截 JSON、挂死等故障注入。
-// 供 e2e/多实例测试把服务端指过来(LANGVIS_PROVIDERS_CONFIG)。
+// OpenAI 兼容的假上游:按脚本逐轮出流,支持保持、断流、半截 JSON、挂死等故障注入;
+// 非流式请求(压缩快照)走独立的 contents 队列。供 e2e/多实例测试把服务端指过来(LANGVIS_PROVIDERS_CONFIG)。
 
 export interface FakeTurn {
   /** 流式正文分片;缺省 = 一段可直接完成的 response_user 信封。 */
@@ -38,16 +38,32 @@ const chunk = (content: string, finish: string | null = null) =>
 const STALL = { stall: true } as const;
 type ServedTurn = FakeTurn & { stall?: boolean };
 
+/** 非流式请求(stream:false,如压缩快照)的脚本:正文与首字节前的等待。 */
+export interface FakeContent {
+  /** 返回的正文;缺省 'SNAPSHOT'。 */
+  content?: string;
+  holdMs?: number;
+}
+
 export class FakeUpstream {
   readonly turns: FakeTurn[] = [];
+  /** 非流式请求依次出这一列,耗尽后回缺省正文;不与 turns 共用队列。 */
+  readonly contents: FakeContent[] = [];
   readonly requests: Array<{
     model: string;
+    stream: boolean;
     messages: Array<{ role: string; content: string }>;
   }> = [];
   private server: http.Server | undefined;
   private port = 0;
   /** 挂死模式:每个请求都不出片(靠客户端超时)。不消耗 turns——重试的请求同样挂住。 */
   stall = false;
+  /** 接下来 N 个请求直接回 HTTP 错误(不消耗 turns):首片前瞬时失败的透明重试用例。 */
+  failNext: {
+    times: number;
+    status: number;
+    headers?: Record<string, string>;
+  } | null = null;
   /** 在途等待(hold/gap):stop 时清掉,免得长等待拖住测试进程退出。 */
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -83,7 +99,9 @@ export class FakeUpstream {
   }
 
   /** 指向本假上游的 providers.json,写到临时文件供 LANGVIS_PROVIDERS_CONFIG 使用。 */
-  providersConfig(): unknown {
+  providersConfig(
+    opts: { smallModel?: { contextSize: number } } = {},
+  ): unknown {
     return [
       {
         id: 'fake',
@@ -98,6 +116,16 @@ export class FakeUpstream {
             contextSize: 128000,
             primary: true,
           },
+          ...(opts.smallModel
+            ? [
+                {
+                  id: 'small',
+                  name: 'Fake Small',
+                  type: 'chat',
+                  contextSize: opts.smallModel.contextSize,
+                },
+              ]
+            : []),
         ],
       },
     ];
@@ -114,8 +142,51 @@ export class FakeUpstream {
     const body = await readJson(req);
     this.requests.push({
       model: String(body.model ?? ''),
+      stream: body.stream !== false,
       messages: (body.messages ?? []) as never,
     });
+    const gone = () => res.destroyed || res.socket?.destroyed === true;
+    if (this.failNext && this.failNext.times > 0) {
+      this.failNext.times -= 1;
+      res.writeHead(this.failNext.status, {
+        'Content-Type': 'application/json',
+        ...this.failNext.headers,
+      });
+      res.end(
+        JSON.stringify({
+          error: { message: 'overloaded', type: 'server_error' },
+        }),
+      );
+      return;
+    }
+    if (body.stream === false) {
+      const scripted = this.contents.shift() ?? {};
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      const send = () => {
+        if (gone()) return;
+        res.end(
+          JSON.stringify({
+            id: 'chatcmpl_fake',
+            object: 'chat.completion',
+            created: 1,
+            model: String(body.model ?? ''),
+            choices: [
+              {
+                index: 0,
+                message: {
+                  role: 'assistant',
+                  content: scripted.content ?? 'SNAPSHOT',
+                },
+                finish_reason: 'stop',
+              },
+            ],
+          }),
+        );
+      };
+      if (scripted.holdMs) void this.sleep(scripted.holdMs).then(send);
+      else send();
+      return;
+    }
     const turn: ServedTurn = this.stall ? STALL : (this.turns.shift() ?? {});
 
     res.writeHead(200, {
@@ -124,7 +195,6 @@ export class FakeUpstream {
       Connection: 'keep-alive',
     });
 
-    const gone = () => res.destroyed || res.socket?.destroyed === true;
     try {
       if (turn.stall) return; // 挂死:不出片,等客户端超时
       if (turn.holdMs) await this.sleep(turn.holdMs);

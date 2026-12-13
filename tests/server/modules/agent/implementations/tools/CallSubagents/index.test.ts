@@ -160,11 +160,12 @@ describe('CallSubagentsTool', () => {
 
     const params = launch.mock.calls[0][0] as LaunchParams;
     expect(params.parentSignal).toBe(controller.signal);
-    expect(params.seedBase).toBe(2);
     expect(params.interactive).toBe(false);
     expect(params.workDir).toBe('/tmp/wd');
     expect(params.runtimeConfig).toEqual({ model: { modelId: 'p:m' } });
-    expect(params.seed[0]).toMatchObject({ role: 'system' });
-    expect(params.seed[1]).toMatchObject({ role: 'user', content: 'q' });
+    // 子 run 的前缀 = system + 任务;它没有会话历史,日志镜像从空开始
+    expect(params.prefix[0]).toMatchObject({ role: 'system' });
+    expect(params.prefix[1]).toMatchObject({ role: 'user', content: 'q' });
+    expect(params.events).toEqual([]);
   });
 });

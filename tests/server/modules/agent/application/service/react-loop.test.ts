@@ -7,7 +7,10 @@ import {
 import { runReactLoop } from '@/server/modules/agent/application/service/react-loop';
 import { AgentRun } from '@/server/modules/agent/domain/model/agent-run.entity';
 import { RunConfigVO } from '@/server/modules/agent/domain/model/run-config.vo';
-import type { HookContext } from '@/server/modules/agent/domain/model/hook';
+import {
+  StopLoop,
+  type HookContext,
+} from '@/server/modules/agent/domain/model/hook';
 import { HookPlan, type Hook } from '@/server/modules/agent/domain/model/hook';
 import { CumulativeBudgetHook } from '@/server/modules/agent/application/hooks/cumulative-budget-hook';
 import { StuckHook } from '@/server/modules/agent/application/hooks/stuck-hook';
@@ -15,7 +18,7 @@ import { MaxIterationsHook } from '@/server/modules/agent/application/hooks/max-
 import { RunContextProjector } from '@/server/modules/agent/application/service/run-context-projector';
 import { ToolSet } from '@/server/modules/agent/domain/model/tool-set.vo';
 import { ToolNotFoundError } from '@/server/modules/agent/domain/errors';
-import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
+import { ModelRegistryService } from '@/server/infrastructure/model-registry/model-registry.service';
 import { ToolIds } from '@/shared/constants';
 import type {
   LlmChatResult,
@@ -300,7 +303,7 @@ function buildCtx(opts: BuildCtxOptions): BuiltCtx {
     tools: [],
     runtimeConfig: {
       model: {},
-      context: { runFold: { threshold: 0.8, windowSize: 10, keepRecent: 4 } },
+      context: { threshold: 0.8 },
     },
   });
   const run = new AgentRun('run_1', config);
@@ -315,8 +318,9 @@ function buildCtx(opts: BuildCtxOptions): BuiltCtx {
     llm,
     cache: makeMockCache(),
     auth: noopAuth(),
-    messages: seed,
-    base: seed.length,
+    prefix: seed,
+    log: [],
+    projected: [],
     hooks: opts.hooks ?? new HookPlan(buildHooks()),
     projector: opts.projector ?? buildProjector(),
     toolSet: opts.toolSet,
@@ -435,9 +439,51 @@ describe('runReactLoop', () => {
       expect(thoughts.map(t => t.content)).toEqual(['思考第', '一部分']);
       // 信封解析不受污染：t1 正常执行、assistant 报文只含 tool_call
       expect(events.some(e => e.type === 'tool_call')).toBe(true);
-      const assistantMsg = ctx.messages.find(m => m.role === 'assistant');
-      expect(assistantMsg?.content).toContain('t1');
-      expect(assistantMsg?.content).not.toContain('思考第');
+      const round = ctx.log.find(e => e.type === 'assistant_output') as
+        | { payload: { content: string } }
+        | undefined;
+      expect(round?.payload.content).toContain('t1');
+      expect(round?.payload.content).not.toContain('思考第');
+    });
+  });
+
+  describe('UpstreamRetrySignal', () => {
+    it('传输层的重试信号直发 upstream_retry 事件，不混入 content/信封，也不打断本轮', async () => {
+      const { ctx, runTool } = buildCtx({
+        responses: [
+          [
+            {
+              upstreamRetry: {
+                attempt: 1,
+                max: 3,
+                code: 'server',
+                delayMs: 1000,
+              },
+            },
+            call('t1'),
+          ] as LlmStreamChunk[],
+          responseUser('done'),
+        ],
+        handler: okHandler,
+      });
+
+      const events = await collect(runReactLoop(ctx, runTool));
+      const retries = events.filter(e => e.type === 'upstream_retry');
+      expect(retries).toEqual([
+        {
+          type: 'upstream_retry',
+          attempt: 1,
+          max: 3,
+          code: 'server',
+          delayMs: 1000,
+        },
+      ]);
+      // 只是信号:本轮正文照常解析执行
+      expect(events.some(e => e.type === 'tool_call')).toBe(true);
+      const round = ctx.log.find(e => e.type === 'assistant_output') as
+        | { payload: { content: string } }
+        | undefined;
+      expect(round?.payload.content).toContain('t1');
     });
   });
 
@@ -638,11 +684,11 @@ describe('runReactLoop', () => {
       const obsContents = events
         .filter(e => e.type === 'observation')
         .map(e => (e as { content: string }).content);
-      const pushedUser = ctx.messages
-        .filter(m => m.role === 'user')
-        .map(m => m.content);
-      expect(obsContents).toHaveLength(1);
-      expect(pushedUser).toContain(obsContents[0]);
+      // 镜像↔落库契约:日志镜像里的工具结果与落库工件逐字一致
+      const mirrored = ctx.log
+        .filter(e => e.type === 'tool_result')
+        .map(e => (e.payload as { observation: string }).observation);
+      expect(obsContents).toEqual(mirrored);
     });
 
     it('parse-error 轮也发 round，observation 带 Error parsing 前缀', async () => {
@@ -660,7 +706,7 @@ describe('runReactLoop', () => {
       expect(obs.content).toContain('Error parsing response');
     });
 
-    it('空响应 nudge 不发 round/observation（策略性不持久化）', async () => {
+    it('空响应 nudge 不发 round;nudge 作为 observation 回灌(模型所见即日志所有)', async () => {
       const { ctx, runTool } = buildCtx({
         responses: ['', responseUser('ok')],
         handler: okHandler,
@@ -669,12 +715,16 @@ describe('runReactLoop', () => {
       const events = await collect(runReactLoop(ctx, runTool));
 
       expect(events.filter(e => e.type === 'round')).toHaveLength(1);
-      expect(events.filter(e => e.type === 'observation')).toHaveLength(0);
+      const nudge = events.filter(e => e.type === 'observation');
+      expect(nudge).toHaveLength(1);
+      expect((nudge[0] as { content: string }).content).toContain(
+        'previous response was empty',
+      );
     });
   });
 
   describe('WindowOverflow', () => {
-    it('投影视图超窗：直发投影器遥测(hook+text_chunk) + 日志落解释行 + StopLoop 收尾', async () => {
+    it('投影视图超窗：直发投影器遥测(text_chunk) + 日志落解释行 + StopLoop 收尾', async () => {
       const { ctx, runTool } = buildCtx({
         responses: [call('t1')],
         handler: okHandler,
@@ -689,16 +739,21 @@ describe('runReactLoop', () => {
       const events = await collect(runReactLoop(ctx, runTool));
       const types = events.map(e => e.type);
 
-      // 投影器塑形的遥测直发；无 LLM 调用
-      expect(types).toContain('hook');
-      expect(types).toContain('text_chunk');
+      // 投影器塑形的遥测直发；解释行作为轮次定稿落库(刷新后气泡能看到)；无 LLM 调用、无工具执行
+      expect(types).toEqual(['text_chunk', 'round']);
       expect(types.some(t => t === 'tool_call')).toBe(false);
-      // 解释行落进 append-only 日志（seed 过大分支）
-      const explained = ctx.messages.filter(m =>
-        m.content.includes("couldn't be produced"),
+      // 解释行落进日志镜像(尚无在途产出 → 历史撑满分支)
+      const explained = ctx.log.filter(
+        e =>
+          e.type === 'assistant_output' &&
+          (e.payload as { content: string }).content.includes(
+            "couldn't be produced",
+          ),
       );
       expect(explained).toHaveLength(1);
-      expect(explained[0]!.content).toContain('seed already fills');
+      expect((explained[0]!.payload as { content: string }).content).toContain(
+        'history already fills',
+      );
     });
   });
 
@@ -740,10 +795,14 @@ describe('runReactLoop', () => {
       expect(types.filter(t => t === 'tool_call')).toHaveLength(2);
       expect(types.filter(t => t === 'tool_error')).toHaveLength(1);
       // 失败回灌成 Observation（未退出）；随后重试成功才退出
-      const userObs = ctx.messages.filter(
-        m => m.role === 'user' && m.content.includes('Error executing tool'),
+      const errorObs = ctx.log.filter(
+        e =>
+          e.type === 'tool_result' &&
+          (e.payload as { observation: string }).observation.includes(
+            'Error executing tool',
+          ),
       );
-      expect(userObs).toHaveLength(1);
+      expect(errorObs).toHaveLength(1);
     });
   });
 
@@ -851,10 +910,12 @@ describe('runReactLoop', () => {
         'end:document_search:b',
       ]);
       // Observation 仍按发射序回灌
-      const observations = ctx.messages.filter(
-        m => m.role === 'user' && m.content.startsWith('Observation:'),
-      );
-      expect(observations.map(o => o.content)).toEqual([
+      const observations = ctx.log.filter(e => e.type === 'tool_result');
+      expect(
+        observations.map(
+          o => (o.payload as { observation: string }).observation,
+        ),
+      ).toEqual([
         'Observation: obs-a\n',
         'Observation: obs-x\n',
         'Observation: obs-b\n',
@@ -884,57 +945,50 @@ describe('runReactLoop', () => {
     });
   });
 
-  describe('HookPipeline', () => {
-    it('在 post-observation 边界 apply hook；终态 response_user 不触发', async () => {
-      let spyCalls = 0;
+  describe('GuardSeam', () => {
+    it('守卫接缝：每个解析出动作的 tick review 一次（含 response_user 那一 tick）；parse 失败不 review', async () => {
+      const reviewed: Array<string[] | undefined> = [];
       const spyHook: Hook = {
         id: 'spy',
-        phase: 'post-observation',
-        apply: async function* (_ctx: HookContext) {
-          spyCalls++;
-          return;
+        review: async function* (ctx: HookContext) {
+          reviewed.push(ctx.pendingActions?.map(a => a.tool));
         },
       };
       const { ctx, runTool } = buildCtx({
-        responses: [call('t1'), responseUser('done')],
+        responses: [call('t1'), 'not xml at all', responseUser('done')],
         handler: okHandler,
         hooks: new HookPlan([spyHook]),
       });
 
       await collect(runReactLoop(ctx, runTool));
 
-      // t1 迭代 append observation → 触发一次；response_user 终态无 observation → 不触发
-      expect(spyCalls).toBe(1);
+      // t1 tick → review；parse 失败 tick → 不 review；response_user tick → review（守卫自行放行）
+      expect(reviewed).toEqual([['t1'], ['response_user']]);
     });
 
-    it('hook 返回 effect 时 yield hook 事件', async () => {
-      const { ctx, runTool } = buildCtx({
-        responses: [call('t1'), responseUser('done')],
+    it('守卫产出的事件随流直发；StopLoop 结束循环', async () => {
+      const { ctx, calls, runTool } = buildCtx({
+        responses: [call('t1'), call('t2'), responseUser('never')],
         handler: okHandler,
         hooks: new HookPlan([
           {
             id: 'effect-hook',
-            phase: 'post-observation',
-            apply: async function* () {
-              yield {
-                type: 'hook',
-                hookId: 'effect-hook',
-                summary: 'did something',
-                data: { x: 1 },
-              };
-              return;
+            review: async function* () {
+              yield { type: 'text_chunk', content: 'guard says stop' };
+              throw new StopLoop();
             },
           },
         ]),
       });
 
       const events = await collect(runReactLoop(ctx, runTool));
-      const hookEvents = events.filter(e => e.type === 'hook');
-      expect(hookEvents).toHaveLength(1);
-      const hookEvent = hookEvents[0] as Extract<RunEvent, { type: 'hook' }>;
-      expect(hookEvent.hookId).toBe('effect-hook');
-      expect(hookEvent.summary).toBe('did something');
-      expect(hookEvent.data).toEqual({ x: 1 });
+      expect(
+        events.some(
+          e => e.type === 'text_chunk' && e.content === 'guard says stop',
+        ),
+      ).toBe(true);
+      expect(events.some(e => e.type === 'tool_call')).toBe(false);
+      expect(calls).toHaveLength(1);
     });
   });
 });

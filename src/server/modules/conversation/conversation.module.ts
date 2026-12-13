@@ -4,11 +4,6 @@ import { ConversationController } from './conversation.controller';
 import { ConversationGroupController } from './conversation-group.controller';
 import { ChatService } from './application/service/chat.service';
 import { ConversationService } from './application/service/conversation.service';
-import {
-  ConvFoldStage,
-  UsageStage,
-  CONTEXT_STAGES,
-} from './application/stages';
 import { ConversationRepository } from './infrastructure/persistence/conversation.repository';
 import { ConversationEventRepository } from './infrastructure/persistence/conversation-event.repository';
 import { JobRepository } from './infrastructure/persistence/job.repository';
@@ -18,10 +13,9 @@ import {
   JOB_REPOSITORY,
 } from './conversation.di-tokens';
 import { CONVERSATION_SERVICE } from './contracts';
-import { StagePlan } from '@/server/shared/context';
 
 // 会话 BC:只管事实(事件日志 + 作业记录),不依赖 agent/job。
-// 对外只导出端口 token——作业脊柱经 CONVERSATION_SERVICE 驱动 turn,经事件仓储读种子。
+// 对外只导出端口 token——作业脊柱经 CONVERSATION_SERVICE 驱动 turn,经事件仓储读日志。
 @Module({
   controllers: [
     ChatController,
@@ -41,14 +35,6 @@ import { StagePlan } from '@/server/shared/context';
     ChatService,
     ConversationService,
     { provide: CONVERSATION_SERVICE, useExisting: ConversationService },
-    ConvFoldStage,
-    UsageStage,
-    {
-      provide: CONTEXT_STAGES,
-      useFactory: (convFold: ConvFoldStage, usage: UsageStage) =>
-        new StagePlan([convFold, usage]),
-      inject: [ConvFoldStage, UsageStage],
-    },
   ],
   exports: [
     CONVERSATION_REPOSITORY,

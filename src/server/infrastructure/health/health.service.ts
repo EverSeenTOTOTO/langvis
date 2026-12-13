@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { DatabaseService } from './database/database.service';
-import { RedisService } from './redis/redis.service';
+import { DatabaseService } from '../database/database.service';
+import { RedisService } from '../redis/redis.service';
 import type { HealthPort } from './health.port';
 
 @Injectable()

@@ -1,17 +1,17 @@
-export * from './stage';
 export { CONTEXT_FRAGMENT } from './fragment';
-export type {
-  ContextConfig,
-  TrimSection,
-  MicroCompactSection,
-  RunFoldSection,
-  ConvFoldSection,
-} from './fragment';
+export type { ContextConfig } from './fragment';
 export { SNAPSHOT_PROMPT } from './snapshot';
 export {
-  assembleContext,
-  assembleSeed,
+  projectContext,
+  renderRow,
+  coveredBefore,
+  FULL_DETAIL_TURNS,
+  type ContextViewOptions,
+} from './view';
+export { contextUsage } from './usage';
+export {
   projectBubbles,
   projectTurns,
   type Bubble,
+  type BubbleOpts,
 } from './assembler';

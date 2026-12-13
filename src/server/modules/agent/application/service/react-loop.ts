@@ -1,5 +1,4 @@
 import { ToolIds } from '@/shared/constants';
-import { Role } from '@/shared/types/entities';
 import type { RunEvent } from '@/shared/types/events';
 import {
   EMPTY_RESPONSE_NUDGE,
@@ -7,13 +6,15 @@ import {
   parseResponse,
   ReActStreamSplitter,
 } from '@/server/modules/agent/domain/model/react-message';
+import { OBSERVATION_PREFIX } from '@/server/modules/agent/domain/offload/offload-stub';
 import type {
   AgentRunContext,
   ParsedAction,
   ToolExecutor,
   ToolRunResult,
 } from '@/server/modules/agent/domain/port/agent-run-context.port';
-import type { HookPhase } from '@/server/modules/agent/domain/model/hook';
+import type { LogRow } from '@/server/modules/agent/domain/model/run-log';
+import { appendRow } from '@/server/modules/agent/domain/model/run-log';
 import {
   ContinueTick,
   StopLoop,
@@ -24,19 +25,14 @@ import { traceGen } from '@/server/utils/otel';
 
 const logger = Logger.child({ source: 'ReactLoop' });
 
-async function* applyHooks(
-  ctx: AgentRunContext,
-  phase: HookPhase,
-): AsyncGenerator<RunEvent, void, void> {
-  const hooks = ctx.hooks?.forPhase(phase);
-  if (!hooks) return;
-  for (const hook of hooks) {
-    yield* hook.apply(ctx);
-  }
-}
+// 主循环只有两个接缝：视图（ctx.projector.project，每个 tick 调模型前）与守卫（ctx.hooks.review，解析出动作后、执行前）。
+// 行簿记统一走 commit：往日志镜像追加一行并产出它的落库工件——镜像与事件日志始终同构。
 
-async function* exitLoop(ctx: AgentRunContext): AsyncGenerator<RunEvent, void> {
-  yield* applyHooks(ctx, 'loop-exit');
+function* commit(
+  ctx: AgentRunContext,
+  row: LogRow,
+): Generator<RunEvent, void, void> {
+  yield appendRow(ctx.log, row, ctx.runId);
 }
 
 // ── 多动作批调度：parallel 段内并发、serial 是栅栏（排干在飞行批后独自执行）──
@@ -91,16 +87,17 @@ export async function* runReactLoop(
   for (;;) {
     ctx.signal.throwIfAborted();
     try {
-      // 读时投影：append-only 日志 → 本 tick LLM 视图；遥测事件由投影器塑形、此处直发。
+      // 视图接缝：日志镜像 → 本 tick LLM 视图（超阈值时投影器已先压缩）；遥测随视图直发。
       const view = await ctx.projector.project(ctx);
       ctx.projected = view.messages;
       yield* view.events;
       if (view.overflow) {
-        ctx.messages.push({ role: Role.ASSIST, content: view.overflow.text });
+        yield* commit(ctx, {
+          type: 'assistant_output',
+          payload: { content: view.overflow.text },
+        });
         throw new StopLoop();
       }
-
-      yield* applyHooks(ctx, 'pre-llm');
 
       // 流式消费：正文 delta 边流边发（thought / response_user 的 text_chunk），
       // 原生思维链分片直发 thought 事件（不进 content，信封解析不受污染）。
@@ -127,27 +124,31 @@ export async function* runReactLoop(
         if (typeof chunk === 'string') {
           content += chunk;
           for (const ev of splitter.push(chunk)) yield ev;
-        } else {
+        } else if ('reasoning' in chunk) {
           yield { type: 'thought', content: chunk.reasoning };
+        } else {
+          // 上游透明重试：只是信号，不计入本轮正文
+          yield { type: 'upstream_retry', ...chunk.upstreamRetry };
         }
       }
       for (const ev of splitter.flush()) yield ev;
       if (!content) {
-        // 空响应 nudge：追加到末尾驱动模型立即行动；连续 2 次仍空才判定模型故障
+        // 空响应 nudge：回灌一条提示驱动模型立即行动；连续 2 次仍空才判定模型故障
         if (++emptyResponses > 2) throw new Error('No response from model');
-        ctx.messages.push({ role: Role.USER, content: EMPTY_RESPONSE_NUDGE });
+        yield* commit(ctx, {
+          type: 'tool_result',
+          payload: { observation: EMPTY_RESPONSE_NUDGE },
+        });
         continue;
       }
       emptyResponses = 0;
       logger.debug(`ReAct origin response: ${content}`);
-      ctx.messages.push({ role: Role.ASSIST, content });
-      yield {
-        type: 'round',
-        content,
-        ...(responseId && { responseId }),
-      };
+      yield* commit(ctx, {
+        type: 'assistant_output',
+        payload: { content, ...(responseId && { responseId }) },
+      });
 
-      // 解析成功挂到 ctx.pendingActions 供 pre-action hook 直读。
+      // 解析成功挂到 ctx.pendingActions 供守卫直读。
       let actions: ParsedAction[];
       try {
         actions = parseResponse(content);
@@ -155,15 +156,13 @@ export async function* runReactLoop(
         const observation =
           PARSE_ERROR_OBSERVATION_PREFIX +
           ((error as Error)?.message ?? String(error));
-        ctx.messages.push({ role: Role.USER, content: observation });
-        yield { type: 'observation', content: observation };
-        yield* ctx.projector.afterObservation(ctx);
-        yield* applyHooks(ctx, 'post-observation');
+        yield* commit(ctx, { type: 'tool_result', payload: { observation } });
         continue;
       }
       ctx.pendingActions = actions;
 
-      yield* applyHooks(ctx, 'pre-action');
+      // 守卫接缝：动作已解析、尚未执行——唯一可以拦截的地方。
+      if (ctx.hooks) yield* ctx.hooks.review(ctx);
 
       if (actions.length === 1) {
         const { tool, input } = actions[0]!;
@@ -179,27 +178,33 @@ export async function* runReactLoop(
         );
         // response_user 成功（completed=delivered）才退出；失败不退出，回灌 error 供模型重试。
         if (tool === ToolIds.RESPONSE_USER && result.status === 'completed')
-          return yield* exitLoop(ctx);
+          return;
 
-        const observation = `Observation: ${result.observation}\n`;
-        ctx.messages.push({ role: Role.USER, content: observation });
-        yield { type: 'observation', content: observation };
+        yield* commit(ctx, {
+          type: 'tool_result',
+          payload: {
+            observation: `${OBSERVATION_PREFIX}${result.observation}\n`,
+            tool,
+          },
+        });
       } else {
         // 多动作批：parallel 段并发、serial 栅栏；Observation 按发射序回灌（配对不变式）。
         // response_user 等控制流工具已在 parse 层禁止出现在多块响应中。
         const results = yield* executeBatch(ctx, actions, runTool);
-        for (const result of results) {
-          const observation = `Observation: ${result.observation}\n`;
-          ctx.messages.push({ role: Role.USER, content: observation });
-          yield { type: 'observation', content: observation };
+        for (const [i, result] of results.entries()) {
+          yield* commit(ctx, {
+            type: 'tool_result',
+            payload: {
+              observation: `${OBSERVATION_PREFIX}${result.observation}\n`,
+              tool: actions[i]!.tool,
+            },
+          });
         }
       }
-      yield* ctx.projector.afterObservation(ctx);
-      yield* applyHooks(ctx, 'post-observation');
     } catch (e) {
-      // hook 经 sentinel 表态：ContinueTick→下一轮，StopLoop→退出（接 loop-exit）；其余上抛。
+      // 守卫经 sentinel 表态：ContinueTick→下一轮，StopLoop→退出；其余上抛。
       if (e instanceof ContinueTick) continue;
-      if (e instanceof StopLoop) return yield* exitLoop(ctx);
+      if (e instanceof StopLoop) return;
       throw e;
     }
   }

@@ -34,7 +34,7 @@ export const config = {
     'Efficiency: prefer quiet flags (`npm install --silent`, `curl -s`) and disable pagers (`git --no-pager`, `PAGER=cat`) — interactive pagers hang the non-interactive shell and noisy output wastes context.',
     'Non-interactive shell: commands that wait for input (e.g. `vim`, `ssh`, prompts) will hang until timeout. Pass `-y`/`--yes`/`--force` flags where available; avoid interactive TUIs entirely.',
     'Timeout kills the process — a timedOut result means "too slow", not "failed": for long tasks (servers, watchers, builds) use background:true and poll with wait instead.',
-    'stdout/stderr are truncated at 1MB. When truncated, re-run with a narrower command (e.g. `sed -n` line ranges, `rg -m` match caps) instead of repeating the full output.',
+    'Large output is saved to a file and replaced in your context by a preview plus its path: search it with rg -n "<keyword>" -C3 <file> or read a line range with sed -n (never cat the whole file). Prefer narrow commands up front (`sed -n` ranges, `rg -m` caps, quiet flags).',
     'Prefer dedicated tools over shell when they fit: file edits go through edit_file; prefer `rg` instead of `grep`, `fd` instead of `find`, `lsd` instead of `ls`, `bat` instead of `cat`.',
   ].join('\n'),
   untrustedOutput: true,
@@ -88,11 +88,11 @@ export const config = {
       exitCode: { type: 'number', description: 'Process exit code.' },
       stdout: {
         type: 'string',
-        description: 'Standard output (truncated at 1MB).',
+        description: 'Standard output.',
       },
       stderr: {
         type: 'string',
-        description: 'Standard error output (truncated at 1MB).',
+        description: 'Standard error output.',
       },
       timedOut: {
         type: 'boolean',

@@ -6,8 +6,7 @@ import type { JobRepositoryPort } from '@/server/modules/conversation/domain/por
 import type { ChatService } from '@/server/modules/conversation/application/service/chat.service';
 import type { TransactionPort } from '@/server/infrastructure/database/transaction.port';
 import type { WorkspaceService } from '@/server/infrastructure/workspace/workspace.service';
-import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
-import { StagePlan } from '@/server/shared/context';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry/model-registry.port';
 import { signals } from '@/server/shared/signal';
 import { Role } from '@/shared/types/entities';
 import type { Job } from '@/shared/types/job';
@@ -103,7 +102,9 @@ function setup(opts: { events?: unknown[]; active?: Job[] } = {}) {
   } as unknown as WorkspaceService & Record<string, ReturnType<typeof vi.fn>>;
   const chatService = {
     requireConversation: vi.fn().mockResolvedValue(CONVERSATION),
-    activate: vi.fn().mockResolvedValue(undefined),
+    sessionContext: vi
+      .fn()
+      .mockResolvedValue('<session-context>u</session-context>'),
     resolveWorkDir: vi.fn().mockResolvedValue('/tmp/langvis-test-ws'),
     resolveConversationConfig: vi.fn().mockResolvedValue({}),
     resolveConversationWorkspace: vi
@@ -123,7 +124,6 @@ function setup(opts: { events?: unknown[]; active?: Job[] } = {}) {
     workspace,
     chatService,
     tx,
-    new StagePlan(),
     registry,
   );
   return {
@@ -280,8 +280,8 @@ describe('ConversationService —— CRUD / 快照', () => {
 describe('ConversationService —— turn 与作业', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('startTurn:激活 → 建 pending 作业(消息随作业排队,此刻不写日志)→ 发入队信号', async () => {
-    const { service, jobRepo, chatService, appended } = setup();
+  it('startTurn:归属校验 → 建 pending 作业(消息随作业排队,此刻不写日志)→ 发入队信号', async () => {
+    const { service, jobRepo, appended } = setup();
     const pending = vi.fn();
     const off = signals.on('jobs.pending', pending);
     try {
@@ -309,10 +309,6 @@ describe('ConversationService —— turn 与作业', () => {
     } finally {
       off();
     }
-    expect(chatService.activate).toHaveBeenCalledWith({
-      conversationId: cid,
-      userId: 'user_1',
-    });
   });
 
   it('claimJob:认领成功 → 排队的用户消息以 turnId 原样写入日志(同事务、先取会话锁)', async () => {
@@ -472,6 +468,14 @@ describe('ConversationService —— turn 与作业', () => {
       service.retry(cid, 'user_1', 'evt_latest'),
     ).rejects.toBeInstanceOf(RunInFlightError);
     expect(jobRepo.insert).not.toHaveBeenCalled();
+  });
+
+  it('sessionContext:委托会话基础事实(视图末尾的会话环境)', async () => {
+    const { service, chatService } = setup();
+    expect(await service.sessionContext(cid)).toBe(
+      '<session-context>u</session-context>',
+    );
+    expect(chatService.sessionContext).toHaveBeenCalledWith(cid);
   });
 
   it('retry:turn 不存在 → MessageNotFound', async () => {

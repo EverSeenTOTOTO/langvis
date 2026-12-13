@@ -7,6 +7,7 @@ import type { AuthorizationPort } from './authorization.port';
 import type { HookPlan } from '../model/hook';
 import type { ToolSet } from '../model/tool-set.vo';
 import type { LlmMessage } from '@/shared/types/entities';
+import type { ConversationEvent } from '@/shared/types/conversation-event';
 import type { ConversationConfig } from '@/server/modules/conversation/contracts';
 
 /** 工具执行结果：observation 供模型回灌；status 作终态判定（如 response_user 失败不退出）。 */
@@ -32,16 +33,15 @@ export interface RunView {
   messages: LlmMessage[];
   tokens: number;
   total: number | undefined;
-  /** 不可恢复超窗（trim/fold 后仍装不下）；text = 收尾解释文案，loop 落一条 assistant 后停。 */
+  /** 不可恢复超窗（折叠后仍装不下）；text = 收尾解释文案，loop 落一条 assistant 后停。 */
   overflow?: { seedFills: boolean; text: string };
-  /** trim/micro-compact 增量遥测 + 超窗 hook/text_chunk——由知情人（投影器）塑形。 */
+  /** 压缩与用量遥测（context_compacted / snapshot / loop_usage）——由知情人（投影器）塑形。 */
   events: RunEvent[];
 }
 
-/** run 上下文投影器：append-only 日志 → LLM 视图（trim/micro-compact 读时过滤 + fold 追加标记）。 */
+/** 视图接缝：主循环每个 tick 调模型之前调用一次——投影日志成 LLM 视图，超阈值时先压缩。 */
 export interface RunProjector {
   project(ctx: AgentRunContext): Promise<RunView>;
-  afterObservation(ctx: AgentRunContext): AsyncGenerator<RunEvent, void, void>;
 }
 
 /** 对话无关的 run 启动参数——作业运行器与子 agent 都用它驱动引擎。 */
@@ -52,10 +52,12 @@ export interface LaunchParams {
   conversationId: string;
   /** 会话侧一次性 parse 的运行时配置（agent 直接复用，不再二次 parse）。 */
   runtimeConfig: ConversationConfig;
-  /** run 初始消息——assembleSeed 产物(system+today+会话投影,assistant 已是信封原文 raw)。 */
-  seed: LlmMessage[];
-  /** 种子前缀边界:[0,seedBase) 逐字不折叠;由 assembleSeed 决定。 */
-  seedBase: number;
+  /** 视图前缀:永不折叠的常驻部分(主 run = system;子 agent = system + 任务)。 */
+  prefix: LlmMessage[];
+  /** 会话环境块(日期/git 概要/根目录),运行器每次启动现算:进视图末尾,不落库。 */
+  environment?: string;
+  /** 启动时的日志(历史事件);运行中引擎往镜像追加本轮的行。 */
+  events: ConversationEvent[];
   /** 该 run 的有界工具集——executeTool 仅允许集合内成员。会话 run 传全集,子 agent 传子集。 */
   toolSet: ToolSet;
   /** 是否允许 HITL。会话 run = true；子 agent = false。 */
@@ -76,12 +78,16 @@ export interface AgentRunContext {
   readonly cache: CachePort;
   /** 横切授权能力（Action×Resource，workDir 持久 + HITL）。 */
   readonly auth: AuthorizationPort;
-  messages: LlmMessage[];
-  readonly base: number;
+  /** 视图前缀:永不折叠。 */
+  readonly prefix: LlmMessage[];
+  /** 日志镜像:启动时读出的历史 + 本轮追加的行;与落库行一一对应(顺序、seq)。引擎只往末尾追加。 */
+  log: ConversationEvent[];
+  /** 垫在视图末尾的不落库内容(会话环境、后台任务未读输出):前缀保持稳定,服务商前缀缓存才命中。 */
+  trailer?: LlmMessage[];
   readonly hooks?: HookPlan;
   readonly projector: RunProjector;
-  /** 本 tick 的 LLM 视图（pre-llm 投影后由 loop 赋值；hook 据此估算真实发送量）。 */
-  projected?: LlmMessage[];
+  /** 本 tick 实际发给模型的视图(投影后由 loop 赋值;守卫据此估算发送量)。 */
+  projected: LlmMessage[];
   /** 该 run 的有界工具集（含并发声明——loop 批调度据此分级 parallel/serial）。 */
   readonly toolSet?: ToolSet;
   // 本 tick 权威解析出的动作：loop 解析后赋值，hook 据此拦截而不各自 re-parse。

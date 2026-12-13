@@ -1,14 +1,9 @@
 import type { LlmMessage } from '@/shared/types/entities';
+import type { ConversationEvent } from '@/shared/types/conversation-event';
 import type { RunEvent } from '@/shared/types/events';
 import type { RunConfigVO } from './run-config.vo';
 
-export type HookPhase =
-  | 'pre-llm'
-  | 'pre-action'
-  | 'post-observation'
-  | 'loop-exit';
-
-// Loop 流控：hook 经 throw sentinel 表态，loop 在 tick 外层 catch。StopLoop 退出，ContinueTick 丢弃本 tick，不 throw 则继续。
+// Loop 流控：守卫经 throw sentinel 表态，loop 在 tick 外层 catch。StopLoop 退出，ContinueTick 丢弃本 tick。
 export class LoopSignal extends Error {
   constructor(message: string) {
     super(message);
@@ -31,35 +26,28 @@ export class ContinueTick extends LoopSignal {
 /** hook 上下文窄视图(AgentRunContext 结构化兼容)——断与 run 上下文的类型环。 */
 export interface HookContext {
   readonly runId: string;
-  readonly messages: LlmMessage[];
+  /** 日志镜像：守卫经 appendRow 追加行（如到点的说明性回答），与 loop 同一写入面。 */
+  readonly log: ConversationEvent[];
   readonly config: RunConfigVO;
-  /** 本 tick LLM 视图（pre-llm 投影后由 loop 赋值）；成本类 hook 按此估算真实发送量。 */
-  readonly projected?: readonly LlmMessage[];
+  /** 本 tick 实际发送给模型的视图；成本类守卫按此估算真实发送量。 */
+  readonly projected: readonly LlmMessage[];
+  /** 本 tick 解析出的动作（loop 已权威解析）；守卫据此拦截。 */
   readonly pendingActions?: readonly {
     tool: string;
     input: Record<string, unknown>;
   }[];
 }
 
+/** 守卫：主循环唯一的动作拦截点——每个 tick 解析出动作之后、执行之前 review 一次。新机制要拦动作就实现它并登记进 HOOK_TYPES。 */
 export interface Hook {
   readonly id: string;
-  readonly phase: HookPhase;
-  apply: (ctx: HookContext) => AsyncGenerator<RunEvent, void>;
+  review: (ctx: HookContext) => AsyncGenerator<RunEvent, void>;
 }
 
 export class HookPlan {
-  private readonly byPhase: Readonly<Record<HookPhase, readonly Hook[]>>;
+  constructor(private readonly hooks: readonly Hook[] = []) {}
 
-  constructor(hooks: readonly Hook[] = []) {
-    this.byPhase = {
-      'pre-llm': hooks.filter(h => h.phase === 'pre-llm'),
-      'pre-action': hooks.filter(h => h.phase === 'pre-action'),
-      'post-observation': hooks.filter(h => h.phase === 'post-observation'),
-      'loop-exit': hooks.filter(h => h.phase === 'loop-exit'),
-    };
-  }
-
-  forPhase(phase: HookPhase): readonly Hook[] {
-    return this.byPhase[phase];
+  async *review(ctx: HookContext): AsyncGenerator<RunEvent, void> {
+    for (const hook of this.hooks) yield* hook.review(ctx);
   }
 }

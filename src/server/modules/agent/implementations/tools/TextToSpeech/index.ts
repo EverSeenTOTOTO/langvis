@@ -5,10 +5,7 @@ import { ToolConfig } from '@/shared/types';
 import { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import type { ToolCallContext } from '@/server/modules/agent/domain/port/tool-call-context.port';
 import type { RunEvent } from '@/shared/types/events';
-import type {
-  TextToSpeechInput,
-  TextToSpeechOutput,
-} from '@/server/shared/llm.types';
+import type { TextToSpeechInput, TextToSpeechOutput } from '@/shared/types/llm';
 
 // 向后兼容：历史代码自本工具导入这两个类型，re-export 内核定义。
 export type { TextToSpeechInput, TextToSpeechOutput };

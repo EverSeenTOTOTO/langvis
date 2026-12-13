@@ -1,9 +1,9 @@
 import { ToolIds } from '@/shared/constants';
-import { Role } from '@/shared/types/entities';
 import { stripThinking } from '@/server/modules/agent/domain/model/llm-text';
 import type { ParsedAction } from '@/server/modules/agent/domain/port/agent-run-context.port';
-import type { LlmMessage } from '@/shared/types/entities';
+import type { ConversationEvent } from '@/shared/types/conversation-event';
 import type { RunEvent } from '@/shared/types/events';
+import { appendRow } from './run-log';
 
 // ── ReAct XML 工具调用信封 codec（纯字符串 ↔ ParsedAction，零 agent 依赖）──
 
@@ -126,19 +126,25 @@ export function serializeAction(action: {
 
 // ── ctx 改写 helper（合成 response_user turn / 还原历史消息）──
 
-/** 复刻 response_user 工具的可观测效果：yield text_chunk + append 一条 response_user ReAct XML。 */
+/** 复刻 response_user 工具的可观测效果：yield text_chunk + 往日志镜像追加一条 response_user ReAct XML（随工件落库）。 */
 export async function* responseUser(
-  ctx: { messages: LlmMessage[] },
+  ctx: { log: ConversationEvent[]; runId: string },
   message: string,
 ): AsyncGenerator<RunEvent, void> {
   yield { type: 'text_chunk', content: message };
-  ctx.messages.push({
-    role: Role.ASSIST,
-    content: serializeAction({
-      tool: ToolIds.RESPONSE_USER,
-      input: { message },
-    }),
-  });
+  yield appendRow(
+    ctx.log,
+    {
+      type: 'assistant_output',
+      payload: {
+        content: serializeAction({
+          tool: ToolIds.RESPONSE_USER,
+          input: { message },
+        }),
+      },
+    },
+    ctx.runId,
+  );
 }
 
 // ── 流式信封切分（react-loop 边流边发；与 parseResponse 同源维护 wire format）──

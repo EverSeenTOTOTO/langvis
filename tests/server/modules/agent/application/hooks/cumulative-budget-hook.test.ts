@@ -35,7 +35,7 @@ async function collect(
 }
 
 function ctxWith(
-  messages: LlmMessage[],
+  projected: LlmMessage[],
   guard: { maxTokenUsage: number },
   pendingAction?: ParsedAction,
 ): AgentRunContext {
@@ -52,7 +52,9 @@ function ctxWith(
   });
   return {
     runId: 'run_test',
-    messages: messages,
+    // 成本口径 = 本 tick 实际发送的视图
+    projected,
+    log: [],
     config,
     pendingActions: pendingAction ? [pendingAction] : undefined,
   } as unknown as AgentRunContext;
@@ -65,16 +67,16 @@ describe('CumulativeBudgetHook（累计 token 用量兜底，阈值取自 guard.
       [{ role: 'assistant', content: '{"tool":"search","input":{"q":"x"}}' }],
       { maxTokenUsage: 1_000_000 },
     );
-    const before = ctx.messages.length;
+    const before = ctx.log.length;
     const { events, ret } = await collect(
-      new CumulativeBudgetHook().apply(ctx),
+      new CumulativeBudgetHook().review(ctx),
     );
     expect(ret).toBeUndefined();
     expect(events).toHaveLength(0);
-    expect(ctx.messages.length).toBe(before);
+    expect(ctx.log.length).toBe(before);
   });
 
-  it('超额且模型未答复 → hook 事件 + text_chunk + append 合成 response_user + break', async () => {
+  it('超额且模型未答复 → text_chunk + append 合成 response_user + break', async () => {
     mockTokens.value = 1_200_000;
     const ctx = ctxWith(
       [
@@ -86,20 +88,25 @@ describe('CumulativeBudgetHook（累计 token 用量兜底，阈值取自 guard.
       { maxTokenUsage: 1_000_000 },
       { tool: 'search', input: { q: 'x' } },
     );
-    const before = ctx.messages.length;
+    const before = ctx.log.length;
     const { events, ret } = await collect(
-      new CumulativeBudgetHook().apply(ctx),
+      new CumulativeBudgetHook().review(ctx),
     );
     expect(ret).toBeInstanceOf(StopLoop);
+    // 给用户的说明 + 它的落库工件
     expect(events).toHaveLength(2);
     expect(events[0]).toMatchObject({
-      type: 'hook',
-      hookId: 'cumulative-budget',
+      type: 'text_chunk',
+      content: expect.stringContaining('token budget'),
     });
-    expect(events[1]).toMatchObject({ type: 'text_chunk' });
-    expect(ctx.messages.length).toBe(before + 1);
-    const appended = ctx.messages[ctx.messages.length - 1]!;
-    expect(appended.content).toContain(ToolIds.RESPONSE_USER);
+    expect(events[1]).toMatchObject({ type: 'round' });
+    expect(ctx.log.length).toBe(before + 1);
+    // 说明性回答以 response_user 信封落进日志镜像(随工件持久化)
+    const appended = ctx.log.at(-1)!;
+    expect(appended.type).toBe('assistant_output');
+    expect((appended.payload as { content: string }).content).toContain(
+      ToolIds.RESPONSE_USER,
+    );
   });
 
   it('超额但模型已正当 response_user → 放行 next，不覆盖', async () => {
@@ -117,13 +124,13 @@ describe('CumulativeBudgetHook（累计 token 用量兜底，阈值取自 guard.
       { maxTokenUsage: 1_000_000 },
       { tool: ToolIds.RESPONSE_USER, input: { message: 'done' } },
     );
-    const before = ctx.messages.length;
+    const before = ctx.log.length;
     const { events, ret } = await collect(
-      new CumulativeBudgetHook().apply(ctx),
+      new CumulativeBudgetHook().review(ctx),
     );
     expect(ret).toBeUndefined();
     expect(events).toHaveLength(0);
-    expect(ctx.messages.length).toBe(before);
+    expect(ctx.log.length).toBe(before);
   });
 
   it('guard 缺失 → 不启用（next）', async () => {
@@ -131,13 +138,14 @@ describe('CumulativeBudgetHook（累计 token 用量兜底，阈值取自 guard.
     const config = RunConfigVO.of({ tools: [], runtimeConfig: { model: {} } });
     const ctx = {
       runId: 'run_test',
-      messages: [
+      projected: [
         { role: 'assistant', content: '{"tool":"search","input":{}}' },
       ],
+      log: [],
       config,
     } as unknown as AgentRunContext;
     const { events, ret } = await collect(
-      new CumulativeBudgetHook().apply(ctx),
+      new CumulativeBudgetHook().review(ctx),
     );
     expect(ret).toBeUndefined();
     expect(events).toHaveLength(0);

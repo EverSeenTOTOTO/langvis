@@ -2,17 +2,17 @@ import type { MessageAttachment } from './entities';
 import type { JobTerminalStatus } from './job';
 
 // 会话事件日志——唯一事实源,消息/上下文/气泡全是其投影;类型即一等判别,无 meta 暗号。
-// 写入方:用户发消息(startTurn)、作业运行器(完整轮次/半截/终态)、会话折叠、激活。
+// 写入方:用户发消息(认领)、作业运行器(落库工件:轮次/工具结果/summary)、终态事务、激活。
 
 export type ConversationEventType =
   | 'user_input' // 用户输入(turn 锚点,id 即 turnId)
   | 'assistant_output' // LLM 轮次定稿全文(原始工具调用信封,含末轮 response_user)
-  | 'tool_result' // Observation 回灌(与工作集 push 逐字一致)
-  | 'run_snapshot' // run 内折叠快照(七字段)
-  | 'compact' // 会话级折叠摘要 C(覆盖其前 tail)
-  | 'context' // 激活注入的 <session-context>
+  | 'tool_result' // Observation 回灌(与模型所见逐字一致;含解析错误提示、空响应 nudge)
+  | 'compact' // 压缩产出的 summary 行:cut 之前的行被它覆盖
+  | 'context' // 旧数据:首激活时写入的会话环境快照,不再写入(环境由前缀现算),投影时忽略
   | 'assistant_partial' // 中断/失败/取消时在途轮次的半截文本(保留作历史与中断标记)
-  | 'turn_ended'; // turn 的 attempt 终态(状态机不可逆;重试产生新的 attempt)
+  | 'turn_ended' // turn 的 attempt 终态(状态机不可逆;重试产生新的 attempt)
+  | 'run_snapshot'; // 旧数据:压缩改造前的轮内快照行,不再写入,投影时忽略
 
 export interface UserInputPayload {
   content: string;
@@ -29,10 +29,22 @@ export interface AssistantOutputPayload {
 
 export interface ToolResultPayload {
   observation: string;
+  /** 产出该结果的工具名（视图据此识别 pinned 结果）；旧行可能没有。 */
+  tool?: string;
 }
 
 export interface ContentPayload {
   content: string;
+}
+
+/** compact 行(压缩产出的 summary)。 */
+export interface CompactPayload {
+  /** 所有用户提问原文 + 状态快照 + 归档指引。 */
+  content: string;
+  /** 视图只渲染 seq ≥ cut 的行(加 pinned 与 context 行);缺省(旧行)= 本行 seq + 1。 */
+  cut?: number;
+  /** 被覆盖部分的原文归档(workDir 相对路径),模型可 rg 回查。 */
+  archivePath?: string;
 }
 
 export interface AssistantPartialPayload {
@@ -51,6 +63,7 @@ export type ConversationEventPayload =
   | UserInputPayload
   | AssistantOutputPayload
   | ToolResultPayload
+  | CompactPayload
   | ContentPayload
   | AssistantPartialPayload
   | TurnEndedPayload

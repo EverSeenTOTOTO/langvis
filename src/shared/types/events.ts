@@ -44,14 +44,35 @@ export type RunEvent =
   | { type: 'error'; error: string; code?: RunErrorCode }
   | { type: 'audio'; filePath: string; voice?: string }
   | { type: 'loop_usage'; used: number; total: number }
-  // 落库工件：round/observation/snapshot 由作业运行器直接消费并写事件日志（内容与 text_chunk/工具事件重复），
+  // 落库工件：round/observation/compact 由作业运行器直接消费并写事件日志（内容与 text_chunk/工具事件重复），
   // 不进作业流——观众只从流上看增量，从快照上看已落库的事实。
   | { type: 'round'; content: string; responseId?: string }
-  | { type: 'observation'; content: string }
-  | { type: 'snapshot'; content: string }
+  // tool = 产出该结果的工具名：视图据此识别 pinned 结果（schema/skill 正文永不折叠）。
+  | { type: 'observation'; content: string; tool?: string }
+  // 压缩产出的 summary 行落库（引擎已把它追加进日志镜像，运行器照常持久化）。
+  | {
+      type: 'compact';
+      content: string;
+      cut: number;
+      archivePath?: string;
+    }
   // 基础设施中断(worker 死亡由看门狗补发/租约丢失/上游首片后断):终态,可重试。必为流上最后一条。
   | { type: 'interrupted'; reason: string }
-  | { type: 'hook'; hookId: string; summary: string; data?: unknown };
+  // 上游透明重试的可见信号：这次请求尚无产出就瞬时失败，传输层正退避重发（非终态，不中断生成）。
+  | {
+      type: 'upstream_retry';
+      attempt: number;
+      max: number;
+      code: string;
+      delayMs: number;
+    }
+  // 上下文压缩的可见信号：视图刚被一条 summary 行替换（历史太大 / 本轮太长）。
+  | {
+      type: 'context_compacted';
+      scope: 'conversation' | 'turn';
+      beforeTokens: number;
+      afterTokens: number;
+    };
 
 // ─── 应用层富化 ───
 

@@ -73,14 +73,14 @@ export default class CallSubagentsTool extends Tool<CallSubagentsOutput> {
         workDir: ctx.workDir,
         conversationId: ctx.conversationId,
         runtimeConfig: ctx.runtimeConfig,
-        seed: [
+        prefix: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: spec.query },
         ],
+        events: [],
         toolSet: childToolSet,
         interactive: false,
         parentSignal: ctx.signal,
-        seedBase: 2,
       };
       return this.executor.launch(params);
     });

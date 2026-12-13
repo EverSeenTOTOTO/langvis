@@ -1,12 +1,8 @@
 import type { Conversation } from '@/shared/types/entities';
 import type { WorkspacePort } from '@/server/infrastructure/workspace/workspace.port';
 import { WORKSPACE_PORT } from '@/server/infrastructure/workspace/workspace.port';
-import {
-  CONVERSATION_REPOSITORY,
-  CONVERSATION_EVENT_REPOSITORY,
-} from '../../conversation.di-tokens';
+import { CONVERSATION_REPOSITORY } from '../../conversation.di-tokens';
 import type { ConversationRepositoryPort } from '../../domain/port/conversation.repository.port';
-import type { ConversationEventRepositoryPort } from '../../domain/port/conversation-event.repository.port';
 import {
   configSchema,
   type ConversationConfig,
@@ -16,41 +12,22 @@ import { ConversationNotFoundError } from '../../domain/errors';
 import { Inject } from '@nestjs/common';
 import { promises as fs } from 'fs';
 
-// 会话基础事实:激活、工作目录、归属校验、配置解析(turn/作业编排在 ConversationService)。
+// 会话基础事实:会话环境、工作目录、归属校验、配置解析(turn/作业编排在 ConversationService)。
 export class ChatService {
   constructor(
-    @Inject(CONVERSATION_EVENT_REPOSITORY)
-    private eventRepo: ConversationEventRepositoryPort,
     @Inject(CONVERSATION_REPOSITORY)
     private convRepo: ConversationRepositoryPort,
     @Inject(WORKSPACE_PORT)
     private workspaceService: WorkspacePort,
   ) {}
 
-  /** 激活:写 context 事件(session-context;system prompt 由 agent 读时派生,不持久化)。 */
-  async activate(params: {
-    conversationId: string;
-    userId: string;
-  }): Promise<void> {
-    const existing = await this.eventRepo.findByConversationId(
-      params.conversationId,
-    );
-    if (existing.some(e => e.type === 'context')) return;
-
-    const workDir = await this.resolveWorkDir(
-      params.conversationId,
-      params.userId,
-    );
+  /** 会话环境(垫在视图末尾、不落库):每次作业启动时现算——首激活时写入的快照会随时间变陈旧。 */
+  async sessionContext(conversationId: string): Promise<string | null> {
+    if (!(await this.convRepo.findById(conversationId))) return null;
+    const workDir = await this.resolveConversationWorkspace(conversationId);
     const environment =
       await this.workspaceService.environmentSnapshot(workDir);
-    await this.eventRepo.append(params.conversationId, [
-      {
-        type: 'context',
-        payload: {
-          content: `<session-context>\nUser ID: ${params.userId}\n${environment}\n</session-context>`,
-        },
-      },
-    ]);
+    return `<session-context>\n${environment}\n</session-context>`;
   }
 
   /** workDir = conversation.workspacePath(CLI cwd / web 临时路径);null 老会话回退 /tmp 现算。 */

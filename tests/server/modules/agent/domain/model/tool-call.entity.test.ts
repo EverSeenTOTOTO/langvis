@@ -13,24 +13,26 @@ import type { AuthorizationPort } from '@/server/modules/agent/domain/port/autho
 import type { LlmPort } from '@/server/shared/llm.port';
 import type { RunEvent } from '@/shared/types/events';
 
-function makeMockTool(config?: { untrustedOutput?: boolean }): Tool {
+function makeMockTool(
+  config: { untrustedOutput?: boolean; output?: unknown; id?: string } = {},
+): Tool {
   return {
-    id: 'mock-tool',
-    config: config ?? {},
+    id: config.id ?? 'mock-tool',
+    config: config.untrustedOutput ? { untrustedOutput: true } : {},
     call: vi.fn().mockImplementation(function* () {
-      return 'tool output';
+      return config.output ?? 'tool output';
     }),
   } as unknown as Tool;
 }
 
 function makeMockCache(): CachePort {
   return {
-    offload: vi.fn(async (_id: string, _value: unknown) => ({
-      $cached: 'fc_test',
-      $size: 0,
+    offload: vi.fn(async () => ({
+      $cached: '.langvis/offload/fc_abc12345',
+      $size: 4096,
       $preview: '',
     })),
-  };
+  } as unknown as CachePort;
 }
 
 function noopAuth(): AuthorizationPort {
@@ -51,8 +53,8 @@ function makeMockLlm(): LlmPort {
   } as unknown as LlmPort;
 }
 
-function makeCtx(): AgentRunContext {
-  const config = RunConfigVO.of({ tools: [], runtimeConfig: {} });
+function makeCtx(runtimeConfig: Record<string, unknown> = {}): AgentRunContext {
+  const config = RunConfigVO.of({ tools: [], runtimeConfig });
   return {
     run: new AgentRun('run_1', config),
     config,
@@ -63,16 +65,16 @@ function makeCtx(): AgentRunContext {
     llm: makeMockLlm(),
     cache: makeMockCache(),
     auth: noopAuth(),
-    messages: [],
-    base: 0,
+    prefix: [],
+    log: [],
+    projected: [],
     projector: {
-      project: async (ctx: AgentRunContext) => ({
-        messages: ctx.messages as LlmMessage[],
+      project: async () => ({
+        messages: [] as LlmMessage[],
         tokens: 0,
         total: undefined,
         events: [],
       }),
-      afterObservation: async function* () {},
     },
     interactive: true,
   };
@@ -97,13 +99,90 @@ async function collect(
 
 describe('ToolCall', () => {
   describe('execute', () => {
-    it('passes input args through and leaves output uncompressed (full text in #output)', async () => {
+    it('未配置上限：不落盘，observation 即原文', async () => {
       const ctx = makeCtx();
       const toolCall = createToolCall(makeMockTool(), ctx);
       await collect(toolCall.execute());
-      // tool-call 层不落盘：#output 留全文（事件/DB/前端真相），
-      // 给 LLM 的 messages 由 pre-LLM offload-hook 预算化桩化。
       expect(ctx.cache.offload).not.toHaveBeenCalled();
+      expect(toolCall.observation).toBe('tool output');
+    });
+
+    it('写入时限流：超限 → 全文落盘一次，observation 只剩桩，tool_result 仍带全文', async () => {
+      const output = `HEAD-LINE\n${'x'.repeat(2000)}\nTAIL-MARKER`;
+      const ctx = makeCtx({ context: { toolOutputCap: 200 } });
+      const toolCall = createToolCall(makeMockTool({ output }), ctx);
+      const events = await collect(toolCall.execute());
+
+      expect(ctx.cache.offload).toHaveBeenCalledTimes(1);
+      expect(ctx.cache.offload).toHaveBeenCalledWith(
+        '/tmp/workdir',
+        output,
+        'mock-tool-test',
+      );
+      const stub = toolCall.observation;
+      expect(stub).toContain('HEAD-LINE');
+      expect(stub).toContain(
+        '[offloaded to file .langvis/offload/fc_abc12345]',
+      );
+      expect(stub).toContain(
+        'rg -n "<keyword>" -C3 .langvis/offload/fc_abc12345',
+      );
+      expect(stub).not.toContain('TAIL-MARKER');
+      expect(events.at(-1)).toMatchObject({ type: 'tool_result', output });
+    });
+
+    it('等于上限不桩；非字符串输出以 JSON 文本落盘', async () => {
+      const ctx = makeCtx({ context: { toolOutputCap: 10 } });
+      await collect(
+        createToolCall(makeMockTool({ output: 'x'.repeat(10) }), ctx).execute(),
+      );
+      expect(ctx.cache.offload).not.toHaveBeenCalled();
+
+      const structured = { key: 'value', pad: 'z'.repeat(50) };
+      const toolCall = createToolCall(
+        makeMockTool({ output: structured }),
+        ctx,
+      );
+      await collect(toolCall.execute());
+      expect(ctx.cache.offload).toHaveBeenCalledWith(
+        '/tmp/workdir',
+        JSON.stringify(structured),
+        'mock-tool-test',
+      );
+      expect(toolCall.observation).toContain(
+        '[offloaded to file .langvis/offload/fc_abc12345]',
+      );
+    });
+
+    it('pinned 工具超限也不桩：schema / skill 正文必须原样留在上下文', async () => {
+      const body = 'y'.repeat(500);
+      const ctx = makeCtx({ context: { toolOutputCap: 200 } });
+      const toolCall = createToolCall(
+        makeMockTool({ output: body, id: 'skill_call' }),
+        ctx,
+      );
+      await collect(toolCall.execute());
+      expect(ctx.cache.offload).not.toHaveBeenCalled();
+      expect(toolCall.observation).toBe(body);
+    });
+
+    it('untrusted 工具超限：预览留在标签内、落盘指引在标签外，标签保持平衡', async () => {
+      const ctx = makeCtx({ context: { toolOutputCap: 100 } });
+      const toolCall = createToolCall(
+        makeMockTool({
+          untrustedOutput: true,
+          output: `<script>alert(1)</script>${'y'.repeat(300)}`,
+        }),
+        ctx,
+      );
+      await collect(toolCall.execute());
+      const stub = toolCall.observation;
+      expect(stub.startsWith('<untrusted_content>\n')).toBe(true);
+      expect(stub).toContain('\n</untrusted_content>\n[offloaded to file');
+      expect(stub.match(/<\/?untrusted_content>/g)).toEqual([
+        '<untrusted_content>',
+        '</untrusted_content>',
+      ]);
     });
 
     it('yields tool_call then tool_result on success', async () => {

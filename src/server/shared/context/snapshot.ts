@@ -1,7 +1,7 @@
 import { Prompt } from '@/server/shared/prompt';
 
-// 结构化状态快照折叠 prompt（gemini state_snapshot 思路）：七字段清单逐项防遗漏，
-// 替代自由文本摘要；run 域与会话域折叠共用。History 由 fold() 逐块填充。
+// 结构化状态快照 prompt（gemini state_snapshot 思路）：七字段清单逐项防遗漏，替代自由文本摘要。
+// History 由 compact() 填入被压缩的视图部分。
 
 export const SNAPSHOT_PROMPT = Prompt.empty()
   .with(

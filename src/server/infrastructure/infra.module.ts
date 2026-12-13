@@ -3,8 +3,8 @@ import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { DatabaseService } from './database/database.service';
 import { AuthService } from '../modules/user/infrastructure/auth.service';
 import { LlmProvider } from './llm/llm.provider';
-import { ModelRegistryService } from './model-registry.service';
-import { MODEL_REGISTRY_PORT } from './model-registry.port';
+import { ModelRegistryService } from './model-registry/model-registry.service';
+import { MODEL_REGISTRY_PORT } from './model-registry/model-registry.port';
 import { WorkspaceService } from './workspace/workspace.service';
 import { WORKSPACE_PORT } from './workspace/workspace.port';
 import { WorkspaceLocalStore } from './workspace/workspace-local-store';
@@ -12,15 +12,15 @@ import { TerminalServer } from '../terminal/terminal.server';
 import { SsrMountHook } from '../middleware/ssr';
 import { VectorIndexInitializer } from './database/vector-index-initializer';
 import { TRANSACTION_PORT } from './database/transaction.port';
-import { LLM_PORT } from './llm/llm.tokens';
+import { LLM_PORT } from '../shared/llm.port';
 import { AUTH_PORT } from '../modules/user/user.di-tokens';
 import { HttpExceptionFilter } from '../filters/http-exception.filter';
 import { AuthGuard } from '../guards/auth.guard';
 import { RedisService } from './redis/redis.service';
 import { REDIS_PORT } from './redis/redis.port';
-import { HealthController } from './health.controller';
-import { HealthService } from './health.service';
-import { HEALTH_PORT } from './health.port';
+import { HealthController } from './health/health.controller';
+import { HealthService } from './health/health.service';
+import { HEALTH_PORT } from './health/health.port';
 
 // 基础设施模块（全局）：跨 BC 端口绑定 + 全局 filter/guard;声明序即 onModuleInit 序(DB 最先,关停池最后)。
 // 对外只导出 port token——具体类不出模块,上层一律经 port 消费。

@@ -18,7 +18,6 @@ import {
 } from '@/server/modules/agent/contracts';
 import {
   CONVERSATION_SERVICE,
-  type ConversationConfig,
   type ConversationEventRepositoryPort,
   type ConversationServicePort,
   type JobRepositoryPort,
@@ -27,12 +26,7 @@ import {
   CONVERSATION_EVENT_REPOSITORY,
   JOB_REPOSITORY,
 } from '@/server/modules/conversation/conversation.di-tokens';
-import {
-  MODEL_REGISTRY_PORT,
-  type ModelRegistryPort,
-} from '@/server/infrastructure/model-registry.port';
-import { assembleSeed } from '@/server/shared/context';
-import { formatToday } from '@/shared/utils';
+import { Role } from '@/shared/types/entities';
 import { jobMetrics } from './metrics';
 import Logger from '@/server/utils/logger';
 
@@ -43,6 +37,8 @@ const STREAM_TTL_SECONDS = 24 * 60 * 60;
 
 /** 上游基础设施类错误码:连接中断/超时/限流——归 interrupted(可重试),其余归 failed。 */
 const INFRA_ERROR_CODES = new Set(['provider', 'timeout', 'rate_limited']);
+/** 落库工件:引擎已把它追加进日志镜像,这里照常持久化(不进流)。 */
+const PERSISTED_EVENT_TYPES = new Set(['round', 'observation', 'compact']);
 
 interface TerminalOutcome {
   status: JobTerminalStatus;
@@ -75,8 +71,6 @@ export class JobRunner {
     @Inject(JOB_REPOSITORY) private readonly jobRepo: JobRepositoryPort,
     @Inject(AGENT_PROMPT_PORT)
     private readonly prompt: AgentPromptPort,
-    @Inject(MODEL_REGISTRY_PORT)
-    private readonly modelRegistry: ModelRegistryPort,
     @Inject(INSTANCE_ID) private readonly instanceId: string,
   ) {}
 
@@ -136,19 +130,20 @@ export class JobRunner {
       }
       const workDir = await this.conversation.resolveWorkspace(conversationId);
       const events = await this.eventRepo.findByConversationId(conversationId);
-      const seed = assembleSeed(events, {
-        systemPrompt: await this.prompt.getSystemPrompt(),
-        today: formatToday(),
-        contextSize: this.modelRegistry.resolveContextSize(runtimeConfig),
-      });
-
+      const sessionContext =
+        await this.conversation.sessionContext(conversationId);
+      // 视图 = 前缀 + 日志投影 + 末尾的环境块。前缀只有 system prompt——它稳定，服务商的前缀缓存
+      // 才对得上;日期与会话环境每轮都可能变，由引擎垫在视图末尾(不落库)。历史与压缩都在引擎里。
       const generated = this.engine.launch({
         runId: job.id,
         workDir,
         conversationId,
         runtimeConfig,
-        seed: seed.messages,
-        seedBase: seed.base,
+        prefix: [
+          { role: Role.SYSTEM, content: await this.prompt.getSystemPrompt() },
+        ],
+        environment: sessionContext ?? undefined,
+        events,
         toolSet: this.prompt.buildToolSet(),
         interactive: true,
       });
@@ -209,26 +204,29 @@ export class JobRunner {
             {
               type: 'tool_result',
               runId: job.id,
-              payload: { observation: event.content },
+              payload: {
+                observation: event.content,
+                ...(event.tool && { tool: event.tool }),
+              },
             },
           ]);
-        } else if (event.type === 'snapshot') {
+        } else if (event.type === 'compact') {
           await this.eventRepo.append(conversationId, [
             {
-              type: 'run_snapshot',
+              type: 'compact',
               runId: job.id,
-              payload: { content: event.content },
+              payload: {
+                content: event.content,
+                cut: event.cut,
+                ...(event.archivePath && { archivePath: event.archivePath }),
+              },
             },
           ]);
         } else if (event.type === 'text_chunk') {
           pendingText += event.content;
         }
         // 落库工件不进流(客户端不消费,且全文已在事件日志)。
-        if (
-          event.type !== 'round' &&
-          event.type !== 'observation' &&
-          event.type !== 'snapshot'
-        ) {
+        if (!PERSISTED_EVENT_TYPES.has(event.type)) {
           await this.stream.append(job.id, [event]);
         }
       }
@@ -238,7 +236,6 @@ export class JobRunner {
           partial: pendingText || undefined,
           ttftMs,
           upstreamResponseId: responseId,
-          runtimeConfig,
         });
       }
     } catch (err) {
@@ -258,7 +255,7 @@ export class JobRunner {
     }
   }
 
-  /** 终态收尾(单一函数):turn-end 维护 → 状态迁移与事件同事务 → 流上追加终态 → 设 TTL → 广播。 */
+  /** 终态收尾(单一函数):状态迁移与事件同事务 → 用量帧 → 流上追加终态 → 设 TTL → 广播。 */
   private async finalize(
     job: Job,
     startedAt: number,
@@ -267,8 +264,6 @@ export class JobRunner {
       partial?: string;
       ttftMs?: number;
       upstreamResponseId?: string;
-      /** 种子装配时已解析的配置(免二次读库);缺省才回查。 */
-      runtimeConfig?: ConversationConfig | null;
     } = {},
   ): Promise<void> {
     const conversationId = job.conversationId;
@@ -279,34 +274,6 @@ export class JobRunner {
       jobMetrics.upstreamErrors.add(1, {
         code: outcome.errorCode ?? 'unknown',
       });
-    }
-
-    // 先维护再终态:下一个作业只有在本作业终态后才会被认领,故其种子必能看到折叠结果。
-    try {
-      const runtimeConfig =
-        extra.runtimeConfig !== undefined
-          ? extra.runtimeConfig
-          : await this.conversation
-              .resolveRuntimeConfig(conversationId)
-              .catch(() => null);
-      if (runtimeConfig) {
-        const frames = await this.conversation.runTurnEndMaintenance(
-          conversationId,
-          runtimeConfig,
-        );
-        for (const frame of frames) {
-          if (frame.type === 'conversation_usage') {
-            await this.channels.publishConversation(conversationId, {
-              kind: 'frame',
-              frame,
-            });
-          }
-        }
-      }
-    } catch (err) {
-      this.logger.warn(
-        `Job ${job.id} turn-end maintenance failed: ${(err as Error)?.message ?? err}`,
-      );
     }
 
     const ok = await this.conversation.finalizeTurn({
@@ -324,6 +291,16 @@ export class JobRunner {
         `Job ${job.id} finalize skipped — job already reclaimed`,
       );
       return;
+    }
+
+    // 终态已落库:发一帧最新用量,状态条不必等重连才更新。
+    const usage = await this.conversation
+      .usageFrame(conversationId)
+      .catch(() => null);
+    if (usage) {
+      await this.channels
+        .publishConversation(conversationId, { kind: 'frame', frame: usage })
+        .catch(() => {});
     }
 
     const terminalEvent: RunEvent =

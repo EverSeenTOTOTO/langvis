@@ -6,8 +6,8 @@ import type {
   ChatCompletionMessageParam,
 } from 'openai/resources/chat/completions';
 import logger from '@/server/utils/logger';
-import { traceGen, traceSync } from '@/server/utils/otel';
-import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
+import { meter, traceGen, traceSync } from '@/server/utils/otel';
+import { ModelRegistryService } from '@/server/infrastructure/model-registry/model-registry.service';
 import { stripThinking } from '@/server/modules/agent/domain/model/llm-text';
 import type { ModelDefinition, ModelType } from '@/shared/types/provider';
 import type {
@@ -20,7 +20,7 @@ import type {
   TextToSpeechOutput,
   SpeechToTextInput,
   SpeechToTextOutput,
-} from '@/server/shared/llm.types';
+} from '@/shared/types/llm';
 import { Inject } from '@nestjs/common';
 import {
   Role,
@@ -28,9 +28,9 @@ import {
   type MessageAttachment,
 } from '@/shared/types/entities';
 import {
-  LLM_STREAM_MAX_RETRIES,
   withRetry,
   withStreamRetry,
+  type LlmRetryInfo,
 } from '@/server/infrastructure/llm/llm-retry';
 
 /** Embedding API 单次批量上限——超过则自动分批串行拼接，对调用方透明。 */
@@ -40,8 +40,8 @@ const EMBED_BATCH_SIZE = Number(process.env.EMBED_BATCH_SIZE) || 32;
 const LLM_REQUEST_TIMEOUT_MS =
   Number(process.env.LLM_REQUEST_TIMEOUT_MS) || 120_000;
 
-/** 重试上限——timeout 会触发 SDK 重试，压低到 1 以免单次挂死的墙钟等待被翻倍。 */
-const LLM_MAX_RETRIES = 1;
+// SDK 内部重试关闭：自动重试只此一家（llm-retry），两层策略相乘会让一次挂死的等待翻几倍。
+const LLM_MAX_RETRIES = 0;
 
 // WEB_FETCH_PROXY 与 WebFetch 工具共用：设了则 LLM 出站请求走代理。proxy 是 Bun 非标准选项，故 cast 回 RequestInit。
 function withProxy(init: RequestInit = {}): RequestInit {
@@ -136,6 +136,30 @@ function logLLMRequest(
   for (const msg of visible) {
     logger.debug(`${msg.role}: ${messageText(msg.content)}`);
   }
+}
+
+/** 透明重试计数：重试不能只活在日志里——按模型、provider 与失败归类进指标。 */
+const transparentRetries = meter.createCounter(
+  'langvis.llm.transparent_retries',
+  { description: '上游透明重试次数（首片前的瞬时失败）' },
+);
+
+function reportRetry(
+  model: string,
+  provider: string,
+  retry: LlmRetryInfo,
+): void {
+  transparentRetries.add(1, { model, provider, code: retry.code });
+  logger.warn(
+    `LLM upstream retry ${retry.attempt}/${retry.max} (${retry.code})`,
+    {
+      model,
+      provider,
+      status: retry.status ?? 'unknown',
+      delayMs: retry.delayMs,
+      error: retry.message,
+    },
+  );
 }
 
 export class LlmProvider implements LlmPort {
@@ -281,19 +305,8 @@ export class LlmProvider implements LlmPort {
           })(),
       );
 
-    return yield* withStreamRetry(
-      makeAttempt,
-      signal,
-      (attempt, err, delay) => {
-        const apiError = err as APIError;
-        logger.warn(`LLM stream retry ${attempt}/${LLM_STREAM_MAX_RETRIES}`, {
-          model: resolved,
-          provider: providerId,
-          status: apiError?.status ?? 'unknown',
-          delayMs: delay,
-          error: apiError?.error ?? apiError?.message ?? String(err),
-        });
-      },
+    return yield* withStreamRetry(makeAttempt, signal, retry =>
+      reportRetry(resolved, providerId, retry),
     );
   }
 
@@ -383,16 +396,7 @@ export class LlmProvider implements LlmPort {
           },
         ),
       signal,
-      (attempt, err, delay) => {
-        const apiError = err as APIError;
-        logger.warn(`LLM retry ${attempt}/${LLM_STREAM_MAX_RETRIES}`, {
-          model: resolved,
-          provider: providerId,
-          status: apiError?.status ?? 'unknown',
-          delayMs: delay,
-          error: apiError?.error ?? apiError?.message ?? String(err),
-        });
-      },
+      retry => reportRetry(resolved, providerId, retry),
     );
   }
 

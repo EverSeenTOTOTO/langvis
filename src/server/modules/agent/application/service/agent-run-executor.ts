@@ -12,8 +12,7 @@ import type { CachePort } from '@/server/modules/agent/domain/port/cache.port';
 import { ToolNotFoundError } from '@/server/modules/agent/domain/errors';
 import type { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import type { ToolSet } from '@/server/modules/agent/domain/model/tool-set.vo';
-import type { LlmPort } from '@/server/shared/llm.port';
-import { LLM_PORT } from '@/server/infrastructure/llm/llm.tokens';
+import { LLM_PORT, type LlmPort } from '@/server/shared/llm.port';
 import { generateId } from '@/shared/utils';
 import { TraceContext } from '@/server/utils/trace-context';
 import { HookPlan } from '@/server/modules/agent/domain/model/hook';
@@ -23,7 +22,7 @@ import { AgentService } from './agent.service';
 import { runReactLoop } from './react-loop';
 import { ToolLatencyTracker } from './tool-latency-tracker';
 import { BackgroundTaskRegistry } from './background-task-registry';
-import { Role } from '@/shared/types/entities';
+import { Role, type LlmMessage } from '@/shared/types/entities';
 import Logger from '@/server/utils/logger';
 import { traceGen } from '@/server/utils/otel';
 import { SpanStatusCode } from '@opentelemetry/api';
@@ -37,8 +36,8 @@ import { Inject } from '@nestjs/common';
 import type { EnrichedEvent, RunEvent } from '@/shared/types/events';
 import { classifyError } from '@/server/modules/agent/domain/errors/error-code';
 
-/** 落库工件(round/observation/snapshot):不进 AgentRun 的内存事件流——由作业运行器直接消费并写事件日志与流。 */
-const PROJECTOR_EVENT_TYPES = new Set(['round', 'observation', 'snapshot']);
+/** 落库工件(round/observation/compact):不进 AgentRun 的内存事件流——由作业运行器直接消费并写事件日志。 */
+const PERSISTED_EVENT_TYPES = new Set(['round', 'observation', 'compact']);
 
 export class AgentRunExecutor {
   private readonly logger = Logger.child({ source: 'AgentRunExecutor' });
@@ -71,14 +70,17 @@ export class AgentRunExecutor {
 
     const run = new AgentRun(params.runId, config);
 
-    const messages = [...params.seed];
-    // 后台任务未读输出注入（每个主 run 开始一次性；子 agent 不感知会话后台任务）
-    if (!params.parentSignal) {
-      const feed = this.backgroundTasks.collectConversationFeed(
-        params.conversationId,
-      );
-      if (feed) messages.push({ role: Role.USER, content: feed });
-    }
+    // 视图末尾的不落库内容，每个 run 开始时定一次：会话环境在前，后台任务未读输出在后。
+    // 会话环境由启动方给(子 agent 默认不给)；后台任务输出只属于主 run。
+    const feed = params.parentSignal
+      ? null
+      : this.backgroundTasks.collectConversationFeed(params.conversationId);
+    const trailer: LlmMessage[] = [
+      ...(params.environment
+        ? [{ role: Role.USER, content: params.environment }]
+        : []),
+      ...(feed ? [{ role: Role.USER, content: feed }] : []),
+    ];
 
     const ctx: AgentRunContext = {
       run,
@@ -90,13 +92,15 @@ export class AgentRunExecutor {
       llm: this.llm,
       cache: this.cache,
       auth: this.auth,
-      messages,
-      base: params.seedBase,
+      prefix: params.prefix,
+      log: [...params.events],
+      trailer: trailer.length > 0 ? trailer : undefined,
       // per-run 瞬态：TRANSIENT providers 经 ModuleRef.resolve 每次 promise 新建
       hooks: new HookPlan(await this.resolveHooks()),
       projector: await this.moduleRef.resolve(RunContextProjector),
       toolSet: params.toolSet,
       interactive: params.interactive,
+      projected: [],
     };
 
     return {
@@ -148,7 +152,7 @@ export class AgentRunExecutor {
         async function* (this: AgentRunExecutor) {
           try {
             for await (const event of runReactLoop(ctx, runTool)) {
-              const enriched = PROJECTOR_EVENT_TYPES.has(event.type)
+              const enriched = PERSISTED_EVENT_TYPES.has(event.type)
                 ? ({ ...event, runId: run.runId, at: Date.now() } as const)
                 : run.append(event);
               if (!enriched) continue;

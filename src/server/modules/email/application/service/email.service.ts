@@ -13,8 +13,8 @@ import {
 } from '@/server/modules/conversation/contracts';
 import type { ArchiveEmailResult } from '../../contracts';
 import { EmailNotFoundError } from '../../domain/errors';
-import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
-import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry/model-registry.port';
+import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry/model-registry.port';
 import type {
   CreateEmailData,
   EmailListParams,

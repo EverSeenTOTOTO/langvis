@@ -25,6 +25,12 @@ export enum ToolIds {
 
 export const UNGROUPED_GROUP_NAME = 'Ungrouped';
 
+/** 结果必须原样留在模型上下文的工具（完整工具 schema / skill 正文）：不落盘留桩，也不被压缩折叠。 */
+export const PINNED_TOOLS: ReadonlySet<string> = new Set([
+  ToolIds.LIST_TOOLS,
+  ToolIds.SKILL_CALL,
+]);
+
 // Workspace-local / user-local hidden folder for config, grants and caches.
 export const LANGVIS_DIR = '.langvis';
 

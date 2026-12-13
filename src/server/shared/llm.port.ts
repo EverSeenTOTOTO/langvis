@@ -4,17 +4,34 @@ import type {
   TextToSpeechOutput,
   SpeechToTextInput,
   SpeechToTextOutput,
-} from './llm.types';
+} from '@/shared/types/llm';
 
 // LlmPort — LLM 单一内核契约（LlmProvider 对外表面）。各方法 per-call 传 modelId，缺省由实现回退该 type 默认模型。
-// 传输重试在实现内部屏蔽（llm-retry），调用方只看到最终结果或最后错误。
+// 透明重试在实现内部（llm-retry），每次重发以 upstreamRetry 分片下行可见；调用方仍只拿最终结果或最后错误。
+
+/** LLM_PORT 的 DI token。契约与 token 住在 shared kernel 而非 infra：agent 的 domain 层引用本契约，domain 不得依赖 infra。 */
+export const LLM_PORT = Symbol('LLM_PORT');
 
 /** 原生思维链流式分片（qwen/deepseek 的 reasoning_content / OpenAI 风格 reasoning）。 */
 export interface LlmReasoningChunk {
   reasoning: string;
 }
 
-export type LlmStreamChunk = string | LlmReasoningChunk;
+/** 传输层透明重试信号：上游这次请求尚无任何产出就失败，正在退避重发——不是终态，不中断生成。 */
+export interface LlmUpstreamRetry {
+  /** 第几次重发（从 1 起）。 */
+  attempt: number;
+  max: number;
+  /** 失败归类：connection / rate_limited / server。 */
+  code: string;
+  /** 重发前的等待时长。 */
+  delayMs: number;
+}
+
+export type LlmStreamChunk =
+  | string
+  | LlmReasoningChunk
+  | { upstreamRetry: LlmUpstreamRetry };
 
 export interface LlmPort {
   chat(

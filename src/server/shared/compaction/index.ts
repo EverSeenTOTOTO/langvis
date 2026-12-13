@@ -1,4 +1,8 @@
-// compaction 共享内核（fold 原语），conversation 与 agent 两域复用。纯算法、无状态、不认识任何域；Prompt 由调用方注入。
-export { fold } from './summarizer';
-export type { FoldOptions } from './summarizer';
-export { PROCESS_SUMMARY_PROMPT } from './prompts';
+// compaction 共享内核：compact 原语 + summary 行内容拼装。纯算法、无状态、不认识任何域；Prompt / LLM 端口由调用方注入。
+export { compact, type CompactOptions } from './compactor';
+export {
+  buildSummaryContent,
+  verbatimAsks,
+  ASK_CAP_CHARS,
+  ASKS_TOTAL_CAP_CHARS,
+} from './summary';

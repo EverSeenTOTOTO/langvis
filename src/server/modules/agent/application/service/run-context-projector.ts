@@ -1,73 +1,69 @@
 import { Inject } from '@nestjs/common';
-import { Role } from '@/shared/types/entities';
 import type { LlmMessage } from '@/shared/types/entities';
+import type {
+  ConversationEvent,
+  ToolResultPayload,
+} from '@/shared/types/conversation-event';
 import type { RunEvent } from '@/shared/types/events';
-import { SNAPSHOT_PROMPT } from '@/server/shared/context';
-import { fold } from '@/server/shared/compaction';
+import { PINNED_TOOLS } from '@/shared/constants';
+import {
+  SNAPSHOT_PROMPT,
+  coveredBefore,
+  projectContext,
+  renderRow,
+} from '@/server/shared/context';
+import type { ContextConfig } from '@/server/shared/context';
+import {
+  buildSummaryContent,
+  compact,
+  verbatimAsks,
+} from '@/server/shared/compaction';
 import { estimateTokens } from '@/server/utils/estimateTokens';
-import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
-import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
-import type { LlmPort } from '@/server/shared/llm.port';
-import { LLM_PORT } from '@/server/infrastructure/llm/llm.tokens';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry/model-registry.port';
+import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry/model-registry.port';
+import { LLM_PORT, type LlmPort } from '@/server/shared/llm.port';
 import { CACHE_PORT } from '@/server/modules/agent/agent.di-tokens';
 import type { CachePort } from '@/server/modules/agent/domain/port/cache.port';
 import type {
   AgentRunContext,
-  ParsedAction,
   RunProjector,
   RunView,
 } from '@/server/modules/agent/domain/port/agent-run-context.port';
-import { classifyRecallParsed } from '@/server/modules/agent/domain/offload/offload-recall';
-import { isPinnedObservation } from '@/server/modules/agent/domain/offload/pin';
-import {
-  OFFLOADED_MARK,
-  OBSERVATION_PREFIX,
-  CHUNK_SIZE,
-  candidateBody,
-  fcIdFromStub,
-  hintForObservation,
-  hintForUser,
-  hintFromAction,
-  parseAssistantAt,
-  stubContent,
-} from '@/server/modules/agent/domain/offload/offload-stub';
-import { ToolIds } from '@/shared/constants';
+import { appendRow } from '@/server/modules/agent/domain/model/run-log';
 import Logger from '@/server/utils/logger';
 
-/** 不可恢复超窗时向用户解释的消息（与 stop hook 文案风格一致）。 */
+/** 不可恢复超窗时向用户解释的消息（与守卫文案风格一致）。 */
 export const overflowMessage = (reason: string) =>
   `This reply couldn't be produced: ${reason}. Start a new session, lower the conversation compaction threshold, or use a larger-context model.`;
 
-const DEFAULT_TRIM_AGE = 2;
-const DEFAULT_KEEP_RECENT = 4;
-const DEFAULT_COMPACT_STEP_THRESHOLD = 20;
-const DEFAULT_COMPACT_AGE = 8;
+/** 保留窗口：压缩后尽量逐字留下的近期范围（占窗口的比例），切点落在轮次边界。 */
+const KEEP_RATIO = 0.25;
+/** 单次压缩调用的输入预算：压缩模型窗口的这一比例——留 prompt 与快照输出的开销。 */
+const COMPACT_BUDGET_RATIO = 0.75;
+/** 压缩失败后的冷却：日志再长这么多行才重试，免得每个 tick 都去撞同一面墙。 */
+const COMPACT_RETRY_ROWS = 8;
+const DEFAULT_THRESHOLD = 0.8;
 
-interface StubMemo {
-  content: string;
-  fcId: string | null;
-}
+const isPinned = (e: ConversationEvent): boolean =>
+  e.type === 'tool_result' &&
+  PINNED_TOOLS.has((e.payload as ToolResultPayload).tool ?? '');
 
-// run 上下文读时投影器：ctx.messages 在 run 内 append-only，LLM 所见 = 每 tick 投影视图。trim（age 桩化，offload
-// 按日志行 memo）与 micro-compact（步数门控丢弃）为视图过滤；fold = 追加标记行（不 splice）。规则自 stages 时代移植。
+// 视图接缝的实现（per-run 瞬态）：每个 tick 调模型之前把日志镜像投影成 LLM 视图；
+// 视图超过 contextSize×threshold 就先压缩——往镜像追加一条 summary 行（规则见 docs/context-compaction.md）。
 export class RunContextProjector implements RunProjector {
   private readonly logger = Logger.child({ source: 'RunContextProjector' });
-  /** 桩 memo：日志行 → 桩内容 + fc 句柄（盘文件一次写定，跨 tick 稳定）。 */
-  private readonly stubs = new Map<LlmMessage, StubMemo>();
-  /** fold 标记：追加行 + 日志下标 + 该折的可见起点（保留段与后续轮次从此可见）。 */
-  private readonly markers: Array<{
-    msg: LlmMessage;
-    index: number;
-    visibleFrom: number;
-  }> = [];
-  /** 各次折叠豁免的 pinned 对日志下标（跨折累积，视图重排到标记之后）。 */
-  private readonly pinnedCarry: number[] = [];
-  /** 上次投影的 tokens/日志长度——afterObservation 增量估算用。 */
-  private lastTokens = 0;
+  /** 上次投影的 tokens/日志长度——超阈值的增量估算用；首次投影前 tokens 为 null（从前缀起算）。 */
+  private lastTokens: number | null = null;
   private lastLen = 0;
-  /** 遥测去重：桩/丢总数变化才发事件。 */
-  private prevStubbed = 0;
-  private prevDropped = 0;
+  /** 本 tick 已折叠：待视图算出后补 afterTokens 再发遥测。 */
+  private pendingCompaction: {
+    beforeTokens: number;
+    scope: 'conversation' | 'turn';
+  } | null = null;
+  /** 用量遥测节律：首个 tick 不报（单次调用即终态的 run 没有 loop_usage），其后每 tick 一次。 */
+  private ticked = false;
+  /** 上次压缩失败时的日志长度（冷却位）；null = 不在冷却。 */
+  private failedAtLen: number | null = null;
 
   constructor(
     @Inject(MODEL_REGISTRY_PORT)
@@ -77,345 +73,227 @@ export class RunContextProjector implements RunProjector {
   ) {}
 
   async project(ctx: AgentRunContext): Promise<RunView> {
-    const list = ctx.messages;
-    const base = ctx.base;
-    const context = ctx.config.runtimeConfig.context;
     const total = this.modelRegistry.resolveContextSize(
       ctx.config.runtimeConfig,
     );
+    const events: RunEvent[] = [];
+    // 压缩检查点 = 每次调模型之前：超阈值先折叠，视图反映折叠后的样子。
+    await this.compactIfOver(ctx, total, events);
 
-    // 视图装配：seed 逐字 + [最新标记] + 跨折 pinned 对（日志序）+ 上折可见起点后的全部行（跳过历史标记行）。
-    // srcIdx 与 visible 并行——视图行 → 日志行反查（memo 键）。
-    const latest = this.markers.at(-1);
-    const markerSet = new Set(this.markers.map(m => m.index));
-    const visible: LlmMessage[] = [];
-    const srcIdx: Array<number | undefined> = [];
-    for (let i = 0; i < base; i++) {
-      visible.push(list[i]!);
-      srcIdx.push(i);
-    }
-    let markerViewIdx = -1;
-    if (latest) {
-      markerViewIdx = visible.length;
-      visible.push(latest.msg);
-      srcIdx.push(undefined);
-      for (const i of this.pinnedCarry) {
-        visible.push(list[i]!);
-        srcIdx.push(i);
-      }
-      for (let i = latest.visibleFrom; i < list.length; i++) {
-        if (markerSet.has(i)) continue;
-        visible.push(list[i]!);
-        srcIdx.push(i);
-      }
-    } else {
-      for (let i = base; i < list.length; i++) {
-        visible.push(list[i]!);
-        srcIdx.push(i);
-      }
-    }
-    const len = visible.length;
-
-    // age(vi) = vi 之后 assistant 数（与 stages 时代同口径，视图上计算）。
-    const age = new Array<number>(len);
-    let suffix = 0;
-    for (let i = len - 1; i >= 0; i--) {
-      age[i] = suffix;
-      if (visible[i]!.role === 'assistant') suffix++;
-    }
-
-    const parsedByIndex = new Map<number, ParsedAction | null>();
-    const parsedAt = (i: number): ParsedAction | null => {
-      if (i < 0) return null;
-      if (!parsedByIndex.has(i))
-        parsedByIndex.set(i, parseAssistantAt(visible, i));
-      return parsedByIndex.get(i)!;
-    };
-
-    // 源行定位：并行数组直查（undefined = 标记行等投影器自造行，无日志源）。
-    const sourceOf = (vi: number): LlmMessage | undefined => {
-      const idx = srcIdx[vi];
-      return idx === undefined ? undefined : list[idx]!;
-    };
-
-    // trim 规则（stages 时代公式）：窗外 + 够老 + candidate + 够长 + observation 配对门 → 桩替换（memo 一次）。
-    const trim = context?.trim;
-    const trimAge = trim?.age ?? DEFAULT_TRIM_AGE;
-    const keepRecent = trim?.keepRecent ?? DEFAULT_KEEP_RECENT;
-    const contents: string[] = [];
-    for (let vi = base; vi < len; vi++) {
-      const row = visible[vi]!;
-      const src = sourceOf(vi);
-      const memoed = src ? this.stubs.get(src) : undefined;
-      if (memoed) {
-        contents.push(memoed.content);
-        continue;
-      }
-      if (vi >= len - keepRecent || age[vi]! < trimAge) {
-        contents.push(row.content);
-        continue;
-      }
-      const cand = candidateBody(row);
-      if (!cand) {
-        contents.push(row.content);
-        continue;
-      }
-      if (cand.kind === 'assistant') parsedByIndex.set(vi, cand.parsed);
-      if (
-        cand.body.length >= CHUNK_SIZE &&
-        src &&
-        (cand.kind !== 'observation' ||
-          (classifyRecallParsed(parsedAt(vi - 1)) === null &&
-            !isPinnedObservation(visible, vi, parsedAt(vi - 1))))
-      ) {
-        const hint =
-          cand.kind === 'observation'
-            ? hintForObservation(visible, vi, parsedAt(vi - 1))
-            : cand.kind === 'assistant'
-              ? hintFromAction(cand.parsed)
-              : hintForUser(cand.body);
-        const ref = await this.cache.offload(ctx.workDir, cand.body, hint);
-        const content = stubContent(cand, ref, hint);
-        this.stubs.set(src, { content, fcId: fcIdFromStub(content) });
-        contents.push(content);
-        continue;
-      }
-      contents.push(row.content);
-    }
-
-    // 带桩视图（索引对齐，丢弃判定前的回取扫描域）。
-    const stubbedView: LlmMessage[] = [
-      ...visible.slice(0, base),
-      ...contents.map((c, k) => ({ ...visible[base + k]!, content: c })),
-    ];
-
-    // micro-compact 规则：步数门（视图 loop 段 Observation 行，标记除外）→ 满龄桩 + 窗外 + 未被回取 → 丢弃。
-    const micro = context?.microCompact;
-    const drop = new Set<number>();
-    if (micro) {
-      const stepThreshold =
-        micro.stepThreshold ?? DEFAULT_COMPACT_STEP_THRESHOLD;
-      const compactAge = micro.age ?? DEFAULT_COMPACT_AGE;
-      let steps = 0;
-      for (let vi = base; vi < len; vi++) {
-        const row = visible[vi]!;
-        if (
-          vi !== markerViewIdx &&
-          row.role === Role.USER &&
-          row.content.startsWith(OBSERVATION_PREFIX)
-        )
-          steps++;
-      }
-      if (steps >= stepThreshold) {
-        for (let vi = base; vi < len; vi++) {
-          if (vi >= len - keepRecent) break;
-          const row = visible[vi]!;
-          const content = contents[vi - base]!;
-          if (
-            row.role !== Role.USER ||
-            !row.content.startsWith(OBSERVATION_PREFIX)
-          )
-            continue;
-          if (!content.includes(OFFLOADED_MARK)) continue;
-          if (age[vi]! < compactAge) continue;
-          const fcId = this.stubs.get(sourceOf(vi)!)?.fcId;
-          if (fcId && this.recalledInView(stubbedView, vi, fcId)) continue;
-          drop.add(vi);
-        }
-      }
-    }
-
-    const messages: LlmMessage[] = [...visible.slice(0, base)];
-    let dropped = 0;
-    for (let vi = base; vi < len; vi++) {
-      if (drop.has(vi)) {
-        dropped++;
-        continue;
-      }
-      messages.push({ ...visible[vi]!, content: contents[vi - base]! });
-    }
-
+    const messages = projectContext(ctx.log, {
+      prefix: ctx.prefix,
+      trailer: ctx.trailer,
+    });
     const tokens = estimateTokens(messages);
     this.lastTokens = tokens;
-    this.lastLen = list.length;
+    this.lastLen = ctx.log.length;
 
-    const stubbedDelta = this.stubs.size - this.prevStubbed;
-    const droppedDelta = dropped - this.prevDropped;
-    this.prevStubbed = this.stubs.size;
-    this.prevDropped = dropped;
-
-    // 遥测由知情人塑形，loop 直发——trim → micro-compact → 超窗（stages 时代的事件序）。
-    const events: RunEvent[] = [];
-    if (stubbedDelta > 0) {
-      events.push({
-        type: 'hook',
-        hookId: 'trim',
-        summary: `trimmed ${stubbedDelta} aged message(s) to hint stubs`,
-        data: {
-          usage: { used: tokens, total: total ?? 0 },
-          trimmed: stubbedDelta,
-        },
+    // 遥测由知情人塑形、loop 直发：压缩 → 用量；折叠后仍装不下 → 超窗文案。
+    if (this.pendingCompaction) {
+      events.unshift({
+        type: 'context_compacted',
+        scope: this.pendingCompaction.scope,
+        beforeTokens: this.pendingCompaction.beforeTokens,
+        afterTokens: tokens,
       });
-    }
-    if (droppedDelta > 0) {
-      events.push({
-        type: 'hook',
-        hookId: 'micro-compact',
-        summary: `dropped ${droppedDelta} aged tool-result stub(s)`,
-        data: { usage: { used: 0, total: total ?? 0 }, dropped: droppedDelta },
-      });
+      this.pendingCompaction = null;
     }
     let overflow: RunView['overflow'];
     if (total && tokens > total) {
-      const seedFills = messages.length - 1 < base;
-      const reason = seedFills
-        ? "the conversation seed already fills the model's context window"
-        : "the conversation already fills the model's context window";
+      const inFlightRows = ctx.log.length - inFlightStart(ctx.log);
+      const reason =
+        inFlightRows === 0
+          ? "the conversation history already fills the model's context window"
+          : "the conversation already fills the model's context window";
       const text = overflowMessage(reason);
       this.logger.error(
         `unrecoverable overflow (run ${ctx.runId}): ${tokens} > ${total} (${reason})`,
       );
-      events.push({
-        type: 'hook',
-        hookId: 'window-check',
-        summary: 'unrecoverable overflow (context fills window)',
-        data: { usage: { used: tokens, total } },
-      });
       events.push({ type: 'text_chunk', content: text });
-      overflow = { seedFills, text };
+      overflow = { seedFills: inFlightRows === 0, text };
     }
+    if (this.ticked) events.push({ type: 'loop_usage', used: tokens, total });
+    this.ticked = true;
 
     return { messages, tokens, total, overflow, events };
   }
 
-  async *afterObservation(
+  /** 超阈值判定用增量估算（上次投影 + 其后追加的行）；压缩本身可能调 LLM，只在必要时发生。 */
+  private async compactIfOver(
     ctx: AgentRunContext,
-  ): AsyncGenerator<RunEvent, void> {
-    const total = this.modelRegistry.resolveContextSize(
-      ctx.config.runtimeConfig,
-    );
-    const foldCfg = ctx.config.runtimeConfig.context?.runFold;
-
-    // fold 先行（标记追加），loop_usage 用折叠后视图——还原 stages 时代事件序 fold → loop_usage。
-    if (total && foldCfg && !ctx.signal.aborted) {
-      const appended = ctx.messages.slice(this.lastLen);
-      const est = this.lastTokens + estimateTokens(appended);
-      if (est > total * foldCfg.threshold) {
-        yield* this.maybeFold(ctx, total, foldCfg, est);
-      }
+    total: number | undefined,
+    events: RunEvent[],
+  ): Promise<void> {
+    const cfg = ctx.config.runtimeConfig.context;
+    if (!total || !cfg || ctx.signal.aborted) return;
+    if (
+      this.failedAtLen !== null &&
+      ctx.log.length < this.failedAtLen + COMPACT_RETRY_ROWS
+    ) {
+      return;
     }
-
-    if (!total) return;
-    const used =
-      this.lastLen === ctx.messages.length
-        ? this.lastTokens
-        : this.lastTokens + estimateTokens(ctx.messages.slice(this.lastLen));
-    this.lastTokens = used;
-    this.lastLen = ctx.messages.length;
-    yield { type: 'loop_usage', used, total };
+    const appended = ctx.log
+      .slice(this.lastLen)
+      .map(renderRow)
+      .filter((m): m is LlmMessage => m !== null);
+    // 阈值量的是完整视图：前缀与视图末尾的环境块同样占窗口，首次投影没有上次读数，从它们起算
+    const base =
+      this.lastTokens ??
+      estimateTokens([...ctx.prefix, ...(ctx.trailer ?? [])]);
+    const est = base + estimateTokens(appended);
+    if (est > total * (cfg.threshold ?? DEFAULT_THRESHOLD)) {
+      await this.compactNow(ctx, total, cfg, est, events);
+    }
   }
 
-  // 该桩之后的视图行是否有 bash 命令引用其 fc 句柄（回取过 → 仍在用，保留）。
-  private recalledInView(
-    view: LlmMessage[],
-    vi: number,
-    fcId: string,
-  ): boolean {
-    for (let j = view.length - 1; j > vi; j--) {
-      const parsed = parseAssistantAt(view, j);
-      if (parsed?.tool !== ToolIds.BASH) continue;
-      const cmd = (parsed.input as { command?: unknown }).command;
-      if (typeof cmd === 'string' && cmd.includes(fcId)) return true;
-    }
-    return false;
-  }
-
-  /** fold v2：追加标记行（不 splice）。输入 = [旧标记作 prior] + 上标记后至 len-keep 的轮次减 pinned 对。 */
-  private async *maybeFold(
+  /** 压缩一次：选切点 → 归档 → 快照 → 追加 summary 行。任何一步失败都不落行，视图不变。 */
+  private async compactNow(
     ctx: AgentRunContext,
     total: number,
-    cfg: {
-      threshold: number;
-      windowSize: number;
-      keepRecent: number;
-      modelId?: string;
-    },
-    estTokens: number,
-  ): AsyncGenerator<RunEvent, void> {
-    const list = ctx.messages;
-    const latest = this.markers.at(-1);
-    // 区域起点 = 上折可见起点：上折保留的近窗轮次与旧标记都会被下一折吸收（滚动折叠）。
-    const regionStart = latest ? latest.visibleFrom : ctx.base;
-    const regionEnd = list.length - cfg.keepRecent;
-    if (list.length - ctx.base <= cfg.keepRecent || regionEnd <= regionStart)
-      return;
+    cfg: ContextConfig,
+    beforeTokens: number,
+    events: RunEvent[],
+  ): Promise<void> {
+    const chosen = this.chooseCut(ctx, total);
+    if (!chosen) return;
+    const { cut, scope } = chosen;
 
-    const foldable: LlmMessage[] = [];
-    const pinnedNew: number[] = [];
-    for (let i = regionStart; i < regionEnd; i++) {
-      if (isPinnedObservation(list, i)) {
-        if (i > regionStart && foldable.length > 0) {
-          foldable.pop();
-          pinnedNew.push(i - 1);
-        }
-        pinnedNew.push(i);
-        continue;
-      }
-      foldable.push(list[i]!);
-    }
-    if (foldable.length === 0) {
-      this.logger.debug(
-        `fold skipped (run ${ctx.runId}): older region all pinned`,
-      );
-      return;
-    }
+    // 被覆盖的视图部分 = cut 之前的行按模型所见渲染（pinned 结果原样保留，不参与折叠）
+    const covered = projectContext(
+      ctx.log.filter(e => e.seq < cut && !isPinned(e)),
+      { prefix: [] },
+    );
+    const archivePath = await this.archive(ctx, covered);
 
-    const input = foldable;
-    let recap: string;
+    const modelId = cfg.modelId ?? ctx.config.runtimeConfig.model?.modelId;
+    const budgetTokens = Math.floor(
+      (this.modelRegistry.resolveContextSize({ model: { modelId } }) ?? total) *
+        COMPACT_BUDGET_RATIO,
+    );
+    let snapshot: string;
     try {
-      recap = await fold({
-        llm: this.llm,
-        messages: input,
-        windowSize: cfg.windowSize,
+      snapshot = await compact({
+        messages: covered,
+        budgetTokens,
         signal: ctx.signal,
         prompt: SNAPSHOT_PROMPT,
-        modelId: cfg.modelId ?? ctx.config.runtimeConfig.model?.modelId,
+        modelId,
+        llm: this.llm,
       });
     } catch (err) {
+      if (ctx.signal.aborted) {
+        this.logger.debug(`compact aborted (run ${ctx.runId})`);
+        return;
+      }
       this.logger.warn(
-        `fold failed (run ${ctx.runId}): ${(err as Error)?.message ?? err}`,
+        `compact failed (run ${ctx.runId}): ${(err as Error)?.message ?? err}`,
       );
+      this.failedAtLen = ctx.log.length;
       return;
     }
-    if (!recap) {
+    if (!snapshot) {
       this.logger.warn(
-        `fold returned empty (run ${ctx.runId}), view unchanged`,
+        `compact returned empty (run ${ctx.runId}), view unchanged`,
       );
+      this.failedAtLen = ctx.log.length;
       return;
     }
 
-    const marker: LlmMessage = {
-      role: Role.USER,
-      content: `Observation: [earlier steps in this turn — summarized]\n${recap}`,
-    };
-    this.markers.push({
-      msg: marker,
-      index: list.length,
-      visibleFrom: regionEnd,
+    const content = buildSummaryContent({
+      asks: verbatimAsks(ctx.log, cut),
+      snapshot,
+      archivePath,
     });
-    this.pinnedCarry.push(...pinnedNew);
-    list.push(marker);
-
-    const view = await this.project(ctx);
-    this.logger.info(
-      `folded (run ${ctx.runId}): ${foldable.length} rows → snapshot, ${estTokens}→${view.tokens} tokens`,
+    events.push(
+      appendRow(
+        ctx.log,
+        {
+          type: 'compact',
+          payload: {
+            content,
+            cut,
+            ...(archivePath && { archivePath }),
+          },
+        },
+        ctx.runId,
+      ),
     );
-    yield {
-      type: 'hook',
-      hookId: 'run-fold',
-      summary: 'compacted turn history',
-      data: { usage: { used: view.tokens, total } },
-    };
-    yield { type: 'snapshot', content: recap };
+    this.pendingCompaction = { beforeTokens, scope };
+    this.logger.info(
+      `compacted (run ${ctx.runId}, ${scope}): cut at seq ${cut}, view was ≈${beforeTokens} tokens`,
+    );
   }
+
+  // 选切点:保留窗口(contextSize×KEEP_RATIO)内尽量多留完整轮次;
+  // 在途轮次自己就超窗时切在它内部——从末尾往回留到窗口为止。没有可折内容 → null。
+  private chooseCut(
+    ctx: AgentRunContext,
+    total: number,
+  ): { cut: number; scope: 'conversation' | 'turn' } | null {
+    const log = ctx.log;
+    const lastAnchor = log.findLastIndex(e => e.type === 'user_input');
+    // 在途轮次起点(没有提问行 → 整个日志视作一轮,如子 agent;在途轮次尚无产出时 head == length)
+    const head = lastAnchor + 1;
+
+    const keepTokens = total * KEEP_RATIO;
+    const sizes = log.map(e => {
+      const m = renderRow(e);
+      return m ? estimateTokens([m]) : 0;
+    });
+    const sizeOf = (from: number, to: number): number => {
+      let n = 0;
+      for (let i = from; i < to; i++) n += sizes[i]!;
+      return n;
+    };
+
+    if (sizeOf(head, log.length) > keepTokens) {
+      let acc = 0;
+      let i = log.length;
+      while (i - 1 >= head && acc + sizes[i - 1]! <= keepTokens) {
+        i--;
+        acc += sizes[i]!;
+      }
+      return { cut: log[Math.min(i, log.length - 1)]!.seq, scope: 'turn' };
+    }
+
+    const anchors: number[] = [];
+    for (let i = 0; i <= lastAnchor; i++) {
+      if (log[i]!.type === 'user_input') anchors.push(i);
+    }
+    let keep = anchors.length - 1; // 至少保留在途轮次
+    let acc = sizeOf(head, log.length);
+    while (
+      keep - 1 >= 0 &&
+      acc + sizeOf(anchors[keep - 1]!, anchors[keep]!) <= keepTokens
+    ) {
+      keep--;
+      acc += sizeOf(anchors[keep]!, anchors[keep + 1]!);
+    }
+    if (keep <= 0) return null;
+    const cut = log[anchors[keep]!]!.seq;
+    return cut > coveredBefore(log) ? { cut, scope: 'conversation' } : null;
+  }
+
+  /** 归档：被覆盖部分的原文写成文件（与写入时限流同一落盘通道），路径写进 summary 供 rg 回查。 */
+  private async archive(
+    ctx: AgentRunContext,
+    covered: LlmMessage[],
+  ): Promise<string | undefined> {
+    if (covered.length === 0) return undefined;
+    const text = covered.map(m => `[${m.role}]: ${m.content}`).join('\n\n');
+    try {
+      const ref = await this.cache.offload(ctx.workDir, text, 'compact');
+      return ref.$cached;
+    } catch (err) {
+      this.logger.warn(
+        `compact archive failed (run ${ctx.runId}): ${(err as Error)?.message ?? err}`,
+      );
+      return undefined;
+    }
+  }
+}
+
+/** 在途轮次起点（最后一个提问行之后）；没有提问行 → 0。 */
+function inFlightStart(log: ConversationEvent[]): number {
+  return log.findLastIndex(e => e.type === 'user_input') + 1;
 }

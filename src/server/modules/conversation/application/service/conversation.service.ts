@@ -4,20 +4,16 @@ import type { Job, JobPayload, JobTerminalStatus } from '@/shared/types/job';
 import type { StreamFrame } from '@/shared/types/events';
 import type {
   ActiveJobView,
-  ConversationConfig,
   ConversationServicePort,
   FinalizeTurnParams,
   StartTurnParams,
   StartTurnResult,
 } from '../../contracts';
 import {
-  convStages,
+  contextUsage,
   projectBubbles,
   type Bubble,
-  type StagePlan,
 } from '@/server/shared/context';
-import { computeContextUsage } from '../stages/usage-stage';
-import { CONTEXT_STAGES } from '../stages';
 import { signals } from '@/server/shared/signal';
 import { generateId } from '@/shared/utils';
 import { TraceContext } from '@/server/utils/trace-context';
@@ -37,8 +33,8 @@ import {
   TRANSACTION_PORT,
   type TransactionPort,
 } from '@/server/infrastructure/database/transaction.port';
-import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
-import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry/model-registry.port';
+import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry/model-registry.port';
 import {
   ConversationNotFoundError,
   DuplicateRunError,
@@ -88,8 +84,6 @@ export class ConversationService implements ConversationServicePort {
     private readonly chatService: ChatService,
     @Inject(TRANSACTION_PORT)
     private readonly tx: TransactionPort,
-    @Inject(CONTEXT_STAGES)
-    private readonly stagePlan: StagePlan,
     @Inject(MODEL_REGISTRY_PORT)
     private readonly modelRegistry: ModelRegistryPort,
   ) {}
@@ -227,7 +221,6 @@ export class ConversationService implements ConversationServicePort {
   async startTurn(params: StartTurnParams): Promise<StartTurnResult> {
     const { conversationId, userId, userMessage, clientRequestId } = params;
     await this.requireConversation(conversationId, userId);
-    await this.chatService.activate({ conversationId, userId });
 
     if (clientRequestId) {
       const existing = await this.jobRepo.findByClientRequest(
@@ -376,15 +369,7 @@ export class ConversationService implements ConversationServicePort {
     );
   }
 
-  // ─── 种子与维护 ───
-
-  /** turn-end 维护(会话折叠 + 用量帧)。作业终态事务之前调用——下一个作业装配种子时必能看到折叠结果。 */
-  runTurnEndMaintenance(
-    conversationId: string,
-    runtimeConfig: ConversationConfig,
-  ): Promise<StreamFrame[]> {
-    return this.runTurnEnd(conversationId, runtimeConfig);
-  }
+  // ─── 用量 ───
 
   async usageFrame(conversationId: string): Promise<StreamFrame | null> {
     const runtimeConfig =
@@ -393,7 +378,7 @@ export class ConversationService implements ConversationServicePort {
     const total = this.modelRegistry.resolveContextSize(runtimeConfig);
     if (!total) return null;
     const events = await this.eventRepo.findByConversationId(conversationId);
-    const { used } = computeContextUsage(events, total);
+    const { used } = contextUsage(events, total);
     return { type: 'conversation_usage', used, total };
   }
 
@@ -403,6 +388,10 @@ export class ConversationService implements ConversationServicePort {
 
   resolveWorkspace(conversationId: string): Promise<string> {
     return this.chatService.resolveConversationWorkspace(conversationId);
+  }
+
+  sessionContext(conversationId: string): Promise<string | null> {
+    return this.chatService.sessionContext(conversationId);
   }
 
   private newJob(
@@ -468,21 +457,6 @@ export class ConversationService implements ConversationServicePort {
         : []),
       this.turnEndedEvent(job, status, reason),
     ]);
-  }
-
-  private async runTurnEnd(
-    conversationId: string,
-    runtimeConfig: ConversationConfig,
-  ): Promise<StreamFrame[]> {
-    const events = await this.eventRepo.findByConversationId(conversationId);
-    const frames: StreamFrame[] = [];
-    for await (const frame of convStages(
-      { conversationId, events, runtimeConfig, stages: this.stagePlan },
-      'turn-end',
-    )) {
-      if (frame) frames.push(frame);
-    }
-    return frames;
   }
 }
 

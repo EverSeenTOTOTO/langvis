@@ -8,6 +8,9 @@ import type { LlmPort } from '@/server/shared/llm.port';
 import { Entity } from '@/server/shared/ddd';
 import type { Tool } from './tool.base';
 import { classifyError } from '@/server/modules/agent/domain/errors/error-code';
+import { PINNED_TOOLS } from '@/shared/constants';
+import { wrapUntrusted } from '@/shared/utils';
+import { cappedObservation, hintFromAction } from '../offload/offload-stub';
 
 /** ToolCall — 一次工具调用的完整业务流程（聚合内实体）。 */
 export class ToolCall extends Entity<string> {
@@ -32,6 +35,8 @@ export class ToolCall extends Entity<string> {
 
   #status: 'pending' | 'completed' | 'failed' = 'pending';
   #output?: unknown;
+  /** 模型可见的 observation 定稿（写入时限流后可能只是桩）；缺省由 output 原样推出。 */
+  #observation?: string;
   #error?: string;
   #completedAt?: number;
 
@@ -53,7 +58,7 @@ export class ToolCall extends Entity<string> {
   }
 
   async *execute(): AsyncGenerator<RunEvent, ToolRunResult, void> {
-    // 工具入参即 LLM 产出的 JSON原样直用；大输出经 TrimHook（age 驱动）桩化落盘，不自动解析回对象。
+    // 工具入参即 LLM 产出的 JSON 原样直用，不自动解析回对象。
     this.input = this.toolArgs;
 
     yield {
@@ -79,9 +84,9 @@ export class ToolCall extends Entity<string> {
       };
       const output = yield* this.tool.call(callCtx);
 
-      // #output 留全文：tool_result 事件/DB/前端/历史回放都看全文（事件真相）。
-      // 给 LLM 看的 messages 由 pre-LLM TrimHook 按 age 桩化（无损落盘 + hint 桩，可 rg/sed 回取）。
-      this.complete(output);
+      // 写入时限流：超限的产出全文落盘，回灌给模型的只剩桩——大内容从一开始就不进上下文。
+      // tool_result 事件仍带全文（前端展示的真相）。
+      this.complete(output, await this.observationFor(output));
       yield {
         type: 'tool_result',
         callId: this.id,
@@ -107,13 +112,30 @@ export class ToolCall extends Entity<string> {
     if (this.#status === 'failed') {
       return `Error executing tool "${this.toolName}": ${this.#error}`;
     }
+    return this.#observation ?? this.rawObservation();
+  }
+
+  /** 未超限时的 observation：原文；untrusted 工具包一层标签。 */
+  private rawObservation(): string {
     const raw =
       typeof this.#output === 'string'
         ? this.#output
         : JSON.stringify(this.#output);
-    return this.tool.config?.untrustedOutput
-      ? `<untrusted_content>\n${raw}\n</untrusted_content>`
-      : raw;
+    const untrusted = this.tool.config?.untrustedOutput === true;
+    return untrusted ? wrapUntrusted(raw) : raw;
+  }
+
+  /** 写入时限流：结果超过 context.toolOutputCap 即全文落盘，模型只看到头部预览 + 取用指引。 */
+  private async observationFor(output: unknown): Promise<string> {
+    const raw = typeof output === 'string' ? output : JSON.stringify(output);
+    const cap = this.ctx.config.runtimeConfig.context?.toolOutputCap;
+    const untrusted = this.tool.config?.untrustedOutput === true;
+    if (cap == null || raw.length <= cap || PINNED_TOOLS.has(this.toolName)) {
+      return this.rawObservation();
+    }
+    const hint = hintFromAction({ tool: this.toolName, input: this.input });
+    const ref = await this.ctx.cache.offload(this.ctx.workDir, raw, hint);
+    return cappedObservation(raw, ref, hint, untrusted);
   }
 
   get duration(): number {
@@ -124,9 +146,10 @@ export class ToolCall extends Entity<string> {
     return this.#status;
   }
 
-  private complete(output: unknown): void {
+  private complete(output: unknown, observation?: string): void {
     this.#status = 'completed';
     this.#output = output;
+    this.#observation = observation;
     this.#completedAt = Date.now();
   }
 

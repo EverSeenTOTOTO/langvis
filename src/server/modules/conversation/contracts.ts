@@ -94,12 +94,7 @@ export interface ConversationServicePort {
   /** 作业状态已由仓储收敛(看门狗回收租约)——只补事件日志。 */
   recordTerminal(job: Job, partial?: string): Promise<void>;
 
-  /** turn-end 维护(会话折叠 + 用量帧)。须在该会话下一个作业装配种子之前完成。 */
-  runTurnEndMaintenance(
-    conversationId: string,
-    runtimeConfig: ConversationConfig,
-  ): Promise<StreamFrame[]>;
-
+  /** 会话上下文用量帧(与模型视图同一把尺子)。 */
   usageFrame(conversationId: string): Promise<StreamFrame | null>;
 
   resolveRuntimeConfig(
@@ -107,6 +102,9 @@ export interface ConversationServicePort {
   ): Promise<ConversationConfig | null>;
 
   resolveWorkspace(conversationId: string): Promise<string>;
+
+  /** 会话环境(<session-context>,垫在视图末尾、不落库);会话不存在 → null。 */
+  sessionContext(conversationId: string): Promise<string | null>;
 }
 
 export type { JobRepositoryPort } from './domain/port/job.repository.port';

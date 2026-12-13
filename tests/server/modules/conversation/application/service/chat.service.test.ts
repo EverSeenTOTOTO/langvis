@@ -1,27 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ChatService } from '@/server/modules/conversation/application/service/chat.service';
-import type { ConversationEventRepositoryPort } from '@/server/modules/conversation/domain/port/conversation-event.repository.port';
 import type { ConversationRepositoryPort } from '@/server/modules/conversation/domain/port/conversation.repository.port';
 import type { WorkspaceService } from '@/server/infrastructure/workspace/workspace.service';
 import { ConversationNotFoundError } from '@/server/modules/conversation/domain/errors';
 
-// 会话基础事实:激活(context 事件)、工作目录、归属校验、配置解析。turn/作业编排在 ConversationService。
+// 会话基础事实:会话环境(视图末尾)、工作目录、归属校验、配置解析。turn/作业编排在 ConversationService。
 
-function setup(opts: { events?: unknown[]; conversation?: unknown } = {}) {
-  const eventRepo = {
-    append: vi.fn(async (_cid: string, rows: Array<Record<string, unknown>>) =>
-      rows.map((r, i) => ({
-        ...r,
-        id: `evt_${i}`,
-        conversationId: _cid,
-        seq: i + 1,
-        at: new Date(0),
-      })),
-    ),
-    findByConversationId: vi.fn().mockResolvedValue(opts.events ?? []),
-    statsForConversations: vi.fn().mockResolvedValue(new Map()),
-  } as unknown as ConversationEventRepositoryPort &
-    Record<string, ReturnType<typeof vi.fn>>;
+function setup(opts: { conversation?: unknown } = {}) {
   const convRepo = {
     findById: vi.fn().mockResolvedValue(opts.conversation ?? null),
   } as unknown as ConversationRepositoryPort &
@@ -33,37 +18,36 @@ function setup(opts: { events?: unknown[]; conversation?: unknown } = {}) {
       .mockResolvedValue("Today's date: Friday, October 2, 2026"),
     readFile: vi.fn().mockResolvedValue(null),
   } as unknown as WorkspaceService;
-  const service = new ChatService(eventRepo, convRepo, workspace);
-  return { service, eventRepo, convRepo, workspace };
+  const service = new ChatService(convRepo, workspace);
+  return { service, convRepo, workspace };
 }
 
 describe('ChatService（会话基础事实）', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('activate:首激活写 context 事件(含 userId 与环境快照)', async () => {
-    const { service, eventRepo } = setup({ events: [] });
-    await service.activate({ conversationId: 'conv_1', userId: 'user_1' });
+  it('sessionContext:每次现算,环境快照原样包进标签(不带用户 id)', async () => {
+    const { service, workspace } = setup({
+      conversation: {
+        id: 'conv_1',
+        userId: 'user_1',
+        workspacePath: '/tmp/ws',
+      },
+    });
 
-    expect(eventRepo.append).toHaveBeenCalledWith('conv_1', [
-      expect.objectContaining({
-        type: 'context',
-        payload: expect.objectContaining({
-          content: expect.stringContaining('<session-context>'),
-        }),
-      }),
-    ]);
-    const content = (eventRepo.append as any).mock.calls[0][1][0].payload
-      .content as string;
-    expect(content).toContain('User ID: user_1');
-    expect(content).toContain("Today's date");
+    const first = await service.sessionContext('conv_1');
+    const second = await service.sessionContext('conv_1');
+
+    expect(first).toBe(
+      "<session-context>\nToday's date: Friday, October 2, 2026\n</session-context>",
+    );
+    expect(second).toBe(first); // 同一环境快照下确定性输出
+    expect(workspace.environmentSnapshot).toHaveBeenCalledTimes(2);
   });
 
-  it('activate:已有 context 事件 → 幂等跳过', async () => {
-    const { service, eventRepo } = setup({
-      events: [{ id: 'e1', type: 'context' }],
-    });
-    await service.activate({ conversationId: 'conv_1', userId: 'user_1' });
-    expect(eventRepo.append).not.toHaveBeenCalled();
+  it('sessionContext:会话不存在 → null', async () => {
+    const { service, workspace } = setup({ conversation: null });
+    expect(await service.sessionContext('conv_x')).toBeNull();
+    expect(workspace.environmentSnapshot).not.toHaveBeenCalled();
   });
 
   it('requireConversation:归属校验,不存在 → NotFound(不泄露存在性)', async () => {

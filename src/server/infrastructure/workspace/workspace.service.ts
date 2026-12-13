@@ -5,7 +5,7 @@ import os from 'os';
 import path from 'path';
 import { resolveSafePath } from '@/server/utils/pathSafety';
 import { formatToday, generateId } from '@/shared/utils';
-import { renderDirectoryTree } from './directory-tree';
+import { renderRootListing } from './root-listing';
 
 const execFileAsync = promisify(execFile);
 
@@ -16,18 +16,18 @@ export class WorkspaceService {
     this.rootDir = path.join('/tmp', 'langvis-workspace');
   }
 
-  /** 会话环境快照（session-context 注入）：日期/平台/git 概要/目录树，逐段降级不抛。 */
+  /** 会话环境（视图末尾的常驻块）：日期/平台/工作区/git 概要/根目录一览，逐段降级不抛。 */
   async environmentSnapshot(workDir: string): Promise<string> {
-    const [git, tree] = await Promise.all([
+    const [git, root] = await Promise.all([
       this.gitSummary(workDir),
-      renderDirectoryTree(workDir),
+      renderRootListing(workDir),
     ]);
     return [
       `Today's date: ${formatToday()}`,
       `Platform: ${process.platform} ${os.release()}`,
       `Workspace Directory: ${workDir}`,
       git,
-      tree,
+      root,
     ].join('\n');
   }
 

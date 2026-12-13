@@ -27,7 +27,7 @@ async function collect(
   return { events, ret };
 }
 
-/** 每次 apply = 一个 tick；hook 直读 loop 挂的 ctx.pendingActions，guard 仅 stuckThreshold 生效。 */
+/** 每次 review = 一个 tick；hook 直读 loop 挂的 ctx.pendingActions，guard 仅 stuckThreshold 生效。 */
 function ctxWith(
   action: ParsedAction | undefined,
   stuckThreshold: number,
@@ -45,7 +45,7 @@ function ctxWith(
   });
   return {
     runId: 'run_test',
-    messages: [],
+    log: [],
     config,
     pendingActions: action ? [action] : undefined,
   } as unknown as AgentRunContext;
@@ -63,7 +63,7 @@ describe('StuckHook（卡死兜底，阈值取自 guard.stuckThreshold）', () =
   it('每 tick 新动作 → 永不触发（next、无事件）', async () => {
     const hook = new StuckHook();
     for (const a of [act('a'), act('b'), act('c')]) {
-      const { events, ret } = await collect(hook.apply(ctxWith(a, 3)));
+      const { events, ret } = await collect(hook.review(ctxWith(a, 3)));
       expect(ret).toBeUndefined();
       expect(events).toHaveLength(0);
     }
@@ -71,7 +71,7 @@ describe('StuckHook（卡死兜底，阈值取自 guard.stuckThreshold）', () =
 
   it('response_user 终态 → 放行（next、无事件、不计入 streak）', async () => {
     const { events, ret } = await collect(
-      new StuckHook().apply(
+      new StuckHook().review(
         ctxWith(act(ToolIds.RESPONSE_USER, { message: 'done' }), 3),
       ),
     );
@@ -79,35 +79,38 @@ describe('StuckHook（卡死兜底，阈值取自 guard.stuckThreshold）', () =
     expect(events).toHaveLength(0);
   });
 
-  it('连续重复到阈值 → hook 事件 + text_chunk + break', async () => {
+  it('连续重复到阈值 → text_chunk(说明卡死) + break', async () => {
     const hook = new StuckHook();
     const action = act('query', { id: 1 });
     // threshold=3：tick1 新(streak0) → tick2 streak1 → tick3 streak2 → tick4 streak3 触发
     for (let i = 0; i < 3; i++) {
-      const { events, ret } = await collect(hook.apply(ctxWith(action, 3)));
+      const { events, ret } = await collect(hook.review(ctxWith(action, 3)));
       expect(ret).toBeUndefined();
       expect(events).toHaveLength(0);
     }
-    const { events, ret } = await collect(hook.apply(ctxWith(action, 3)));
+    const { events, ret } = await collect(hook.review(ctxWith(action, 3)));
     expect(ret).toBeInstanceOf(StopLoop);
     expect(events).toHaveLength(2);
-    expect(events[0]).toMatchObject({ type: 'hook', hookId: 'stuck' });
-    expect(events[1]).toMatchObject({ type: 'text_chunk' });
+    expect(events[0]).toMatchObject({
+      type: 'text_chunk',
+      content: expect.stringContaining('stuck'),
+    });
+    expect(events[1]).toMatchObject({ type: 'round' });
   });
 
   it('重复中出现新动作 → streak 清零', async () => {
     const hook = new StuckHook();
-    await collect(hook.apply(ctxWith(act('a'), 3))); // 新 → streak0
-    await collect(hook.apply(ctxWith(act('a'), 3))); // streak1
-    await collect(hook.apply(ctxWith(act('b'), 3))); // 新 → streak0
-    const { events, ret } = await collect(hook.apply(ctxWith(act('b'), 3))); // streak1 → next
+    await collect(hook.review(ctxWith(act('a'), 3))); // 新 → streak0
+    await collect(hook.review(ctxWith(act('a'), 3))); // streak1
+    await collect(hook.review(ctxWith(act('b'), 3))); // 新 → streak0
+    const { events, ret } = await collect(hook.review(ctxWith(act('b'), 3))); // streak1 → next
     expect(ret).toBeUndefined();
     expect(events).toHaveLength(0);
   });
 
   it('pendingAction 缺省（loop 未解析/非常规路径）→ 放行 next、不增 streak', async () => {
     const { events, ret } = await collect(
-      new StuckHook().apply(ctxWith(undefined, 2)),
+      new StuckHook().review(ctxWith(undefined, 2)),
     );
     expect(ret).toBeUndefined();
     expect(events).toHaveLength(0);

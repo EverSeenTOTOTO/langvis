@@ -118,10 +118,11 @@ const session = async (cookie: string, conversationId: string) =>
       .set('cookie', cookie)
   ).body as { job: { jobId: string; status: string } | null };
 
+// 一个作业几十次库往返;远程库单次 100–300ms,预算按慢链路给。
 async function waitJobDone(
   cookie: string,
   conversationId: string,
-  timeoutMs = 15_000,
+  timeoutMs = 60_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -352,10 +353,9 @@ describe('作业脊柱 —— 全链路', () => {
       shouldStop: frames => frames.filter(f => f.type === 'queued').length >= 2,
     });
     await attached.promise;
-    const [b, c] = await Promise.all([
-      start(cookie, conversationId, 'q2'),
-      start(cookie, conversationId, 'q3'),
-    ]);
+    // 依次发出:队列保证的是入队序,并发 HTTP 请求的到达序不在系统承诺内
+    const b = await start(cookie, conversationId, 'q2');
+    const c = await start(cookie, conversationId, 'q3');
     const queued = await listening;
     expect(
       queued.frames.filter(f => f.type === 'queued').map(f => f.content),

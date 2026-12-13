@@ -52,7 +52,7 @@ interface SetupOpts {
   heartbeatOk?: boolean;
 }
 
-// 运行器契约:完整轮次先落库再进流;终态 = 维护 → 单事务 → 流尾追加终态 → TTL → 广播。
+// 运行器契约:完整轮次先落库再进流;终态 = 单事务 → 用量帧 → 流尾追加终态 → TTL → 广播。
 function setup(opts: SetupOpts = {}) {
   const calls: string[] = [];
   const launches: LaunchParams[] = [];
@@ -91,14 +91,18 @@ function setup(opts: SetupOpts = {}) {
       return {};
     }),
     resolveWorkspace: vi.fn(async () => '/tmp/w'),
-    runTurnEndMaintenance: vi.fn(async () => {
-      calls.push('maintenance');
-      return [];
+    sessionContext: vi.fn(async () => {
+      calls.push('session');
+      return '<session-context>u1</session-context>';
     }),
     finalizeTurn: vi.fn(async (p: unknown) => {
       calls.push('finalize');
       finalizes.push(p);
       return opts.finalizeOk ?? true;
+    }),
+    usageFrame: vi.fn(async () => {
+      calls.push('usage');
+      return { type: 'conversation_usage', used: 3, total: 128_000 };
     }),
     recordTerminal: vi.fn(async () => {
       calls.push('recordTerminal');
@@ -111,7 +115,6 @@ function setup(opts: SetupOpts = {}) {
     getSystemPrompt: async () => 'SYS',
     buildToolSet: () => ({}),
   } as unknown as AgentPromptPort;
-  const registry = { resolveContextSize: () => 128_000 } as never;
   const runner = new JobRunner(
     engine as unknown as AgentEnginePort,
     stream,
@@ -120,7 +123,6 @@ function setup(opts: SetupOpts = {}) {
     eventRepo,
     jobRepo,
     prompt,
-    registry,
     'inst_test',
   );
   return {
@@ -150,10 +152,17 @@ async function runner_of(job: Job) {
 }
 
 describe('JobRunner —— 事件分流与终态收尾', () => {
-  it('完成:轮次先落库(带 responseId)再进流;流以 final 收尾;维护先于终态事务;广播 job_ended 并设 TTL', async () => {
+  it('完成:轮次先落库(带 responseId)再进流;流以 final 收尾;终态事务后发用量帧;广播 job_ended 并设 TTL', async () => {
     const s = setup({
       events: [
         ev({ type: 'start' }),
+        ev({
+          type: 'upstream_retry',
+          attempt: 1,
+          max: 3,
+          code: 'server',
+          delayMs: 1000,
+        }),
         ev({ type: 'text_chunk', content: 'Hel' }),
         ev({ type: 'round', content: FINAL, responseId: 'chatcmpl_1' }),
         ev({ type: 'final' }),
@@ -170,17 +179,22 @@ describe('JobRunner —— 事件分流与终态收尾', () => {
       payload: { content: FINAL, responseId: 'chatcmpl_1' },
     });
 
-    // 流:text_chunk 在、round 不在、终态在最后
+    // 流:透明重试信号与 text_chunk 在、round 不在、终态在最后
     const entries = await s.stream.read('job_1');
     expect(entries.map(e => e.event.type)).toEqual([
       'start',
+      'upstream_retry',
       'text_chunk',
       'final',
     ]);
     expect(entries.at(-1)!.event.runId).toBe('job_1');
 
-    // 顺序:维护 → 终态事务
-    expect(s.calls).toEqual(['config', 'maintenance', 'finalize']);
+    // 顺序:配置 → 会话环境 → 终态事务 → 用量帧(状态条不必等重连才更新)
+    expect(s.calls).toEqual(['config', 'session', 'finalize', 'usage']);
+    expect(s.notices).toContainEqual({
+      kind: 'frame',
+      frame: { type: 'conversation_usage', used: 3, total: 128_000 },
+    });
     expect(s.finalizes[0]).toMatchObject({
       status: 'completed',
       job: { id: 'job_1' },
@@ -188,21 +202,53 @@ describe('JobRunner —— 事件分流与终态收尾', () => {
     expect((s.finalizes[0] as { partial?: string }).partial).toBeUndefined();
 
     expect(s.expire).toHaveBeenCalledWith('job_1', 24 * 60 * 60);
-    expect(s.notices).toEqual([
-      {
-        kind: 'job_ended',
-        jobId: 'job_1',
-        turnId: 'evt_turn',
-        status: 'completed',
-      },
-    ]);
-    // 种子装配参数
+    expect(s.notices.at(-1)).toEqual({
+      kind: 'job_ended',
+      jobId: 'job_1',
+      turnId: 'evt_turn',
+      status: 'completed',
+    });
+    // 引擎只拿 system 前缀 + 原始日志;会话环境另走视图末尾(视图与压缩都在引擎里发生)
     expect(s.launches[0]).toMatchObject({
       runId: 'job_1',
       workDir: '/tmp/w',
-      seedBase: 2,
       interactive: true,
     });
+    expect(s.launches[0]!.prefix).toEqual([{ role: 'system', content: 'SYS' }]);
+    expect(s.launches[0]!.environment).toBe(
+      '<session-context>u1</session-context>',
+    );
+    expect(s.launches[0]!.events).toEqual([]);
+  });
+
+  it('summary 行是落库工件:照常写进事件日志,不进流', async () => {
+    const s = setup({
+      events: [
+        ev({
+          type: 'compact',
+          content: 'SUMMARY',
+          cut: 7,
+          archivePath: '.langvis/offload/a',
+        }),
+        ev({ type: 'text_chunk', content: 'ok' }),
+        ev({ type: 'round', content: FINAL }),
+        ev({ type: 'final' }),
+      ],
+    });
+    bind(s.runner);
+    await run();
+
+    expect(s.appended[0]!.rows[0]).toEqual({
+      type: 'compact',
+      runId: 'job_1',
+      payload: {
+        content: 'SUMMARY',
+        cut: 7,
+        archivePath: '.langvis/offload/a',
+      },
+    });
+    const entries = await s.stream.read('job_1');
+    expect(entries.map(e => e.event.type)).toEqual(['text_chunk', 'final']);
   });
 
   it('确定性失败:半截文本随终态事务落库,errorCode 透传,流以 error 收尾', async () => {
@@ -222,7 +268,10 @@ describe('JobRunner —— 事件分流与终态收尾', () => {
       partial: 'half ans',
     });
     expect((await s.stream.read('job_1')).at(-1)!.event.type).toBe('error');
-    expect(s.notices[0]).toMatchObject({ kind: 'job_ended', status: 'failed' });
+    expect(s.notices.at(-1)).toMatchObject({
+      kind: 'job_ended',
+      status: 'failed',
+    });
   });
 
   it('上游基础设施错误(断流/超时/限流)→ interrupted,保留半截(可重试)', async () => {
@@ -313,7 +362,6 @@ describe('JobRunner —— 事件分流与终态收尾', () => {
       } as never,
       { heartbeat: vi.fn().mockResolvedValue(false) } as never,
       { getSystemPrompt: async () => 'SYS', buildToolSet: () => ({}) } as never,
-      { resolveContextSize: () => 128_000 } as never,
       'inst_test',
     );
     runner2.heartbeatMs = 2;

@@ -4,10 +4,7 @@ import { ToolIds } from '@/shared/constants';
 import type { ToolConfig } from '@/shared/types';
 import { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import type { ToolCallContext } from '@/server/modules/agent/domain/port/tool-call-context.port';
-import type {
-  SpeechToTextInput,
-  SpeechToTextOutput,
-} from '@/server/shared/llm.types';
+import type { SpeechToTextInput, SpeechToTextOutput } from '@/shared/types/llm';
 
 // 向后兼容：历史代码自本工具导入这两个类型，re-export 内核定义。
 export type { SpeechToTextInput, SpeechToTextOutput };
