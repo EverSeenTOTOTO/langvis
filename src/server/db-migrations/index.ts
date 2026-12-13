@@ -3,6 +3,9 @@ import { RestoreAuthUniqueIndexes1788134400002 } from './1788134400002-RestoreAu
 import { MessageSeq1788134400003 } from './1788134400003-MessageSeq';
 import { ConversationEvents1788134400004 } from './1788134400004-ConversationEvents';
 import { DropLegacyTables1788134400005 } from './1788134400005-DropLegacyTables';
+import { Jobs1788134400006 } from './1788134400006-Jobs';
+import { JobsFlip1788134400007 } from './1788134400007-JobsFlip';
+import { JobsQueue1788134400008 } from './1788134400008-JobsQueue';
 
 // app 迁移链——auth 4 条由 better-auth submodule 提供，在 datasource-options 里
 // 拼在 authMigrations 之后。新增迁移 append 进此数组（时间戳递增）。
@@ -12,4 +15,7 @@ export const appMigrations = [
   MessageSeq1788134400003,
   ConversationEvents1788134400004,
   DropLegacyTables1788134400005,
+  Jobs1788134400006,
+  JobsFlip1788134400007,
+  JobsQueue1788134400008,
 ];

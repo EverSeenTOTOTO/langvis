@@ -1,6 +1,5 @@
 import { Module, NestModule, MiddlewareConsumer } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { CqrsModule } from '@nestjs/cqrs';
 import { InfraModule } from './infrastructure/infra.module';
 import { UserModule } from './modules/user/user.module';
 import { SettingsModule } from './modules/settings/settings.module';
@@ -9,6 +8,7 @@ import { EmailModule } from './modules/email/email.module';
 import { FileModule } from './modules/file/file.module';
 import { ConversationModule } from './modules/conversation/conversation.module';
 import { AgentModule } from './modules/agent/agent.module';
+import { JobModule } from './modules/job/job.module';
 import { RequestIdMiddleware } from './middleware/requestId';
 
 // Nest 根模块。InfraModule 排首位：其 providers 先 init、最后 destroy（DB 池最后关）。
@@ -16,7 +16,6 @@ import { RequestIdMiddleware } from './middleware/requestId';
   imports: [
     ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }),
     InfraModule,
-    CqrsModule.forRoot(),
     UserModule,
     SettingsModule,
     DocumentModule,
@@ -24,6 +23,7 @@ import { RequestIdMiddleware } from './middleware/requestId';
     FileModule,
     ConversationModule,
     AgentModule,
+    JobModule,
   ],
 })
 export class AppModule implements NestModule {

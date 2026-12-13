@@ -85,9 +85,10 @@ export async function* convStages(
 function isStreamFrame(ev: RunEvent | StreamFrame): ev is StreamFrame {
   return [
     'connected',
-    'session_replaced',
+    'job',
     'run_events',
-    'run_view',
+    'resync',
+    'idle_close',
     'queued',
     'conversation_usage',
     'loop_usage',

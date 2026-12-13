@@ -21,7 +21,7 @@ export interface LlmPort {
     modelId: string | undefined,
     data: Partial<ChatCompletionCreateParams>,
     signal: AbortSignal,
-  ): AsyncGenerator<LlmStreamChunk, string, void>;
+  ): AsyncGenerator<LlmStreamChunk, LlmChatResult, void>;
 
   chatContent(
     modelId: string | undefined,
@@ -46,4 +46,10 @@ export interface LlmPort {
     params: SpeechToTextInput,
     signal: AbortSignal,
   ): Promise<SpeechToTextOutput>;
+}
+
+/** chat() 的完成值:完整内容 + 上游响应 id(attempt 至多派发一次的对账凭据,个别供应商不回)。 */
+export interface LlmChatResult {
+  content: string;
+  responseId?: string;
 }

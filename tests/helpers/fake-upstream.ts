@@ -1,0 +1,167 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+// OpenAI 兼容的假上游:按脚本逐轮出流,支持保持、断流、半截 JSON、挂死等故障注入。
+// 供 e2e/多实例测试把服务端指过来(LANGVIS_PROVIDERS_CONFIG)。
+
+export interface FakeTurn {
+  /** 流式正文分片;缺省 = 一段可直接完成的 response_user 信封。 */
+  chunks?: string[];
+  /** 首片前的等待(给客户端留出挂流/断连/取消的窗口)。 */
+  holdMs?: number;
+  /** 分片间隔。 */
+  gapMs?: number;
+  /** 发完若干净片、等它送达后直接断开连接(上游断流)。 */
+  cutAfter?: number;
+  /** 发完若干净片、等它送达后写半截 JSON 再断开(7.9)。 */
+  cutMidJsonAfter?: number;
+}
+
+export const DONE_ENVELOPE = [
+  '<tool_call>\n  <tool>response_user</tool>\n  <input>\n    <message>ok</message>\n  </input>\n</tool_call>',
+];
+
+/** 写片后到断开之间的停顿:让这一片真正送达客户端(紧挨着断开会被内核 reset,客户端一片也收不到)。 */
+const CUT_SETTLE_MS = 50;
+
+const chunk = (content: string, finish: string | null = null) =>
+  `data: ${JSON.stringify({
+    id: 'chatcmpl_fake',
+    object: 'chat.completion.chunk',
+    created: 1,
+    model: 'fake-chat',
+    choices: [
+      { index: 0, delta: content ? { content } : {}, finish_reason: finish },
+    ],
+  })}\n\n`;
+
+const STALL = { stall: true } as const;
+type ServedTurn = FakeTurn & { stall?: boolean };
+
+export class FakeUpstream {
+  readonly turns: FakeTurn[] = [];
+  readonly requests: Array<{
+    model: string;
+    messages: Array<{ role: string; content: string }>;
+  }> = [];
+  private server: http.Server | undefined;
+  private port = 0;
+  /** 挂死模式:每个请求都不出片(靠客户端超时)。不消耗 turns——重试的请求同样挂住。 */
+  stall = false;
+  /** 在途等待(hold/gap):stop 时清掉,免得长等待拖住测试进程退出。 */
+  private readonly timers = new Set<ReturnType<typeof setTimeout>>();
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise(resolve => {
+      const timer = setTimeout(() => {
+        this.timers.delete(timer);
+        resolve();
+      }, ms);
+      this.timers.add(timer);
+    });
+  }
+
+  async start(): Promise<void> {
+    this.server = http.createServer((req, res) => {
+      void this.handle(req, res);
+    });
+    await new Promise<void>(resolve =>
+      this.server!.listen(0, '127.0.0.1', resolve),
+    );
+    this.port = (this.server.address() as AddressInfo).port;
+  }
+
+  async stop(): Promise<void> {
+    for (const timer of this.timers) clearTimeout(timer);
+    this.timers.clear();
+    this.server?.closeAllConnections();
+    await new Promise<void>(resolve => this.server?.close(() => resolve()));
+  }
+
+  get baseUrl(): string {
+    return `http://127.0.0.1:${this.port}/v1`;
+  }
+
+  /** 指向本假上游的 providers.json,写到临时文件供 LANGVIS_PROVIDERS_CONFIG 使用。 */
+  providersConfig(): unknown {
+    return [
+      {
+        id: 'fake',
+        name: 'fake',
+        baseUrl: this.baseUrl,
+        apiKey: 'test',
+        models: [
+          {
+            id: 'chat',
+            name: 'Fake Chat',
+            type: 'chat',
+            contextSize: 128000,
+            primary: true,
+          },
+        ],
+      },
+    ];
+  }
+
+  private async handle(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+  ): Promise<void> {
+    if (req.method !== 'POST' || !req.url?.endsWith('/chat/completions')) {
+      res.writeHead(404).end();
+      return;
+    }
+    const body = await readJson(req);
+    this.requests.push({
+      model: String(body.model ?? ''),
+      messages: (body.messages ?? []) as never,
+    });
+    const turn: ServedTurn = this.stall ? STALL : (this.turns.shift() ?? {});
+
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+    });
+
+    const gone = () => res.destroyed || res.socket?.destroyed === true;
+    try {
+      if (turn.stall) return; // 挂死:不出片,等客户端超时
+      if (turn.holdMs) await this.sleep(turn.holdMs);
+      if (gone()) return;
+      const chunks = turn.chunks ?? DONE_ENVELOPE;
+      for (let i = 0; i < chunks.length; i++) {
+        if (i > 0 && turn.gapMs) await this.sleep(turn.gapMs);
+        if (gone()) return;
+        res.write(chunk(chunks[i]!));
+        if (turn.cutAfter === i + 1 || turn.cutMidJsonAfter === i + 1) {
+          await this.sleep(CUT_SETTLE_MS);
+          if (turn.cutMidJsonAfter === i + 1) {
+            res.write('data: {"id":"chatcmpl_fake","choices":[{"delta":{"con');
+          }
+          res.socket?.destroy();
+          return;
+        }
+      }
+      res.write(chunk('', 'stop'));
+      res.write('data: [DONE]\n\n');
+      res.end();
+    } catch {
+      res.destroy();
+    }
+  }
+}
+
+function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise(resolve => {
+    let raw = '';
+    req.on('data', d => (raw += d.toString()));
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(raw) as Record<string, unknown>);
+      } catch {
+        resolve({});
+      }
+    });
+  });
+}

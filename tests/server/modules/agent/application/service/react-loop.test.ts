@@ -17,7 +17,11 @@ import { ToolSet } from '@/server/modules/agent/domain/model/tool-set.vo';
 import { ToolNotFoundError } from '@/server/modules/agent/domain/errors';
 import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
 import { ToolIds } from '@/shared/constants';
-import type { LlmPort, LlmStreamChunk } from '@/server/shared/llm.port';
+import type {
+  LlmChatResult,
+  LlmPort,
+  LlmStreamChunk,
+} from '@/server/shared/llm.port';
 import type {
   AgentRunContext,
   ToolExecutor,
@@ -168,7 +172,7 @@ function scriptedLlm(responses: Array<string | LlmStreamChunk[]>): ScriptedLlm {
     (
       _modelId: unknown,
       data: { messages?: LlmMessage[] },
-    ): AsyncGenerator<LlmStreamChunk, string, void> => {
+    ): AsyncGenerator<LlmStreamChunk, LlmChatResult, void> => {
       calls.push({ messages: data.messages ?? [] });
       if (i >= responses.length) throw new Error('script exhausted');
       const body = responses[i++] ?? '';
@@ -179,7 +183,7 @@ function scriptedLlm(responses: Array<string | LlmStreamChunk[]>): ScriptedLlm {
           yield c;
           if (typeof c === 'string') content += c;
         }
-        return content;
+        return { content, responseId: 'chatcmpl_test' };
       })();
     },
   );
@@ -622,6 +626,14 @@ describe('runReactLoop', () => {
         .filter(e => e.type === 'round')
         .map(e => (e as { content: string }).content);
       expect(roundContents).toEqual([t1, final]);
+      // round 携带上游 responseId(attempt 至多派发一次的对账凭据)
+      const rounds = events.filter(e => e.type === 'round') as Array<{
+        responseId?: string;
+      }>;
+      expect(rounds.map(r => r.responseId)).toEqual([
+        'chatcmpl_test',
+        'chatcmpl_test',
+      ]);
 
       const obsContents = events
         .filter(e => e.type === 'observation')

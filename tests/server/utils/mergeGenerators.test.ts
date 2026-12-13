@@ -29,10 +29,23 @@ async function drain<T, R>(
 
 describe('mergeGenerators —— 并发汇流内核', () => {
   it('跨流按到达交错、单流保序；结局按入参序经 yield* 返回值透出', async () => {
-    const merged = mergeGenerators([
-      gen(['a1', 'a2'], 'A', { delay: 5 }),
-      gen(['b1', 'b2'], 'B', { delay: 1 }),
-    ]);
+    // 用显式闸门固定到达序(B 全部产出后才放行 A),不依赖计时——负载下不抖。
+    let releaseA!: () => void;
+    const gateA = new Promise<void>(resolve => (releaseA = resolve));
+    const streamA = (async function* () {
+      await gateA;
+      yield 'a1';
+      yield 'a2';
+      return 'A';
+    })();
+    const streamB = (async function* () {
+      yield 'b1';
+      yield 'b2';
+      releaseA();
+      return 'B';
+    })();
+
+    const merged = mergeGenerators([streamA, streamB]);
 
     const { items, ret } = await drain(merged);
 

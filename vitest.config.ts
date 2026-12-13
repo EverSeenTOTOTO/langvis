@@ -28,11 +28,12 @@ export default defineConfig({
     coverage: {
       include: ['src/**'],
     },
-    // tests/client: dead React app, compiles JSX as React via swc.
-    // tests/e2e: boots real server + DB — run via `make test-e2e` only.
+    // tests/client: dead React app, compiles JSX as React via swc. tests/e2e(真 server+DB)与
+    // tests/multi(子进程多实例)各自独立入口——make test-e2e / make test-multi。
     exclude: [
       'tests/client/**',
       'tests/e2e/**',
+      'tests/multi/**',
       '**/node_modules/**',
       '**/dist/**',
     ],

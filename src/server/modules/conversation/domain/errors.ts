@@ -16,14 +16,6 @@ export class MessageNotFoundError extends ExceptionBase {
   }
 }
 
-export class NoActiveRunError extends ExceptionBase {
-  readonly code = 'NO_ACTIVE_RUN';
-  readonly statusCode = 404;
-  constructor(messageId: string) {
-    super(`No active run for message ${messageId}`);
-  }
-}
-
 export class DuplicateRunError extends ExceptionBase {
   readonly code = 'DUPLICATE_RUN';
   readonly statusCode = 409;
@@ -32,10 +24,20 @@ export class DuplicateRunError extends ExceptionBase {
   }
 }
 
-export class SessionNotFoundError extends ExceptionBase {
-  readonly code = 'SESSION_NOT_FOUND';
-  readonly statusCode = 404;
+export class TurnNotRetryableError extends ExceptionBase {
+  readonly code = 'TURN_NOT_RETRYABLE';
+  readonly statusCode = 409;
+  constructor(messageId: string) {
+    super(
+      `Message ${messageId} is not the latest turn — only the latest turn can be retried`,
+    );
+  }
+}
+
+export class RunInFlightError extends ExceptionBase {
+  readonly code = 'RUN_IN_FLIGHT';
+  readonly statusCode = 409;
   constructor(conversationId: string) {
-    super(`No active session for conversation ${conversationId}`);
+    super(`Run in flight for conversation ${conversationId}`);
   }
 }

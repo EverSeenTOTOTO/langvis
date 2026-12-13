@@ -16,14 +16,24 @@ import { LLM_PORT } from './llm/llm.tokens';
 import { AUTH_PORT } from '../modules/user/user.di-tokens';
 import { HttpExceptionFilter } from '../filters/http-exception.filter';
 import { AuthGuard } from '../guards/auth.guard';
+import { RedisService } from './redis/redis.service';
+import { REDIS_PORT } from './redis/redis.port';
+import { HealthController } from './health.controller';
+import { HealthService } from './health.service';
+import { HEALTH_PORT } from './health.port';
 
 // 基础设施模块（全局）：跨 BC 端口绑定 + 全局 filter/guard;声明序即 onModuleInit 序(DB 最先,关停池最后)。
 // 对外只导出 port token——具体类不出模块,上层一律经 port 消费。
 @Global()
 @Module({
+  controllers: [HealthController],
   providers: [
     DatabaseService,
     { provide: TRANSACTION_PORT, useExisting: DatabaseService },
+    RedisService,
+    { provide: REDIS_PORT, useExisting: RedisService },
+    HealthService,
+    { provide: HEALTH_PORT, useExisting: HealthService },
     VectorIndexInitializer,
     AuthService,
     { provide: AUTH_PORT, useExisting: AuthService },
@@ -42,6 +52,8 @@ import { AuthGuard } from '../guards/auth.guard';
   exports: [
     DatabaseService,
     TRANSACTION_PORT,
+    REDIS_PORT,
+    HEALTH_PORT,
     AUTH_PORT,
     LLM_PORT,
     MODEL_REGISTRY_PORT,

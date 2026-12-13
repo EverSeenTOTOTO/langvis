@@ -19,7 +19,7 @@ A personal AI agent platform — streaming conversation, tool use, document inte
 ### Under the hood
 
 - **Event-sourced agent runs**: execution and read-side projection are cleanly separated, so the live stream, persistence, and resume all read from the same event log.
-- **CQRS layering**: handlers orchestrate one use case each; invariants live on aggregates, validation at the DTO boundary.
+- **Durable generation jobs**: a turn's generation is a persistent job decoupled from the connection — resumable streams with cursors, lease-based watchdog recovery, and cross-instance cancel/retry.
 - **Provider-agnostic LLM/cache ports**: swap models or cache backends without touching the agent core.
 - **Lifecycle-aware cancellation**: a single abort signal propagates from the UI, a client disconnect, or a timeout down to every tool, with stack unwinding at each yield point.
 

@@ -43,9 +43,6 @@ export class ConversationEventEntity implements ConversationEvent {
   @Column({ type: 'varchar', length: 16, nullable: true })
   runId!: string | null;
 
-  @Column({ type: 'varchar', length: 16, nullable: true })
-  parentRunId!: string | null;
-
   @Column({ type: 'jsonb' })
   payload!: ConversationEventPayload;
 

@@ -1,10 +1,10 @@
 import { ModuleRef } from '@nestjs/core';
-import { EventBus } from '@nestjs/cqrs';
 import { AgentRun } from '@/server/modules/agent/domain/model/agent-run.entity';
 import { ToolCall } from '@/server/modules/agent/domain/model/tool-call.entity';
 import type { Hook } from '@/server/modules/agent/domain/model/hook';
 import type {
   AgentRunContext,
+  LaunchParams,
   ToolExecutor,
   ToolRunResult,
 } from '@/server/modules/agent/domain/port/agent-run-context.port';
@@ -16,8 +16,6 @@ import type { LlmPort } from '@/server/shared/llm.port';
 import { LLM_PORT } from '@/server/infrastructure/llm/llm.tokens';
 import { generateId } from '@/shared/utils';
 import { TraceContext } from '@/server/utils/trace-context';
-import type { LlmMessage } from '@/shared/types/entities';
-import type { ConversationConfig } from '@/server/modules/conversation/contracts';
 import { HookPlan } from '@/server/modules/agent/domain/model/hook';
 import { HOOK_TYPES } from '@/server/modules/agent/application/hooks/registry';
 import { RunContextProjector } from './run-context-projector';
@@ -38,35 +36,9 @@ import type { AuthorizationPort } from '@/server/modules/agent/domain/port/autho
 import { Inject } from '@nestjs/common';
 import type { EnrichedEvent, RunEvent } from '@/shared/types/events';
 import { classifyError } from '@/server/modules/agent/domain/errors/error-code';
-import {
-  RunLifecycleEnded,
-  RunLifecycleStarted,
-} from '@/server/modules/agent/contracts';
 
-/** 消息投影事件：不入 eventStream（全文与 text_chunk 重复持久化），富化后仅经 CQRS 送会话侧投影器。 */
+/** 落库工件(round/observation/snapshot):不进 AgentRun 的内存事件流——由作业运行器直接消费并写事件日志与流。 */
 const PROJECTOR_EVENT_TYPES = new Set(['round', 'observation', 'snapshot']);
-
-/** 对话无关的 run 启动参数——conv 与子 agent 都用它驱动 Launcher。 */
-export interface LaunchParams {
-  runId: string;
-  workDir: string;
-  /** 会话句柄：授权 grant 按 conversationId 持久（workDir 文件），跨 run 复用。 */
-  conversationId: string;
-  /** conv 侧一次性 parse 的运行时配置（agent 直接复用，不再二次 parse）。contextSize 按需派生，不在此处。 */
-  runtimeConfig: ConversationConfig;
-  /** run 初始消息——assembleSeed 产物(system+today+会话投影,assistant 已是信封原文 raw)。 */
-  seed: LlmMessage[];
-  /** 种子前缀边界:[0,seedBase) 逐字不折叠;由 assembleSeed 决定。 */
-  seedBase: number;
-  /** 该 run 的有界工具集——executeTool 仅允许集合内成员。conv 传全集，子 agent 传 parent.without(...) 子集。 */
-  toolSet: ToolSet;
-  /** 是否允许 HITL。conv run = true；子 agent = false。 */
-  interactive: boolean;
-  /** 父 run 的取消信号（子 agent 用）；父 abort 时传播并 cancel 本 run。 */
-  parentSignal?: AbortSignal;
-  /** 父 runId（子 agent 用）——事件日志里子 run 生命周期行的 parentRunId。 */
-  parentRunId?: string;
-}
 
 export class AgentRunExecutor {
   private readonly logger = Logger.child({ source: 'AgentRunExecutor' });
@@ -74,7 +46,6 @@ export class AgentRunExecutor {
   private readonly activeRuns = new Map<string, AgentRun>();
 
   constructor(
-    @Inject(EventBus) private readonly eventBus: EventBus,
     @Inject(LLM_PORT) private readonly llm: LlmPort,
     @Inject(CACHE_PORT) private readonly cache: CachePort,
     @Inject(AUTHORIZATION_PORT) private readonly auth: AuthorizationPort,
@@ -149,46 +120,11 @@ export class AgentRunExecutor {
     }
 
     this.activeRuns.set(run.runId, run);
-    // 全 run(含子 agent)生命周期开——conv 落事件日志(部分唯一索引幂等)。
-    this.eventBus.publish(
-      new RunLifecycleStarted(params.conversationId, {
-        conversationId: params.conversationId,
-        runId: run.runId,
-        ...(params.parentRunId && { parentRunId: params.parentRunId }),
-      }),
-    );
-
     try {
       yield* this.execute(run, ctx, runTool);
     } finally {
       this.activeRuns.delete(run.runId);
-      this.publishLifecycleEnded(params, run);
     }
-  }
-
-  /** 生命周期终:finally 发布——父 abort/异常路径必有终态(进程崩溃由 boot sweep 兜底)。 */
-  private publishLifecycleEnded(params: LaunchParams, run: AgentRun): void {
-    const terminal = [...run.eventStream]
-      .reverse()
-      .find(e => e.type === 'error' || e.type === 'cancelled');
-    const reason =
-      terminal?.type === 'error'
-        ? terminal.error
-        : terminal?.type === 'cancelled'
-          ? terminal.reason
-          : undefined;
-    this.eventBus.publish(
-      new RunLifecycleEnded(params.conversationId, {
-        conversationId: params.conversationId,
-        runId: run.runId,
-        ...(params.parentRunId && { parentRunId: params.parentRunId }),
-        status:
-          run.currentStatus === 'completed' || run.currentStatus === 'cancelled'
-            ? run.currentStatus
-            : 'failed',
-        ...(reason && { reason }),
-      }),
-    );
   }
 
   async *execute(
@@ -252,14 +188,19 @@ export class AgentRunExecutor {
           }
         }.call(this),
     );
+
+    // 外部取消:终态事件由 cancel() 记入 run 日志,不经执行循环下发——在此补发,
+    // 保证终态事件是 launch 流的最后一条(作业运行器与子 agent 聚合据此收敛)。
+    if (run.currentStatus === 'cancelled') yield run.eventStream.at(-1)!;
   }
 
-  cancel(runId: string, reason: string): EnrichedEvent | null {
+  /** 取消本实例持有的 run;不在本实例(或已终态)→ false,取消事件经 launch 流回流。 */
+  cancel(runId: string, reason: string): boolean {
     const run = this.activeRuns.get(runId);
-    return run?.cancel(reason) ?? null;
+    return run ? run.cancel(reason) !== null : false;
   }
 
-  /** 取活跃 run（内存中）——CRUD 实时进度读取用；不存在则 undefined（调用方回落到 repo）。 */
+  /** 取活跃 run（仅本实例内存）;不存在 → undefined。 */
   getActiveRun(runId: string): AgentRun | undefined {
     return this.activeRuns.get(runId);
   }

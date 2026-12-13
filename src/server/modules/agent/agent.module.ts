@@ -1,15 +1,10 @@
 import { Module, Scope } from '@nestjs/common';
-import { CqrsModule } from '@nestjs/cqrs';
 import { DocumentModule } from '@/server/modules/document/document.module';
-import { ConversationModule } from '@/server/modules/conversation/conversation.module';
-import { HumanInputController } from './human-input.controller';
 import { AgentController } from './agent.controller';
 import { SttController } from './stt.controller';
-import { AgentRunHandler } from './application/event/agent-run.handler';
-import { ConversationDisposedHandler } from './application/event/conversation-disposed.handler';
-import { CancelRunHandler } from './application/event/cancel-run.handler';
-import { AGENT_PROMPT_PORT } from './agent.di-tokens';
+import { AGENT_ENGINE, AGENT_PROMPT_PORT } from './agent.di-tokens';
 import { AgentRunExecutor } from './application/service/agent-run-executor';
+import { AgentEngine } from './application/service/agent-engine';
 import { BackgroundTaskRegistry } from './application/service/background-task-registry';
 import { AgentService } from './application/service/agent.service';
 import { SkillService } from './application/service/skill.service';
@@ -24,8 +19,8 @@ import { CacheProvider } from './infrastructure/cache.provider';
 import { AuthorizationProvider } from './infrastructure/authorization.provider';
 
 @Module({
-  imports: [CqrsModule, DocumentModule, ConversationModule],
-  controllers: [HumanInputController, AgentController, SttController],
+  imports: [DocumentModule],
+  controllers: [AgentController, SttController],
   providers: [
     CacheProvider,
     { provide: CACHE_PORT, useExisting: CacheProvider },
@@ -35,6 +30,7 @@ import { AuthorizationProvider } from './infrastructure/authorization.provider';
     ToolService,
     AgentService,
     AgentRunExecutor,
+    AgentEngine,
     BackgroundTaskRegistry,
     // per-run 瞬态：executor 经 ModuleRef 每次 get 新建（跨 tick 私有状态内聚实例字段）
     ...HOOK_TYPES.map(T => ({
@@ -55,11 +51,9 @@ import { AuthorizationProvider } from './infrastructure/authorization.provider';
       useFactory: (instance: Tool) => createTool(instance, config),
       inject: [clazz],
     })),
-    AgentRunHandler,
-    CancelRunHandler,
-    ConversationDisposedHandler,
     { provide: AGENT_PROMPT_PORT, useExisting: AgentService },
+    { provide: AGENT_ENGINE, useExisting: AgentEngine },
   ],
-  exports: [AGENT_PROMPT_PORT, SkillService],
+  exports: [AGENT_PROMPT_PORT, AGENT_ENGINE, SkillService],
 })
 export class AgentModule {}

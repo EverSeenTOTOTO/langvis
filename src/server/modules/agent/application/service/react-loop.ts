@@ -106,7 +106,8 @@ export async function* runReactLoop(
       // 原生思维链分片直发 thought 事件（不进 content，信封解析不受污染）。
       const splitter = new ReActStreamSplitter();
       let content = '';
-      for await (const chunk of ctx.llm.chat(
+      // 手动推进以拿到流的完成值(上游 responseId)——for-await 拿不到 return 值。
+      const stream = ctx.llm.chat(
         model.modelId,
         {
           messages: ctx.projected,
@@ -114,7 +115,15 @@ export async function* runReactLoop(
           stop: ['Observation:', 'Observation：'],
         },
         ctx.signal,
-      )) {
+      );
+      let responseId: string | undefined;
+      for (;;) {
+        const next = await stream.next();
+        if (next.done) {
+          responseId = next.value.responseId;
+          break;
+        }
+        const chunk = next.value;
         if (typeof chunk === 'string') {
           content += chunk;
           for (const ev of splitter.push(chunk)) yield ev;
@@ -132,7 +141,11 @@ export async function* runReactLoop(
       emptyResponses = 0;
       logger.debug(`ReAct origin response: ${content}`);
       ctx.messages.push({ role: Role.ASSIST, content });
-      yield { type: 'round', content };
+      yield {
+        type: 'round',
+        content,
+        ...(responseId && { responseId }),
+      };
 
       // 解析成功挂到 ctx.pendingActions 供 pre-action hook 直读。
       let actions: ParsedAction[];

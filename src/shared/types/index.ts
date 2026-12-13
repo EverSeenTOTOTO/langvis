@@ -1,7 +1,6 @@
 // ─── DDD 类型 ───
 export type { RunEvent, EnrichedEvent, StreamFrame } from './events';
 export type { RunStatus, SkillInfo, ToolConfig } from './agent';
-export type { ReActStep, AwaitingInputProjection } from './render';
 export type {
   ConversationEvent,
   ConversationEventType,
@@ -9,6 +8,10 @@ export type {
   UserInputPayload,
   AssistantOutputPayload,
   ToolResultPayload,
-  RunEndedPayload,
   ContentPayload,
+} from './conversation-event';
+export type { Job, JobStatus, JobTerminalStatus } from './job';
+export type {
+  AssistantPartialPayload,
+  TurnEndedPayload,
 } from './conversation-event';

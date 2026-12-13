@@ -67,6 +67,8 @@ export interface StartChatRequest {
   role: Role;
   content: string;
   attachments?: MessageAttachment[];
+  /** 客户端幂等键:弱网重发/连点时同一键只生成一次(同会话内唯一)。 */
+  clientRequestId?: string;
 }
 
 @dto<StartChatRequest>({
@@ -80,6 +82,7 @@ export interface StartChatRequest {
       nullable: true,
       items: { type: 'object' } as any,
     },
+    clientRequestId: { type: 'string', nullable: true } as any,
   },
   required: ['conversationId', 'role', 'content'],
   additionalProperties: false,
@@ -89,6 +92,7 @@ export class StartChatRequestDto extends BaseDto implements StartChatRequest {
   role!: Role;
   content!: string;
   attachments?: MessageAttachment[];
+  clientRequestId?: string;
 }
 
 export interface StartChatResponse {

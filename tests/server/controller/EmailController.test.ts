@@ -6,10 +6,8 @@ const mockEmailService = {
   list: vi.fn(),
   getById: vi.fn(),
   delete: vi.fn(),
-};
-
-const mockCommandBus = {
-  execute: vi.fn(),
+  processInbound: vi.fn(),
+  archiveToConversation: vi.fn(),
 };
 
 const mockAuthService = {
@@ -31,17 +29,15 @@ vi.mock('@/server/modules/email/application/service/email.service', () => ({
     list = mockEmailService.list;
     getById = mockEmailService.getById;
     delete = mockEmailService.delete;
+    processInbound = mockEmailService.processInbound;
+    archiveToConversation = mockEmailService.archiveToConversation;
   },
 }));
 
 vi.mock('@/server/shared/ddd', async importOriginal => {
   const actual = await importOriginal<typeof import('@/server/shared/ddd')>();
-  return {
-    ...actual,
-    CommandBus: class {
-      execute = mockCommandBus.execute;
-    },
-  };
+  void actual;
+  return {};
 });
 
 vi.mock('@/server/modules/user/infrastructure/auth.service', () => ({
@@ -56,7 +52,6 @@ async function createController() {
   );
   return new EmailController(
     mockEmailService as never,
-    mockCommandBus as never,
     mockAuthService as never,
   );
 }
@@ -171,7 +166,7 @@ describe('EmailController', () => {
       vi.stubEnv('VITE_INBOUND_SECRET', 'test-secret');
       vi.resetModules();
       mockReq.headers = { 'x-inbound-secret': 'test-secret' };
-      mockCommandBus.execute.mockResolvedValue({
+      mockEmailService.processInbound.mockResolvedValue({
         success: true,
         id: 'mail_new',
       });
@@ -180,9 +175,7 @@ describe('EmailController', () => {
       await expect(
         controller.handleInbound({ raw: 'RAW' }, mockReq as Request),
       ).resolves.toEqual({ success: true, id: 'mail_new' });
-      expect(mockCommandBus.execute).toHaveBeenCalledWith(
-        expect.objectContaining({ rawEmail: 'RAW' }),
-      );
+      expect(mockEmailService.processInbound).toHaveBeenCalledWith('RAW');
       vi.unstubAllEnvs();
     });
 
@@ -190,7 +183,7 @@ describe('EmailController', () => {
       vi.stubEnv('VITE_INBOUND_SECRET', 'test-secret');
       vi.resetModules();
       mockReq.headers = { 'x-inbound-secret': 'test-secret' };
-      mockCommandBus.execute.mockResolvedValue({
+      mockEmailService.processInbound.mockResolvedValue({
         success: false,
         error: 'Database error',
       });
@@ -206,9 +199,9 @@ describe('EmailController', () => {
   });
 
   describe('archive', () => {
-    it('委托 CommandBus 并返回 conversationId', async () => {
+    it('委托 EmailService.archiveToConversation 并返回 conversationId', async () => {
       mockAuthService.getUserId.mockResolvedValue('user_1');
-      mockCommandBus.execute.mockResolvedValue({
+      mockEmailService.archiveToConversation.mockResolvedValue({
         emailId: 'mail_1',
         conversationId: 'conv_1',
       });
@@ -217,8 +210,9 @@ describe('EmailController', () => {
       await expect(
         controller.archive('mail_1', mockReq as Request),
       ).resolves.toEqual({ conversationId: 'conv_1' });
-      expect(mockCommandBus.execute).toHaveBeenCalledWith(
-        expect.objectContaining({ emailId: 'mail_1', userId: 'user_1' }),
+      expect(mockEmailService.archiveToConversation).toHaveBeenCalledWith(
+        'mail_1',
+        'user_1',
       );
     });
   });

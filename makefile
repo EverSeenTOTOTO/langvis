@@ -92,3 +92,8 @@ migration-revert:
 .PHONY: test-e2e
 test-e2e:
 	pnpm exec vitest run --config vitest.e2e.config.ts
+
+# 多实例:子进程起真实 server(需 PG+Redis),验证跨进程续传/看门狗;仅本机开发环境跑。
+.PHONY: test-multi
+test-multi:
+	pnpm exec vitest run --config vitest.multi.config.ts

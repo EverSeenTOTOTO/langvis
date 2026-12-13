@@ -13,10 +13,8 @@ import {
 import type { Request } from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { EmailService } from './application/service/email.service';
-import { CommandBus } from '@nestjs/cqrs';
 import type { AuthPort } from '@/server/modules/user/user.di-tokens';
 import { AUTH_PORT } from '@/server/modules/user/user.di-tokens';
-import { ArchiveEmailCommand, ProcessInboundCommand } from './contracts';
 import { ListEmailsRequestDto } from '@/shared/dto/controller';
 import { DtoValidationPipe } from '@/server/pipes/dto-validation.pipe';
 import { InboundEmailRequestDto } from '@/shared/dto/controller';
@@ -38,7 +36,6 @@ export class EmailController {
 
   constructor(
     @Inject(EmailService) private readonly emailService: EmailService,
-    @Inject(CommandBus) private readonly commandBus: CommandBus,
     @Inject(AUTH_PORT) private readonly authService: AuthPort,
   ) {}
 
@@ -91,9 +88,7 @@ export class EmailController {
     }
 
     // raw 缺失校验在 ProcessInboundHandler（→ 400）；解析错误由异常过滤器映射（→ 500）。
-    const result = await this.commandBus.execute(
-      new ProcessInboundCommand(emailBody.raw ?? ''),
-    );
+    const result = await this.emailService.processInbound(emailBody.raw ?? '');
 
     if (!result.success) {
       this.logger.error(`Archive failed: ${result.error}`);
@@ -109,8 +104,9 @@ export class EmailController {
     const userId = await this.authService.getUserId(req.headers.cookie ?? '');
 
     // EmailNotFoundError→404、其余→500 由异常过滤器映射。
-    const { conversationId } = await this.commandBus.execute(
-      new ArchiveEmailCommand(id, userId),
+    const { conversationId } = await this.emailService.archiveToConversation(
+      id,
+      userId,
     );
 
     return { conversationId };

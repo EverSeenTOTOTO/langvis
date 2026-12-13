@@ -11,10 +11,8 @@ import type { ToolCallContext } from '@/server/modules/agent/domain/port/tool-ca
 import type { RunEvent } from '@/shared/types/events';
 import { generateId } from '@/shared/utils';
 import { mergeGenerators } from '@/server/utils/mergeGenerators';
-import {
-  AgentRunExecutor,
-  type LaunchParams,
-} from '@/server/modules/agent/application/service/agent-run-executor';
+import { AgentRunExecutor } from '@/server/modules/agent/application/service/agent-run-executor';
+import type { LaunchParams } from '@/server/modules/agent/domain/port/agent-run-context.port';
 import { AgentService } from '@/server/modules/agent/application/service/agent.service';
 import { SUBAGENT_PROMPT } from '@/server/modules/agent/application/service/base-prompt';
 import type {
@@ -82,7 +80,6 @@ export default class CallSubagentsTool extends Tool<CallSubagentsOutput> {
         toolSet: childToolSet,
         interactive: false,
         parentSignal: ctx.signal,
-        parentRunId: ctx.run.runId,
         seedBase: 2,
       };
       return this.executor.launch(params);

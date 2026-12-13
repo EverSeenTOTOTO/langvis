@@ -136,7 +136,7 @@ export class BackgroundTaskRegistry {
     }, 5000).unref();
   }
 
-  /** 会话清理（ConversationDisposed 事件消费）——不留孤儿进程。 */
+  /** 会话清理(rewind/截断/空闲回收的跨实例通知)——不留孤儿进程。 */
   disposeConversation(conversationId: string): void {
     for (const task of this.tasks.values()) {
       if (task.conversationId === conversationId) {
@@ -144,5 +144,11 @@ export class BackgroundTaskRegistry {
         this.tasks.delete(task.taskId);
       }
     }
+  }
+
+  /** 关停:杀掉本实例全部后台任务进程组。 */
+  disposeAll(): void {
+    for (const task of this.tasks.values()) this.kill(task);
+    this.tasks.clear();
   }
 }

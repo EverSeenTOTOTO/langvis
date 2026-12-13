@@ -3,7 +3,7 @@ import { abortableDelay } from '@/server/utils/abort';
 import type { LlmStreamChunk } from '@/server/shared/llm.port';
 
 // LLM 调用传输层重试：仅限「流式产出首个 delta 之前」的失败——已吐过内容就无法透明重放。
-// 指数退避 1s/2s/4s，全程尊重 abort signal。
+// 指数退避 1s/2s/4s，全程尊重 abort signal（调用方已放弃 = 不是故障，不重试）。
 
 export const LLM_STREAM_MAX_RETRIES = 3;
 
@@ -40,6 +40,7 @@ export async function* withStreamRetry<R>(
     } catch (err) {
       if (
         produced ||
+        signal.aborted ||
         !isRetryableLlmError(err) ||
         attempt >= LLM_STREAM_MAX_RETRIES
       ) {
@@ -62,7 +63,11 @@ export async function withRetry<R>(
     try {
       return await makeAttempt();
     } catch (err) {
-      if (!isRetryableLlmError(err) || attempt >= LLM_STREAM_MAX_RETRIES) {
+      if (
+        signal.aborted ||
+        !isRetryableLlmError(err) ||
+        attempt >= LLM_STREAM_MAX_RETRIES
+      ) {
         throw err;
       }
       const delay = backoffDelayMs(attempt);

@@ -1,7 +1,6 @@
-// RunEvent 领域事实、EnrichedEvent 富化元数据、StreamFrame 传输帧；客户端按 run_view 整包渲染。
+// RunEvent 领域事实、EnrichedEvent 富化元数据、StreamFrame 传输帧。
 
-import { RunStatus } from './agent';
-import { AwaitingInputProjection, ReActStep } from './render';
+import type { JobStatus } from './job';
 
 // ─── 领域事件 ───
 
@@ -45,11 +44,13 @@ export type RunEvent =
   | { type: 'error'; error: string; code?: RunErrorCode }
   | { type: 'audio'; filePath: string; voice?: string }
   | { type: 'loop_usage'; used: number; total: number }
-  // 轮次定稿工件：loop 各 push 点的全文（≡ LLM 所见），仅供会话侧消息投影持久化——不入 eventStream
-  // （与 text_chunk 重复）、不进客户端缓冲（ActiveRun 短路）。snapshot = run 内折叠快照（run_snapshot 行）。
-  | { type: 'round'; content: string }
+  // 落库工件：round/observation/snapshot 由作业运行器直接消费并写事件日志（内容与 text_chunk/工具事件重复），
+  // 不进作业流——观众只从流上看增量，从快照上看已落库的事实。
+  | { type: 'round'; content: string; responseId?: string }
   | { type: 'observation'; content: string }
   | { type: 'snapshot'; content: string }
+  // 基础设施中断(worker 死亡由看门狗补发/租约丢失/上游首片后断):终态,可重试。必为流上最后一条。
+  | { type: 'interrupted'; reason: string }
   | { type: 'hook'; hookId: string; summary: string; data?: unknown };
 
 // ─── 应用层富化 ───
@@ -58,21 +59,16 @@ export type RunEvent =
 export type EnrichedEvent = RunEvent & {
   runId: string;
   at: number;
+  /** 流条目序号(Redis Stream 条目 id,单调)——经流读出时填充,客户端回传作续传游标。 */
+  seq?: string;
 };
-
-/** 一次 hook 生效的投影记录（RunView.hooks / run_view.hooks 的元素）。 */
-export interface HookRecord {
-  hookId: string;
-  summary: string;
-  data?: unknown;
-}
 
 // ─── 传输帧 ───
 
-// SSE 传输帧：投影帧 run_view = 服务端 fold 的整包 RunView；增量帧 run_events = 未下发的原始事件（CLI 翻译消费）；控制帧 = 通道状态 + 用量遥测。
+// SSE 传输帧:connected 握手;job 作业生命周期;run_events 增量(带流序号 seq,客户端回传作续传游标);
+// resync 请客户端重拉快照;queued/usage 为控制帧。
 export type StreamFrame =
   | { type: 'connected' }
-  | { type: 'session_replaced' }
   | { type: 'queued'; content: string; assistantMessageId: string }
   | {
       type: 'run_events';
@@ -80,18 +76,20 @@ export type StreamFrame =
       runId: string;
       events: EnrichedEvent[];
     }
-  | {
-      type: 'run_view';
-      messageId: string;
-      runId: string;
-      content: string;
-      steps: ReActStep[];
-      status: RunStatus;
-      awaitingInput: AwaitingInputProjection | null;
-      audio: { filePath: string; voice?: string } | null;
-      hooks: HookRecord[];
-    }
   // 上下文用量控制帧：conversation_usage 是会话层基线（全员可见，conv 自算直发）；
   // loop_usage 是 per-run 事实（见 RunEvent），conv 桥接时翻译为此控制帧下发（不带 at/messageId）。
   | { type: 'conversation_usage'; used: number; total: number }
-  | { type: 'loop_usage'; runId: string; used: number; total: number };
+  | { type: 'loop_usage'; runId: string; used: number; total: number }
+  // 作业生命周期帧:挂载时报告活跃/刚结束的作业,新作业开始时通知(客户端据此开新的在途条目)。
+  | {
+      type: 'job';
+      jobId: string;
+      turnId: string;
+      status: JobStatus;
+      attempt: number;
+      reason?: string;
+    }
+  // 无法按游标续传(流已过期/游标低于流头/作业记录不可寻)——客户端重拉快照并整屏重绘。
+  | { type: 'resync'; reason: string }
+  // 服务端回收空闲连接(长时间没有在途作业):连接就此结束,客户端转为低频轮询,有作业时再挂流。
+  | { type: 'idle_close' };

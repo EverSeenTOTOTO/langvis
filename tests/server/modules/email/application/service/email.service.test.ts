@@ -22,7 +22,11 @@ describe('EmailService', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    emailService = new EmailService(mockRepo);
+    emailService = new EmailService(
+      mockRepo,
+      {} as never,
+      { getDefaultModel: () => undefined } as never,
+    );
   });
 
   describe('list', () => {

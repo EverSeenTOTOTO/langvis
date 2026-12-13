@@ -1,4 +1,5 @@
 import { EmailEntity } from '@/shared/entities/Email';
+import { Role } from '@/shared/types/entities';
 import { generateId } from '@/shared/utils';
 import Logger from '@/server/utils/logger';
 import { sanitizeHtml } from '@/server/utils/sanitizeHtml';
@@ -6,6 +7,14 @@ import { htmlToMarkdown } from '@/server/utils/htmlToMarkdown';
 import type { simpleParser as SimpleParserFn } from 'mailparser';
 import { EMAIL_REPOSITORY } from '../../email.di-tokens';
 import { Inject } from '@nestjs/common';
+import {
+  CONVERSATION_SERVICE,
+  type ConversationServicePort,
+} from '@/server/modules/conversation/contracts';
+import type { ArchiveEmailResult } from '../../contracts';
+import { EmailNotFoundError } from '../../domain/errors';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry.port';
+import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry.port';
 import type {
   CreateEmailData,
   EmailListParams,
@@ -36,6 +45,10 @@ export class EmailService {
   constructor(
     @Inject(EMAIL_REPOSITORY)
     private readonly repo: EmailRepositoryPort,
+    @Inject(CONVERSATION_SERVICE)
+    private readonly conversation: ConversationServicePort,
+    @Inject(MODEL_REGISTRY_PORT)
+    private readonly modelRegistry: ModelRegistryPort,
   ) {}
 
   async list(params: EmailListParams): Promise<EmailListResponse> {
@@ -112,6 +125,54 @@ export class EmailService {
   async markArchived(id: string): Promise<boolean> {
     const { success } = await this.updateStatus(id, 'archived');
     return success;
+  }
+
+  /** 归档到会话:同步建会话并返回 id;compose → 起 turn 异步做(HTTP 不等生成,由调度器认领)。 */
+  async archiveToConversation(
+    emailId: string,
+    userId: string,
+  ): Promise<ArchiveEmailResult> {
+    const email = await this.getById(emailId);
+    if (!email) throw new EmailNotFoundError(emailId);
+    await this.markArchived(emailId);
+
+    const defaultModel = this.modelRegistry.getDefaultModel('chat');
+    const conversation = await this.conversation.create({
+      name: `归档邮件: ${email.subject}`,
+      userId,
+      config: { model: { modelId: defaultModel?.id } },
+      groupId: null,
+      groupName: 'Email Archive',
+    });
+
+    const input: ArchivePromptInput = {
+      conversationId: conversation.id,
+      subject: email.subject,
+      from: email.from,
+      fromName: email.fromName,
+      sentAt: email.sentAt.toISOString(),
+      content: email.content,
+    };
+    void this.archiveFlow(userId, input).catch(err =>
+      this.logger.error(
+        `Email archive flow failed (conv ${conversation.id}): ${(err as Error)?.message ?? err}`,
+      ),
+    );
+
+    return { emailId, conversationId: conversation.id };
+  }
+
+  // compose → 起 turn(startTurn 内部补激活,即写 context 事件)。
+  private async archiveFlow(
+    userId: string,
+    input: ArchivePromptInput,
+  ): Promise<void> {
+    const userContent = await this.composeArchivePrompt(input);
+    await this.conversation.startTurn({
+      conversationId: input.conversationId,
+      userId,
+      userMessage: { role: Role.USER, content: userContent },
+    });
   }
 
   // 组装归档邮件的 `/document_archive` prompt（body 经 htmlToMarkdown 转 markdown，仅此处清洗）。

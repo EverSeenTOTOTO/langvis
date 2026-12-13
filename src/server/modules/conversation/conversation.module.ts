@@ -1,57 +1,34 @@
 import { Module } from '@nestjs/common';
-import { CqrsModule } from '@nestjs/cqrs';
-import type { Request, Response } from 'express';
 import { ChatController } from './chat.controller';
-import { SSE_TRANSPORT_FACTORY } from './conversation.di-tokens';
-import { SSEServerTransport } from './infrastructure/transport';
 import { ConversationController } from './conversation.controller';
 import { ConversationGroupController } from './conversation-group.controller';
-import { ConversationActivateHandler } from './application/command/conversation-activate.handler';
-import { CreateConversationHandler } from './application/command/create-conversation.handler';
-import { ConversationUpdateHandler } from './application/command/conversation-update.handler';
-import { CancelChatHandler } from './application/command/cancel-chat.handler';
-import { StartChatHandler } from './application/command/start-chat.handler';
-import { TruncateChatHandler } from './application/command/truncate-chat.handler';
-import { GetSessionStateHandler } from './application/query/get-session-state.handler';
-import { GetMessagesHandler } from './application/query/get-messages.handler';
-import { GetConversationsByWorkspaceHandler } from './application/query/get-conversations-by-workspace.handler';
-import { RunStartedHandler } from './application/event/run-started.handler';
-import { RunEventHandler } from './application/event/run-event.handler';
-import {
-  RunLifecycleStartedHandler,
-  RunLifecycleEndedHandler,
-} from './application/event/run-lifecycle.handler';
-import { CompleteTurnHandler } from './application/event/complete-turn.handler';
 import { ChatService } from './application/service/chat.service';
+import { ConversationService } from './application/service/conversation.service';
 import {
   ConvFoldStage,
   UsageStage,
   CONTEXT_STAGES,
 } from './application/stages';
-import { SessionManager } from './application/service/session-manager';
-import { RunMessageProjector } from './application/service/run-message-projector';
-import { OrphanRunReconciler } from './application/service/orphan-run-reconciler';
 import { ConversationRepository } from './infrastructure/persistence/conversation.repository';
 import { ConversationEventRepository } from './infrastructure/persistence/conversation-event.repository';
+import { JobRepository } from './infrastructure/persistence/job.repository';
 import {
   CONVERSATION_REPOSITORY,
   CONVERSATION_EVENT_REPOSITORY,
+  JOB_REPOSITORY,
 } from './conversation.di-tokens';
+import { CONVERSATION_SERVICE } from './contracts';
 import { StagePlan } from '@/server/shared/context';
 
+// 会话 BC:只管事实(事件日志 + 作业记录),不依赖 agent/job。
+// 对外只导出端口 token——作业脊柱经 CONVERSATION_SERVICE 驱动 turn,经事件仓储读种子。
 @Module({
-  imports: [CqrsModule],
   controllers: [
     ChatController,
     ConversationController,
     ConversationGroupController,
   ],
   providers: [
-    {
-      provide: SSE_TRANSPORT_FACTORY,
-      useFactory: () => (req: Request, res: Response) =>
-        new SSEServerTransport(req, res),
-    },
     ConversationRepository,
     { provide: CONVERSATION_REPOSITORY, useExisting: ConversationRepository },
     ConversationEventRepository,
@@ -59,10 +36,11 @@ import { StagePlan } from '@/server/shared/context';
       provide: CONVERSATION_EVENT_REPOSITORY,
       useExisting: ConversationEventRepository,
     },
+    JobRepository,
+    { provide: JOB_REPOSITORY, useExisting: JobRepository },
     ChatService,
-    SessionManager,
-    RunMessageProjector,
-    OrphanRunReconciler,
+    ConversationService,
+    { provide: CONVERSATION_SERVICE, useExisting: ConversationService },
     ConvFoldStage,
     UsageStage,
     {
@@ -71,21 +49,12 @@ import { StagePlan } from '@/server/shared/context';
         new StagePlan([convFold, usage]),
       inject: [ConvFoldStage, UsageStage],
     },
-    ConversationActivateHandler,
-    CreateConversationHandler,
-    ConversationUpdateHandler,
-    CancelChatHandler,
-    StartChatHandler,
-    TruncateChatHandler,
-    GetSessionStateHandler,
-    GetMessagesHandler,
-    GetConversationsByWorkspaceHandler,
-    RunStartedHandler,
-    RunEventHandler,
-    RunLifecycleStartedHandler,
-    RunLifecycleEndedHandler,
-    CompleteTurnHandler,
   ],
-  exports: [CONVERSATION_EVENT_REPOSITORY],
+  exports: [
+    CONVERSATION_REPOSITORY,
+    CONVERSATION_EVENT_REPOSITORY,
+    JOB_REPOSITORY,
+    CONVERSATION_SERVICE,
+  ],
 })
 export class ConversationModule {}

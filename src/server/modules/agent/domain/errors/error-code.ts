@@ -36,6 +36,15 @@ export function classifyError(err: unknown): RunErrorCode {
     return 'timeout';
   }
 
+  // 连接层故障(断流/重置/挂断):上游基础设施问题——归 provider(infra,可重试)。
+  if (
+    /connection error|ECONNRESET|ECONNREFUSED|socket hang up|fetch failed|terminated/i.test(
+      message,
+    )
+  ) {
+    return 'provider';
+  }
+
   const provider = asProviderError(err);
   if (provider) {
     const status = Number(provider.status);

@@ -7,6 +7,7 @@ import type { AuthorizationPort } from './authorization.port';
 import type { HookPlan } from '../model/hook';
 import type { ToolSet } from '../model/tool-set.vo';
 import type { LlmMessage } from '@/shared/types/entities';
+import type { ConversationConfig } from '@/server/modules/conversation/contracts';
 
 /** 工具执行结果：observation 供模型回灌；status 作终态判定（如 response_user 失败不退出）。 */
 export interface ToolRunResult {
@@ -41,6 +42,26 @@ export interface RunView {
 export interface RunProjector {
   project(ctx: AgentRunContext): Promise<RunView>;
   afterObservation(ctx: AgentRunContext): AsyncGenerator<RunEvent, void, void>;
+}
+
+/** 对话无关的 run 启动参数——作业运行器与子 agent 都用它驱动引擎。 */
+export interface LaunchParams {
+  runId: string;
+  workDir: string;
+  /** 会话句柄：授权 grant 按 conversationId 持久（workDir 文件），跨 run 复用。 */
+  conversationId: string;
+  /** 会话侧一次性 parse 的运行时配置（agent 直接复用，不再二次 parse）。 */
+  runtimeConfig: ConversationConfig;
+  /** run 初始消息——assembleSeed 产物(system+today+会话投影,assistant 已是信封原文 raw)。 */
+  seed: LlmMessage[];
+  /** 种子前缀边界:[0,seedBase) 逐字不折叠;由 assembleSeed 决定。 */
+  seedBase: number;
+  /** 该 run 的有界工具集——executeTool 仅允许集合内成员。会话 run 传全集,子 agent 传子集。 */
+  toolSet: ToolSet;
+  /** 是否允许 HITL。会话 run = true；子 agent = false。 */
+  interactive: boolean;
+  /** 父 run 的取消信号（子 agent 用）；父 abort 时传播并 cancel 本 run。 */
+  parentSignal?: AbortSignal;
 }
 
 export interface AgentRunContext {

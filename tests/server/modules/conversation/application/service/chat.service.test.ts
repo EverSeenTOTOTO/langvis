@@ -4,10 +4,11 @@ import type { ConversationEventRepositoryPort } from '@/server/modules/conversat
 import type { ConversationRepositoryPort } from '@/server/modules/conversation/domain/port/conversation.repository.port';
 import type { WorkspaceService } from '@/server/infrastructure/workspace/workspace.service';
 import { ConversationNotFoundError } from '@/server/modules/conversation/domain/errors';
-import { Role } from '@/shared/types/entities';
 
-function makeEventRepo() {
-  return {
+// 会话基础事实:激活(context 事件)、工作目录、归属校验、配置解析。turn/作业编排在 ConversationService。
+
+function setup(opts: { events?: unknown[]; conversation?: unknown } = {}) {
+  const eventRepo = {
     append: vi.fn(async (_cid: string, rows: Array<Record<string, unknown>>) =>
       rows.map((r, i) => ({
         ...r,
@@ -17,165 +18,88 @@ function makeEventRepo() {
         at: new Date(0),
       })),
     ),
-    findByConversationId: vi.fn().mockResolvedValue([]),
-    findOpenRuns: vi.fn().mockResolvedValue([]),
-    deleteFromSeq: vi.fn().mockResolvedValue(0),
+    findByConversationId: vi.fn().mockResolvedValue(opts.events ?? []),
     statsForConversations: vi.fn().mockResolvedValue(new Map()),
-  } as unknown as ConversationEventRepositoryPort & {
-    append: ReturnType<typeof vi.fn>;
-    findByConversationId: ReturnType<typeof vi.fn>;
-    findOpenRuns: ReturnType<typeof vi.fn>;
-  };
-}
-
-function makeConvRepo() {
-  return {
-    findById: vi.fn().mockResolvedValue(null),
-  } as unknown as ConversationRepositoryPort & {
-    findById: ReturnType<typeof vi.fn>;
-  };
-}
-
-function makeWorkspace() {
-  return {
+  } as unknown as ConversationEventRepositoryPort &
+    Record<string, ReturnType<typeof vi.fn>>;
+  const convRepo = {
+    findById: vi.fn().mockResolvedValue(opts.conversation ?? null),
+  } as unknown as ConversationRepositoryPort &
+    Record<string, ReturnType<typeof vi.fn>>;
+  const workspace = {
     getWorkDir: vi.fn().mockResolvedValue('/tmp/workdir'),
     environmentSnapshot: vi
       .fn()
       .mockResolvedValue("Today's date: Friday, October 2, 2026"),
     readFile: vi.fn().mockResolvedValue(null),
   } as unknown as WorkspaceService;
-}
-
-function setup() {
-  const eventRepo = makeEventRepo();
-  const convRepo = makeConvRepo();
-  const workspace = makeWorkspace();
   const service = new ChatService(eventRepo, convRepo, workspace);
   return { service, eventRepo, convRepo, workspace };
 }
 
-describe('ChatService（事件日志版）', () => {
+describe('ChatService（会话基础事实）', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  describe('activate', () => {
-    it('首激活追加 context 事件(含 userId 与环境快照);无 system prompt 持久化', async () => {
-      const { service, eventRepo } = setup();
-      (eventRepo.findByConversationId as any).mockResolvedValue([]);
+  it('activate:首激活写 context 事件(含 userId 与环境快照)', async () => {
+    const { service, eventRepo } = setup({ events: [] });
+    await service.activate({ conversationId: 'conv_1', userId: 'user_1' });
 
-      await service.activate({ conversationId: 'conv_1', userId: 'user_1' });
-
-      expect(eventRepo.append).toHaveBeenCalledWith('conv_1', [
-        expect.objectContaining({
-          type: 'context',
-          payload: expect.objectContaining({
-            content: expect.stringContaining('<session-context>'),
-          }),
+    expect(eventRepo.append).toHaveBeenCalledWith('conv_1', [
+      expect.objectContaining({
+        type: 'context',
+        payload: expect.objectContaining({
+          content: expect.stringContaining('<session-context>'),
         }),
-      ]);
-      const content = (eventRepo.append as any).mock.calls[0][1][0].payload
-        .content as string;
-      expect(content).toContain('User ID: user_1');
-      expect(content).toContain("Today's date");
-    });
-
-    it('已有 context 事件时跳过（幂等）', async () => {
-      const { service, eventRepo } = setup();
-      (eventRepo.findByConversationId as any).mockResolvedValue([
-        { id: 'e1', type: 'context' },
-      ]);
-
-      await service.activate({ conversationId: 'conv_1', userId: 'user_1' });
-
-      expect(eventRepo.append).not.toHaveBeenCalled();
-    });
+      }),
+    ]);
+    const content = (eventRepo.append as any).mock.calls[0][1][0].payload
+      .content as string;
+    expect(content).toContain('User ID: user_1');
+    expect(content).toContain("Today's date");
   });
 
-  describe('startTurn', () => {
-    it('归属校验失败 → NotFound,不落事件', async () => {
-      const { service, eventRepo } = setup();
-
-      await expect(
-        service.startTurn({
-          conversationId: 'conv_1',
-          userId: 'user_1',
-          userMessage: { role: Role.USER, content: 'hi' },
-        }),
-      ).rejects.toBeInstanceOf(ConversationNotFoundError);
-      expect(eventRepo.append).not.toHaveBeenCalled();
+  it('activate:已有 context 事件 → 幂等跳过', async () => {
+    const { service, eventRepo } = setup({
+      events: [{ id: 'e1', type: 'context' }],
     });
+    await service.activate({ conversationId: 'conv_1', userId: 'user_1' });
+    expect(eventRepo.append).not.toHaveBeenCalled();
+  });
 
-    it('追加 user_input 事件(含 @file 展开),返回 turnId/turnEvent/workDir', async () => {
-      const { service, eventRepo, convRepo } = setup();
-      (convRepo.findById as any).mockResolvedValue({
+  it('requireConversation:归属校验,不存在 → NotFound(不泄露存在性)', async () => {
+    const { service } = setup({ conversation: null });
+    await expect(
+      service.requireConversation('conv_x', 'user_1'),
+    ).rejects.toBeInstanceOf(ConversationNotFoundError);
+  });
+
+  it('resolveWorkDir:优先会话 workspacePath;配置解析经 configSchema', async () => {
+    const { service, workspace } = setup({
+      conversation: {
         id: 'conv_1',
-        config: {},
-        workspacePath: '/tmp/langvis-test-ws',
-      });
-
-      const turn = await service.startTurn({
-        conversationId: 'conv_1',
-        userId: 'user_1',
-        userMessage: { role: Role.USER, content: 'hi' },
-      });
-
-      expect(eventRepo.append).toHaveBeenCalledWith('conv_1', [
-        expect.objectContaining({
-          type: 'user_input',
-          payload: expect.objectContaining({ content: 'hi' }),
-        }),
-      ]);
-      expect(turn.turnId).toBe('evt_0');
-      expect(turn.turnEvent.type).toBe('user_input');
-      expect(turn.workDir).toBe('/tmp/langvis-test-ws');
+        workspacePath: '/tmp/langvis-chat-ws',
+        config: { model: { modelId: 'm1' } },
+      },
     });
+    expect(await service.resolveWorkDir('conv_1', 'user_1')).toBe(
+      '/tmp/langvis-chat-ws',
+    );
+    expect(await service.resolveConversationWorkspace('conv_1')).toBe(
+      '/tmp/langvis-chat-ws',
+    );
+    expect(workspace.getWorkDir).not.toHaveBeenCalled();
+
+    const config = await service.resolveConversationConfig('conv_1');
+    expect(config).toMatchObject({ model: { modelId: 'm1' } });
   });
 
-  describe('appendRunEnded / markInterruptedRuns', () => {
-    it('appendRunEnded 幂等:重复追加撞部分唯一索引 → 吞错不抛', async () => {
-      const { service, eventRepo } = setup();
-      (eventRepo.append as any).mockRejectedValueOnce(
-        new Error('duplicate key'),
-      );
-
-      await expect(
-        service.appendRunEnded('conv_1', 'run_1', 'failed', 'x'),
-      ).resolves.toBeUndefined();
+  it('会话无 workspacePath → 回退工作目录服务', async () => {
+    const { service, workspace } = setup({
+      conversation: { id: 'conv_1', workspacePath: null },
     });
-
-    it('markInterruptedRuns:开口 run 逐个驱至 failed', async () => {
-      const { service, eventRepo } = setup();
-      (eventRepo.findOpenRuns as any).mockResolvedValue([
-        { conversationId: 'conv_1', runId: 'run_1', parentRunId: null },
-        { conversationId: 'conv_2', runId: 'run_2', parentRunId: null },
-      ]);
-
-      const count = await service.markInterruptedRuns('Generation interrupted');
-
-      expect(count).toBe(2);
-      expect(eventRepo.append).toHaveBeenCalledTimes(2);
-      expect(eventRepo.append).toHaveBeenCalledWith('conv_1', [
-        expect.objectContaining({
-          type: 'run_ended',
-          runId: 'run_1',
-          payload: { status: 'failed', reason: 'Generation interrupted' },
-        }),
-      ]);
-    });
-  });
-
-  describe('findOpenRuns / deleteEventsFromSeq', () => {
-    it('按会话过滤开口 run;删除按 seq 委托', async () => {
-      const { service, eventRepo } = setup();
-      (eventRepo.findOpenRuns as any).mockResolvedValue([
-        { conversationId: 'conv_1', runId: 'run_1', parentRunId: null },
-        { conversationId: 'conv_2', runId: 'run_2', parentRunId: null },
-      ]);
-
-      const runs = await service.findOpenRuns('conv_1');
-      expect(runs).toEqual(['run_1']);
-
-      await service.deleteEventsFromSeq('conv_1', 5);
-      expect(eventRepo.deleteFromSeq).toHaveBeenCalledWith('conv_1', 5);
-    });
+    expect(await service.resolveWorkDir('conv_1', 'user_1')).toBe(
+      '/tmp/workdir',
+    );
+    expect(workspace.getWorkDir).toHaveBeenCalledWith('conv_1');
   });
 });

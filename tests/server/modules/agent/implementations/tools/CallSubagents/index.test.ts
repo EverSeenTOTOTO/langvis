@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { EnrichedEvent } from '@/shared/types/events';
-import type { LaunchParams } from '@/server/modules/agent/application/service/agent-run-executor';
+import type { LaunchParams } from '@/server/modules/agent/domain/port/agent-run-context.port';
 import { ToolSet } from '@/server/modules/agent/domain/model/tool-set.vo';
 import { ToolIds } from '@/shared/constants';
 import CallSubagentsTool from '@/server/modules/agent/implementations/tools/CallSubagents/index';
@@ -160,7 +160,7 @@ describe('CallSubagentsTool', () => {
 
     const params = launch.mock.calls[0][0] as LaunchParams;
     expect(params.parentSignal).toBe(controller.signal);
-    expect(params.parentRunId).toBe('run_parent');
+    expect(params.seedBase).toBe(2);
     expect(params.interactive).toBe(false);
     expect(params.workDir).toBe('/tmp/wd');
     expect(params.runtimeConfig).toEqual({ model: { modelId: 'p:m' } });

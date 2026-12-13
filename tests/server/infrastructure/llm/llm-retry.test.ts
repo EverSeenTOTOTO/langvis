@@ -87,6 +87,22 @@ describe('withStreamRetry', () => {
     expect(calls).toBe(1);
   });
 
+  it('调用方已放弃(signal 已 abort)→ 不是故障:不重试、不报重试遥测', async () => {
+    let calls = 0;
+    const controller = new AbortController();
+    const make = () =>
+      (async function* () {
+        calls++;
+        controller.abort();
+        throw new Error('Request was aborted.');
+      })();
+    const onRetry = vi.fn();
+    const iter = withStreamRetry(make, controller.signal, onRetry);
+    await expect(iter.next()).rejects.toThrow('aborted');
+    expect(calls).toBe(1);
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
   it('重试耗尽（达上限）后抛最后错误', async () => {
     let calls = 0;
     const make = () =>

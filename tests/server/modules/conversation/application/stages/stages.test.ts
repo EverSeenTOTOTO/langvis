@@ -24,7 +24,6 @@ function ev(
     seq,
     type: type as ConversationEvent['type'],
     runId: null,
-    parentRunId: null,
     payload: payload as ConversationEvent['payload'],
     at: new Date(0),
     ...extra,

@@ -8,6 +8,7 @@ const MODULES = [
   'document',
   'email',
   'file',
+  'job',
 ];
 
 // 铁律2/3 的例外:port/token 文件本身

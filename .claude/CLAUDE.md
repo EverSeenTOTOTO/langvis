@@ -28,12 +28,13 @@ The user's shell aliases `rm`/`mv`/`cp`/`ln` with `-i` (interactive confirm) via
 - **Async State**: Use `useAsyncFn` from `react-use`. Never use raw `fetch` or manual `useState` for loading states.
 - **ID Generation**: Always use `generateId(prefix)` from `@/shared/utils`. Common prefixes:
   - `conv_` - conversation
-  - `msg_` - message
+  - `evt_` - conversation event (a turn's anchor is its `user_input` event id)
+  - `job_` - generation job
   - `convgrp_` - conversation group
   - `req_` - request
   - `tc_` - tool call
 - **Prefer application-layer timestamps over database-generated ones** (e.g., avoid `@CreateDateColumn`). Use `new Date()` in service layer to ensure consistent timezone handling across all timestamp fields.
-- **Server CQRS layering**: A handler orchestrates one use case (load aggregate → call its method → persist → publish event); it must **never** hold business rules or state-dependent authorization. Invariants live on the aggregate (or repo-scope for ownership). Input-shape validation belongs at the DTO/schema boundary; domain/invariant validation belongs in the aggregate. Full guide + handler decision checklist: [docs/cqrs-layering.md](docs/cqrs-layering.md).
+- **Generation is a durable job** (no CQRS bus — controllers call application services directly): a job's state lives in the `jobs` table and only moves through guarded `UPDATE … WHERE status = …`; the event log is history and stays strictly turn-contiguous (queued messages enter the log only when their job is claimed); the Redis stream is a resumable view, never the source of truth. Input-shape validation belongs at the DTO/schema boundary; state-dependent invariants belong in the service method / repository guard. Invariants, flows and the fault-test map: [docs/job-spine.md](docs/job-spine.md).
 - **Injection token naming encodes boundaries**: `@Inject(XxService)` (class token) = local collaboration — same-BC service or framework object, no boundary crossed. `@Inject(XX_PORT / XX_REPOSITORY / XX_FACTORY)` (SCREAMING symbol) = crossing an architecture boundary (BC edge or infra edge) via contract/port. Seeing a SCREAMING token means "the other side is behind a seam — check the contract before changing". Rules are machine-enforced by `.dependency-cruiser.cjs` (runs in `make lint`).
 
 ## Testing & Validation

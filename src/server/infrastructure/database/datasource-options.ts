@@ -5,6 +5,7 @@ import { ConversationGroupEntity } from '@/shared/entities/ConversationGroup';
 import { DocumentChunkEntity } from '@/shared/entities/DocumentChunk';
 import { DocumentEntity } from '@/shared/entities/Document';
 import { EmailEntity } from '@/shared/entities/Email';
+import { JobEntity } from '@/shared/entities/Job';
 import { SettingsEntity } from '@/shared/entities/Settings';
 import {
   entities,
@@ -35,6 +36,7 @@ export function buildDataSourceOptions(): DataSourceOptions {
       DocumentEntity,
       DocumentChunkEntity,
       EmailEntity,
+      JobEntity,
       SettingsEntity,
     ],
     migrations: [...authMigrations, ...appMigrations],

@@ -8,7 +8,7 @@ const TOTAL_LIMIT = 192 * 1024; // 单 turn 总注入上限
 const MENTION_RE = /(?:^|\s)@([\w./~-][\w./~@-]*)/g;
 
 /** 扫描 @path token（去重、限相对路径——防 /etc/passwd 类绝对路径注入）。 */
-export function extractMentions(content: string): string[] {
+function extractMentions(content: string): string[] {
   const seen = new Set<string>();
   for (const m of content.matchAll(MENTION_RE)) {
     const token = m[1]!;

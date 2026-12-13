@@ -27,7 +27,11 @@ export class ModelRegistryService {
   private models: Map<string, ModelDefinition> = new Map();
 
   constructor() {
-    const configPath = path.resolve(process.cwd(), 'config', 'providers.json');
+    const configPath = path.resolve(
+      process.cwd(),
+      process.env.LANGVIS_PROVIDERS_CONFIG ??
+        path.join('config', 'providers.json'),
+    );
 
     try {
       const raw = fs.readFileSync(configPath, 'utf-8');

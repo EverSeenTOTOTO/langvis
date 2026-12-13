@@ -10,7 +10,11 @@ import { traceGen, traceSync } from '@/server/utils/otel';
 import { ModelRegistryService } from '@/server/infrastructure/model-registry.service';
 import { stripThinking } from '@/server/modules/agent/domain/model/llm-text';
 import type { ModelDefinition, ModelType } from '@/shared/types/provider';
-import type { LlmPort, LlmStreamChunk } from '@/server/shared/llm.port';
+import type {
+  LlmPort,
+  LlmStreamChunk,
+  LlmChatResult,
+} from '@/server/shared/llm.port';
 import type {
   TextToSpeechInput,
   TextToSpeechOutput,
@@ -191,7 +195,7 @@ export class LlmProvider implements LlmPort {
     modelId: string | undefined,
     data: Partial<ChatCompletionCreateParams>,
     signal: AbortSignal,
-  ): AsyncGenerator<LlmStreamChunk, string, void> {
+  ): AsyncGenerator<LlmStreamChunk, LlmChatResult, void> {
     const resolved = this.resolveModel(modelId, 'chat');
     const providerId = this.resolveProviderId(resolved);
     const modelCode = this.resolveModelCode(resolved);
@@ -212,7 +216,7 @@ export class LlmProvider implements LlmPort {
 
     // 单次尝试的完整流式调用（create + 消费）；首 delta 前失败可重试
     const makeAttempt = () =>
-      traceGen<LlmStreamChunk, string>(
+      traceGen<LlmStreamChunk, LlmChatResult>(
         'gen_ai.chat',
         {
           'gen_ai.request.model': resolved,
@@ -233,8 +237,10 @@ export class LlmProvider implements LlmPort {
             );
 
             let content = '';
+            let responseId: string | undefined;
 
             for await (const chunk of response) {
+              responseId ??= chunk?.id || undefined;
               const choice = chunk?.choices?.[0];
               const finishReason = choice?.finish_reason;
               const delta = choice?.delta as
@@ -271,7 +277,7 @@ export class LlmProvider implements LlmPort {
               }
             }
 
-            return content;
+            return { content, ...(responseId && { responseId }) };
           })(),
       );
 

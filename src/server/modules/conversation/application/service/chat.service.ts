@@ -1,7 +1,4 @@
 import type { Conversation } from '@/shared/types/entities';
-import type { RunStatus } from '@/shared/types/agent';
-import type { ConversationEvent } from '@/shared/types/conversation-event';
-import { Role } from '@/shared/types/entities';
 import type { WorkspacePort } from '@/server/infrastructure/workspace/workspace.port';
 import { WORKSPACE_PORT } from '@/server/infrastructure/workspace/workspace.port';
 import {
@@ -10,7 +7,6 @@ import {
 } from '../../conversation.di-tokens';
 import type { ConversationRepositoryPort } from '../../domain/port/conversation.repository.port';
 import type { ConversationEventRepositoryPort } from '../../domain/port/conversation-event.repository.port';
-import { expandMentions } from './file-mention';
 import {
   configSchema,
   type ConversationConfig,
@@ -18,12 +14,10 @@ import {
 import { parse } from '@/server/utils/schemaValidator';
 import { ConversationNotFoundError } from '../../domain/errors';
 import { Inject } from '@nestjs/common';
-import Logger from '@/server/utils/logger';
 import { promises as fs } from 'fs';
 
+// 会话基础事实:激活、工作目录、归属校验、配置解析(turn/作业编排在 ConversationService)。
 export class ChatService {
-  private readonly logger = Logger.child({ source: 'ChatService' });
-
   constructor(
     @Inject(CONVERSATION_EVENT_REPOSITORY)
     private eventRepo: ConversationEventRepositoryPort,
@@ -88,84 +82,7 @@ export class ChatService {
     return conversation;
   }
 
-  // 开 turn 编排:校验归属 → @file 展开(持久化步,排队 turn 同样展开)→ 追加 user_input 事件。
-  async startTurn(params: {
-    conversationId: string;
-    userId: string;
-    userMessage: {
-      role: Role;
-      content: string;
-      attachments?: unknown;
-    };
-  }): Promise<{
-    turnId: string;
-    turnEvent: ConversationEvent;
-    userConfig: Record<string, unknown>;
-    workDir: string;
-  }> {
-    const conversation = await this.requireConversation(
-      params.conversationId,
-      params.userId,
-    );
-    const workDir = await this.resolveWorkDir(
-      params.conversationId,
-      params.userId,
-    );
-    const files = await expandMentions(
-      params.userMessage.content,
-      workDir,
-      this.workspaceService,
-    );
-
-    const [event] = await this.eventRepo.append(params.conversationId, [
-      {
-        type: 'user_input',
-        payload: {
-          content: params.userMessage.content,
-          files,
-        },
-      },
-    ]);
-
-    return {
-      turnId: event!.id,
-      turnEvent: event,
-      userConfig: conversation.config ?? {},
-      workDir,
-    };
-  }
-
-  getConversationEvents(conversationId: string): Promise<ConversationEvent[]> {
-    return this.eventRepo.findByConversationId(conversationId);
-  }
-
-  /** 该会话的开口 run(run_started 无 run_ended)——孤儿对账用。 */
-  async findOpenRuns(conversationId: string): Promise<string[]> {
-    const all = await this.eventRepo.findOpenRuns();
-    return all
-      .filter(r => r.conversationId === conversationId)
-      .map(r => r.runId);
-  }
-
-  /** 删除 seq ≥ 起点的全部事件(截断/rewind)。 */
-  async deleteEventsFromSeq(
-    conversationId: string,
-    seq: number,
-  ): Promise<number> {
-    return this.eventRepo.deleteFromSeq(conversationId, seq);
-  }
-
-  /** 会话级 workDir(无归属校验)——queued turn 出队/截断等非用户请求路径用。 */
-  async resolveConversationWorkspace(conversationId: string): Promise<string> {
-    const conv = await this.convRepo.findById(conversationId);
-    if (conv?.workspacePath) {
-      await fs.mkdir(conv.workspacePath, { recursive: true });
-      return conv.workspacePath;
-    }
-    return this.workspaceService.getWorkDir(conversationId);
-  }
-
-  /** 解析会话配置为 runtimeConfig（configSchema 全量 parse，边界处一次 as）。contextSize 按需派生。 */
+  /** 解析会话配置为 runtimeConfig（configSchema 全量 parse，边界处一次 as）。 */
   async resolveConversationConfig(
     conversationId: string,
   ): Promise<ConversationConfig | null> {
@@ -174,36 +91,13 @@ export class ChatService {
     return parse(configSchema, conv.config) as ConversationConfig;
   }
 
-  /** run 终态追加(幂等:部分唯一索引,重复追加吞错)。孤儿对账/取消收尾/boot 清扫共用。 */
-  async appendRunEnded(
-    conversationId: string,
-    runId: string,
-    status: RunStatus,
-    reason: string,
-  ): Promise<void> {
-    try {
-      await this.eventRepo.append(conversationId, [
-        { type: 'run_ended', runId, payload: { status, reason } },
-      ]);
-    } catch (err) {
-      this.logger.warn(`run_ended append skipped (likely duplicate)`, {
-        conversationId,
-        runId,
-        err: (err as Error)?.message ?? err,
-      });
+  /** 会话级 workDir(无归属校验)——作业启动、截断等非用户请求路径用。 */
+  async resolveConversationWorkspace(conversationId: string): Promise<string> {
+    const conv = await this.convRepo.findById(conversationId);
+    if (conv?.workspacePath) {
+      await fs.mkdir(conv.workspacePath, { recursive: true });
+      return conv.workspacePath;
     }
-  }
-
-  /** boot 清扫:开口 run(有 run_started 无 run_ended)统一驱至 failed。崩溃前的轮次已实时落日志。 */
-  async markInterruptedRuns(reason: string): Promise<number> {
-    const openRuns = await this.eventRepo.findOpenRuns();
-    for (const run of openRuns)
-      await this.appendRunEnded(
-        run.conversationId,
-        run.runId,
-        'failed',
-        reason,
-      );
-    return openRuns.length;
+    return this.workspaceService.getWorkDir(conversationId);
   }
 }

@@ -32,16 +32,23 @@ export class ConversationEventRepository
       let next = Number(maxRows[0]?.max ?? 0) + 1;
       const rows = events.map(data =>
         repo.create({
+          id: data.id,
           conversationId,
           seq: next++,
           type: data.type,
           runId: data.runId ?? null,
-          parentRunId: data.parentRunId ?? null,
           payload: data.payload,
         }),
       );
       return await repo.save(rows);
     });
+  }
+
+  async acquireConversationLock(conversationId: string): Promise<void> {
+    const repo = this.db.getRepository(ConversationEventEntity);
+    await repo.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+      conversationId,
+    ]);
   }
 
   async findByConversationId(
@@ -63,32 +70,6 @@ export class ConversationEventRepository
       where: { conversationId, runId },
       order: { seq: 'ASC' },
     });
-  }
-
-  async findOpenRuns(): Promise<
-    Array<{
-      conversationId: string;
-      runId: string;
-      parentRunId: string | null;
-    }>
-  > {
-    const repo = this.db.getRepository(ConversationEventEntity);
-    const started = await repo.find({
-      where: { type: 'run_started' },
-      order: { seq: 'ASC' },
-    });
-    const ended = await repo.find({
-      where: { type: 'run_ended' },
-      select: ['runId'],
-    });
-    const endedSet = new Set(ended.map(e => e.runId));
-    return started
-      .filter(e => e.runId && !endedSet.has(e.runId))
-      .map(e => ({
-        conversationId: e.conversationId,
-        runId: e.runId!,
-        parentRunId: e.parentRunId,
-      }));
   }
 
   async deleteFromSeq(conversationId: string, seq: number): Promise<number> {

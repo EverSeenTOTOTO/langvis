@@ -5,18 +5,22 @@ import type {
 } from '@/shared/types/conversation-event';
 
 export interface AppendEventInput {
+  /** 预先给定的行 id(turn 锚点:作业的 turnId 在排队时已发给客户端,入日志时必须原样落)。 */
+  id?: string;
   type: ConversationEventType;
   runId?: string | null;
-  parentRunId?: string | null;
   payload: ConversationEventPayload;
 }
 
 export interface ConversationEventRepositoryPort {
-  /** 追加(会话级 advisory-lock 序号分配;批内递增)。重复 run_started/run_ended 撞部分唯一索引抛错——调用方吞。 */
+  /** 追加(会话级 advisory-lock 序号分配;批内递增)。 */
   append(
     conversationId: string,
     events: AppendEventInput[],
   ): Promise<ConversationEvent[]>;
+
+  /** 取会话级 advisory xact lock(与 seq 分配同一把)——截断等需要与事件追加串行化的事务用。 */
+  acquireConversationLock(conversationId: string): Promise<void>;
 
   findByConversationId(conversationId: string): Promise<ConversationEvent[]>;
 
@@ -24,11 +28,6 @@ export interface ConversationEventRepositoryPort {
     conversationId: string,
     runId: string,
   ): Promise<ConversationEvent[]>;
-
-  /** 开口 run(有 run_started 无 run_ended)——boot sweep 与孤儿对账用。 */
-  findOpenRuns(): Promise<
-    Array<{ conversationId: string; runId: string; parentRunId: string | null }>
-  >;
 
   /** 删除 seq ≥ 起点的行(rewind/truncate),返回删除数。 */
   deleteFromSeq(conversationId: string, seq: number): Promise<number>;
