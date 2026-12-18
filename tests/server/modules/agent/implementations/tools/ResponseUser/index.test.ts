@@ -40,7 +40,7 @@ function makeTool(): ResponseUserTool {
 }
 
 describe('ResponseUserTool', () => {
-  it('无 tts：仅 text_chunk + delivered，不合成', async () => {
+  it('纯文本回复：只交付，不合成语音', async () => {
     const { ctx, tts } = makeCtx({ message: '你好！有什么我可以帮你的吗？' });
     const { events, output } = await collect(makeTool().call(ctx));
 
@@ -50,29 +50,16 @@ describe('ResponseUserTool', () => {
     expect(tts).not.toHaveBeenCalled();
   });
 
-  it('tts.enabled=false：不合成、无 audio', async () => {
+  it('带 voice：合成并 yield audio 事件', async () => {
     const { ctx, tts } = makeCtx({
       message: 'hi',
-      tts: { enabled: false, voice: 'V' },
-    });
-    const { events } = await collect(makeTool().call(ctx));
-
-    expect(events).toEqual([]);
-    expect(tts).not.toHaveBeenCalled();
-  });
-
-  it('tts.enabled=true：合成并 yield audio 事件', async () => {
-    const { ctx, tts } = makeCtx({
-      message: 'hi',
-      tts: { enabled: true, voice: 'zh_female_x', emotion: 'hate' },
+      voice: { voice: 'zh_female_x', emotion: 'hate' },
     });
     const { events, output } = await collect(makeTool().call(ctx));
 
-    expect(events[0]).toEqual({
-      type: 'audio',
-      filePath: 'tts/run_1.mp3',
-      voice: 'V',
-    });
+    expect(events).toEqual([
+      { type: 'audio', filePath: 'tts/run_1.mp3', voice: 'V' },
+    ]);
     expect(output).toEqual({ delivered: true });
     expect(tts).toHaveBeenCalledTimes(1);
     const [modelId, params] = tts.mock.calls[0]!;
@@ -85,23 +72,11 @@ describe('ResponseUserTool', () => {
     });
   });
 
-  it('tts.enabled=true 但无 voice：告警、无 audio、不抛', async () => {
-    const { ctx, tts } = makeCtx({ message: 'hi', tts: { enabled: true } });
-    const { events, output } = await collect(makeTool().call(ctx));
-
-    expect(events).toEqual([]);
-    expect(output).toEqual({ delivered: true });
-    expect(tts).not.toHaveBeenCalled();
-  });
-
-  it('tts 合成失败：文本仍交付、不抛、无 audio', async () => {
+  it('合成失败：文本仍交付、不抛、无 audio', async () => {
     const tts = vi.fn(async () => {
       throw new Error('boom');
     });
-    const { ctx } = makeCtx(
-      { message: 'hi', tts: { enabled: true, voice: 'V' } },
-      tts,
-    );
+    const { ctx } = makeCtx({ message: 'hi', voice: { voice: 'V' } }, tts);
     const { events, output } = await collect(makeTool().call(ctx));
 
     expect(events).toEqual([]);

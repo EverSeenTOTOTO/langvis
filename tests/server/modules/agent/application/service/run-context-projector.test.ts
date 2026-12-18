@@ -42,6 +42,12 @@ const user = (content: string) => row('user_input', { content, files: null });
 const out = (content: string) => row('assistant_output', { content });
 const obs = (observation: string, tool = 'bash') =>
   row('tool_result', { observation, tool });
+const loaded = (handle: string) => row('resource', { handle });
+const skillServiceOf = (bodies: Record<string, string>, info: unknown[] = []) =>
+  ({
+    getAllSkillInfo: async () => info,
+    getSkillContent: async (id: string) => bodies[id],
+  }) as never;
 
 /** 一个已完成轮次(4 行,约 45 字符)。 */
 function turnRows(tag: string): ConversationEvent[] {
@@ -91,21 +97,36 @@ function makeCtx(
 }
 
 function makeProjector(
-  opts: { contextSize?: number; snapshot?: string; fail?: boolean } = {},
+  opts: {
+    contextSize?: number;
+    snapshot?: string;
+    fail?: boolean;
+    toolService?: unknown;
+    skillService?: unknown;
+  } = {},
 ) {
   const offload = vi.fn(async () => ({
     $cached: '.langvis/offload/compact__fc_1a2b3c4d',
     $size: 4096,
     $preview: '',
   }));
-  const chatContent = vi.fn(async () => {
-    if (opts.fail) throw new Error('upstream down');
-    return opts.snapshot ?? 'SNAPSHOT';
-  });
+  const chatContent = vi.fn(
+    async (_modelId: unknown, data: { messages: { content: string }[] }) => {
+      if (opts.fail) throw new Error('upstream down');
+      void data;
+      return opts.snapshot ?? 'SNAPSHOT';
+    },
+  );
   const p = new RunContextProjector(
     { resolveContextSize: () => opts.contextSize } as never,
     { chatContent } as never,
     { offload } as unknown as CachePort,
+    (opts.toolService ?? { resolve: () => undefined }) as never,
+    (opts.skillService ??
+      ({
+        getAllSkillInfo: async () => [],
+        getSkillContent: async () => undefined,
+      } as never)) as never,
   );
   return { p, offload, chatContent };
 }
@@ -250,29 +271,94 @@ describe('RunContextProjector —— 视图接缝', () => {
     }
   });
 
-  it('pinned 结果不被折叠:summary 之后仍逐字可见', async () => {
-    const { p } = makeProjector({ contextSize: 600 });
+  it('已加载的资源不因压缩丢失:全文进保留区;summary 留下资源清单与执行账本,正文不重复进快照', async () => {
+    const { p, chatContent } = makeProjector({
+      contextSize: 1000,
+      snapshot: 'STATE',
+      skillService: skillServiceOf({ pdf: 'SKILL BODY' }, [
+        {
+          id: 'pdf',
+          name: 'PDF',
+          description: '把网页归档',
+          group: 'documents',
+        },
+      ]),
+    });
     const ctx = makeCtx(
       [
-        user('q-early'),
-        out('<tool_call>list_tools</tool_call>'),
-        obs('Observation: {schema}\n', 'list_tools'),
-        row('turn_ended', {
-          status: 'completed',
-          attempt: 1,
-          jobId: 'j0',
-        }),
-        ...history(12),
+        user('q1'),
+        out('<tool_call>load</tool_call>'),
+        loaded('skill:pdf'),
+        row('turn_ended', { status: 'completed', attempt: 1, jobId: 'j0' }),
+        ...history(18),
         user('q-inflight'),
       ],
       { threshold: 0.8 },
     );
 
     const view = await p.project(ctx);
-    const texts = contents(view.messages);
+
     expect(ctx.log.at(-1)!.type).toBe('compact');
-    expect(texts[0]).toMatch(/\[compacted history/);
-    expect(texts[1]).toBe('Observation: {schema}\n');
+    const texts = contents(view.messages);
+    expect(texts[0]).toContain(
+      '## Loaded resources\n- skill:pdf — 把网页归档 (full text is kept below)',
+    );
+    expect(texts[0]).toMatch(/## Execution ledger\n- bash ×\d+/);
+    // 保留区夹在中间:前面是更早轮次剩下的问答,后面是最近两轮的全过程
+    const zoneAt = texts.indexOf('Loaded skill:pdf\n\nSKILL BODY');
+    expect(zoneAt).toBeGreaterThan(0);
+    expect(texts.slice(1, zoneAt).some(t => /^q-t\d+$/.test(t))).toBe(true);
+    expect(texts.slice(zoneAt + 1)).toContain('<tool_call>t18</tool_call>');
+    // 快照的输入是被覆盖的历史,不含资源正文(它可重新加载,不必再压一遍)
+    const snapshotInput = chatContent.mock.calls[0]![1].messages.map(
+      m => m.content,
+    ).join('\n');
+    expect(snapshotInput).not.toContain('SKILL BODY');
+  });
+
+  it('保留区预算:窗口的一成;超出即淘汰最早加载的,至少留住最新一份,被淘汰的留重新加载提示', async () => {
+    const { p } = makeProjector({
+      contextSize: 30_000, // 预算 3000;阈下,不触发压缩
+      skillService: skillServiceOf({
+        a: 'A'.repeat(2000),
+        b: 'B'.repeat(2000),
+      }),
+    });
+    const loadTurn = (tag: string) => [
+      user(`q-${tag}`),
+      out(`<tool_call>load ${tag}</tool_call>`),
+      loaded(`skill:${tag.toLowerCase()}`),
+      row('turn_ended', { status: 'completed', attempt: 1, jobId: 'j0' }),
+    ];
+    const ctx = makeCtx(
+      [
+        ...loadTurn('A'),
+        ...loadTurn('B'),
+        ...turnRows('t1'),
+        ...turnRows('t2'),
+      ],
+      { threshold: 0.8 },
+    );
+
+    const view = await p.project(ctx);
+
+    expect(view.events.some(e => e.type === 'context_compacted')).toBe(false);
+    // 变老的两轮只留问答(最终回答就是那次 load 调用),全文只在保留区出现一次
+    expect(contents(view.messages)).toEqual([
+      'q-A',
+      '<tool_call>load A</tool_call>',
+      'q-B',
+      '<tool_call>load B</tool_call>',
+      'Loaded skill:b\n\n' +
+        'B'.repeat(2000) +
+        '\n\n(No longer kept in full — reload when needed: load skill=a)',
+      'q-t1',
+      '<tool_call>t1</tool_call>',
+      'Observation: t1\n',
+      'q-t2',
+      '<tool_call>t2</tool_call>',
+      'Observation: t2\n',
+    ]);
   });
 });
 

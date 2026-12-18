@@ -85,12 +85,14 @@ describe('JobControl —— 取消与 HITL 的跨实例路由', () => {
       'success',
     );
     expect(
-      await requester.control.submitInput('job_1', { a: 1 }, 'submit'),
+      await requester.control.submitInput('job_1', { a: 1 }, 'submit', 'req_9'),
     ).toBe('success');
+    // requestId（子 agent 上报的请求）原样到达持有实例的引擎
     expect(holder.engine.submitInput).toHaveBeenCalledWith(
       'job_1',
       { a: 1 },
       'submit',
+      'req_9',
     );
 
     (holder.engine.inputStatus as ReturnType<typeof vi.fn>).mockReturnValueOnce(
@@ -101,9 +103,10 @@ describe('JobControl —— 取消与 HITL 的跨实例路由', () => {
         schema: {},
       },
     );
-    expect(await requester.control.inputStatus('job_1')).toMatchObject({
-      exists: true,
-    });
+    expect(await requester.control.inputStatus('job_1', 'req_9')).toMatchObject(
+      { exists: true },
+    );
+    expect(holder.engine.inputStatus).toHaveBeenCalledWith('job_1', 'req_9');
   });
 
   it('HITL:作业不在跑/租约过期/无人应答 → not_found(不挂起)', async () => {

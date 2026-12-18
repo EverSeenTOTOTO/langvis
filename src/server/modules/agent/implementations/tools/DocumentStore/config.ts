@@ -26,6 +26,8 @@ export interface DocumentStoreOutput {
 
 export const config: ToolConfig<DocumentStoreInput, DocumentStoreOutput> = {
   name: 'DocumentStore Tool',
+  kind: 'write',
+  group: 'documents',
   description:
     'Store a document to the database. Chunking and embeddings are handled internally; pass the document via rawContent or rawFile.',
   inputSchema: {

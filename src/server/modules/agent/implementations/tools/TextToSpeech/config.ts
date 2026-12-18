@@ -21,6 +21,8 @@ export const config: ToolConfig<
   }
 > = {
   name: 'TextToSpeech Tool',
+  kind: 'write',
+  group: 'voice',
   description: 'Converts text to speech audio file using TTS API.',
   inputSchema: {
     type: 'object',

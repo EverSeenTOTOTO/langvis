@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { AgentRunExecutor } from '@/server/modules/agent/application/service/agent-run-executor';
 import { serializeAction } from '@/server/modules/agent/domain/model/react-message';
 import { Tool } from '@/server/modules/agent/domain/model/tool.base';
+import type { AgentRun } from '@/server/modules/agent/domain/model/agent-run.entity';
 import { ToolSet } from '@/server/modules/agent/domain/model/tool-set.vo';
 import { RunConfigVO } from '@/server/modules/agent/domain/model/run-config.vo';
 import type {
@@ -68,8 +69,9 @@ const params: LaunchParams = {
   runtimeConfig: { model: { modelId: 'test-model' } },
   prefix: [],
   events: [],
-  toolSet: ToolSet.of([{ id: ToolIds.RESPONSE_USER, mode: 'inline' }]),
-  interactive: true,
+  toolSet: ToolSet.of([
+    { id: ToolIds.RESPONSE_USER, mode: 'inline', kind: 'write' },
+  ]),
 };
 
 /** 上游挂住不出片,直到调用方 abort(外部取消的窗口)。 */
@@ -186,6 +188,36 @@ describe('AgentRunExecutor.launch —— 事件流契约(作业运行器消费)'
       false,
     );
     expect(executor.cancel('job_exec_test', 'again')).toBe(false);
+  });
+
+  it('子 agent 的 HITL 上报：requestId 命中登记 → 子 run；未登记或不带 → 作业自己的 run；释放后回落', async () => {
+    const executor = makeExecutor();
+    const gen = executor.launch(params);
+    await gen.next();
+    const parent = executor.getActiveRun('job_exec_test')!;
+    const child = {} as AgentRun;
+
+    executor.registerEscalation('tc_1#run_child', child);
+    expect(executor.resolveInputTarget('job_exec_test', 'tc_1#run_child')).toBe(
+      child,
+    );
+    // 登记按 requestId 全局可寻：换了作业 id 也找得到（控制面按父作业路由后再按 requestId 落到子 run）
+    expect(executor.resolveInputTarget('job_other', 'tc_1#run_child')).toBe(
+      child,
+    );
+    expect(executor.resolveInputTarget('job_exec_test', 'tc_1#gone')).toBe(
+      parent,
+    );
+    expect(executor.resolveInputTarget('job_exec_test')).toBe(parent);
+
+    executor.releaseEscalation('tc_1#run_child');
+    expect(executor.resolveInputTarget('job_exec_test', 'tc_1#run_child')).toBe(
+      parent,
+    );
+    for (;;) {
+      const r = await gen.next();
+      if (r.done) break;
+    }
   });
 
   it('round 工件随流产出但不进 AgentRun 内存事件流', async () => {

@@ -77,6 +77,13 @@ export class BackgroundTaskRegistry {
     return this.tasks.get(taskId);
   }
 
+  /** 某会话的全部后台任务（启动先后）。 */
+  listByConversation(conversationId: string): BackgroundTask[] {
+    return [...this.tasks.values()].filter(
+      task => task.conversationId === conversationId,
+    );
+  }
+
   /** 收集会话后台任务的未读输出（run 起注入 LLM 上下文），推进 fed 游标。 */
   collectConversationFeed(conversationId: string): string | null {
     const sections: string[] = [];

@@ -71,7 +71,7 @@ describe('WorkspaceService', () => {
     it('should create new file with content', async () => {
       const workDir = await service.getWorkDir('conv-write');
       const result = await service.writeFile('new.txt', 'content', workDir);
-      expect(result.size).toBe(7);
+      expect(result).toEqual({ size: 7, created: true });
       const actual = await fs.readFile(path.join(workDir, 'new.txt'), 'utf-8');
       expect(actual).toBe('content');
     });
@@ -86,12 +86,21 @@ describe('WorkspaceService', () => {
       expect(actual).toBe('deep');
     });
 
-    it('should throw if file already exists', async () => {
+    it('overwrites an existing file and reports created: false', async () => {
       const workDir = await service.getWorkDir('conv-write');
       await fs.writeFile(path.join(workDir, 'exist.txt'), 'old');
+      const result = await service.writeFile('exist.txt', 'new', workDir);
+      expect(result).toEqual({ size: 3, created: false });
+      expect(await fs.readFile(path.join(workDir, 'exist.txt'), 'utf-8')).toBe(
+        'new',
+      );
+    });
+
+    it('refuses paths that escape the workspace', async () => {
+      const workDir = await service.getWorkDir('conv-write');
       await expect(
-        service.writeFile('exist.txt', 'new', workDir),
-      ).rejects.toThrow('File already exists');
+        service.writeFile('../escape.txt', 'x', workDir),
+      ).rejects.toThrow('Invalid filename');
     });
   });
 

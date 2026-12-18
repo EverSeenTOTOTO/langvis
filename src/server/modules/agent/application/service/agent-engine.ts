@@ -24,15 +24,19 @@ export class AgentEngine implements AgentEnginePort {
     runId: string,
     data: unknown,
     action: 'submit' | 'cancel',
+    requestId?: string,
   ): 'not_found' | 'already_submitted' | 'success' {
     return (
-      this.executor.getActiveRun(runId)?.submitInput(data as never, action) ??
-      'not_found'
+      this.executor
+        .resolveInputTarget(runId, requestId)
+        ?.submitInput(data as never, action) ?? 'not_found'
     );
   }
 
-  inputStatus(runId: string) {
-    return this.executor.getActiveRun(runId)?.inputStatus() ?? null;
+  inputStatus(runId: string, requestId?: string) {
+    return (
+      this.executor.resolveInputTarget(runId, requestId)?.inputStatus() ?? null
+    );
   }
 
   disposeConversationBackgroundTasks(conversationId: string): void {

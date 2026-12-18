@@ -112,8 +112,8 @@ function setup(opts: SetupOpts = {}) {
     heartbeat: vi.fn().mockResolvedValue(opts.heartbeatOk ?? true),
   } as unknown as JobRepositoryPort;
   const prompt = {
-    getSystemPrompt: async () => 'SYS',
-    buildToolSet: () => ({}),
+    prefix: async () => [{ role: 'system', content: 'SYS' }],
+    buildToolSet: vi.fn(() => ({})),
   } as unknown as AgentPromptPort;
   const runner = new JobRunner(
     engine as unknown as AgentEnginePort,
@@ -136,6 +136,7 @@ function setup(opts: SetupOpts = {}) {
     calls,
     launches,
     conversation,
+    prompt,
   };
 }
 
@@ -208,13 +209,14 @@ describe('JobRunner —— 事件分流与终态收尾', () => {
       turnId: 'evt_turn',
       status: 'completed',
     });
-    // 引擎只拿 system 前缀 + 原始日志;会话环境另走视图末尾(视图与压缩都在引擎里发生)
+    // 引擎拿 [规则段, 固定段] 前缀 + 原始日志,工具集按会话配置构建;
+    // 会话环境另走视图末尾(视图与压缩都在引擎里发生)
     expect(s.launches[0]).toMatchObject({
       runId: 'job_1',
       workDir: '/tmp/w',
-      interactive: true,
     });
     expect(s.launches[0]!.prefix).toEqual([{ role: 'system', content: 'SYS' }]);
+    expect(s.prompt.buildToolSet).toHaveBeenCalledWith({});
     expect(s.launches[0]!.environment).toBe(
       '<session-context>u1</session-context>',
     );
@@ -249,6 +251,45 @@ describe('JobRunner —— 事件分流与终态收尾', () => {
     });
     const entries = await s.stream.read('job_1');
     expect(entries.map(e => e.event.type)).toEqual(['text_chunk', 'final']);
+  });
+
+  it('加载记录(resource)与工具摘要(digest)是落库工件:原样进事件日志,不进流', async () => {
+    const s = setup({
+      events: [
+        ev({ type: 'resource', handle: 'skill:pdf' }),
+        ev({
+          type: 'observation',
+          content: 'Observation: ok\n',
+          tool: 'bash',
+          digest: { cmd: 'ls', exitCode: 0 },
+        }),
+        ev({ type: 'text_chunk', content: 'ok' }),
+        ev({ type: 'final' }),
+      ],
+    });
+    bind(s.runner);
+    await run();
+
+    expect(s.appended.map(a => a.rows[0])).toEqual([
+      {
+        type: 'resource',
+        runId: 'job_1',
+        payload: { handle: 'skill:pdf' },
+      },
+      {
+        type: 'tool_result',
+        runId: 'job_1',
+        payload: {
+          observation: 'Observation: ok\n',
+          tool: 'bash',
+          digest: { cmd: 'ls', exitCode: 0 },
+        },
+      },
+    ]);
+    expect((await s.stream.read('job_1')).map(e => e.event.type)).toEqual([
+      'text_chunk',
+      'final',
+    ]);
   });
 
   it('确定性失败:半截文本随终态事务落库,errorCode 透传,流以 error 收尾', async () => {
@@ -361,7 +402,10 @@ describe('JobRunner —— 事件分流与终态收尾', () => {
         findByConversationId: vi.fn().mockResolvedValue([]),
       } as never,
       { heartbeat: vi.fn().mockResolvedValue(false) } as never,
-      { getSystemPrompt: async () => 'SYS', buildToolSet: () => ({}) } as never,
+      {
+        prefix: async () => [{ role: 'system', content: 'SYS' }],
+        buildToolSet: () => ({}),
+      } as never,
       'inst_test',
     );
     runner2.heartbeatMs = 2;

@@ -16,6 +16,7 @@ import { CumulativeBudgetHook } from '@/server/modules/agent/application/hooks/c
 import { StuckHook } from '@/server/modules/agent/application/hooks/stuck-hook';
 import { MaxIterationsHook } from '@/server/modules/agent/application/hooks/max-iterations-hook';
 import { RunContextProjector } from '@/server/modules/agent/application/service/run-context-projector';
+import { ToolOutputPipeline } from '@/server/modules/agent/domain/model/tool-output-pipeline';
 import { ToolSet } from '@/server/modules/agent/domain/model/tool-set.vo';
 import { ToolNotFoundError } from '@/server/modules/agent/domain/errors';
 import { ModelRegistryService } from '@/server/infrastructure/model-registry/model-registry.service';
@@ -132,6 +133,20 @@ describe('parseResponse', () => {
     ).not.toThrow();
   });
 
+  it('call_subagents 是控制流工具：所有子任务必须放进同一次调用，也不能与其它工具同批', () => {
+    const spawn = (brief: string) =>
+      `<tool_call><tool>call_subagents</tool><input><children><brief>${brief}</brief></children></input></tool_call>`;
+    expect(() => parseResponse(`${spawn('a')}\n${spawn('b')}`)).toThrow(
+      /control-flow/,
+    );
+    expect(() =>
+      parseResponse(
+        `${spawn('a')}\n<tool_call><tool>web_fetch</tool><input><url>x</url></input></tool_call>`,
+      ),
+    ).toThrow(/control-flow/);
+    expect(() => parseResponse(spawn('a'))).not.toThrow();
+  });
+
   it('无 tool_call 包裹的裸 tool/input 仍按单动作解析（legacy 兼容）', () => {
     expect(parseResponse('<tool>x</tool><input><a>1</a></input>')).toEqual([
       { tool: 'x', input: { a: 1 } },
@@ -154,6 +169,7 @@ const responseUser = (message: string): string =>
 interface ToolHandlerResult {
   output?: unknown;
   error?: string;
+  digest?: Record<string, string | number | boolean>;
 }
 type ToolHandler = (
   toolName: string,
@@ -248,6 +264,7 @@ function fakeExecuteTool(handler: ToolHandler): ToolExecutor {
         return {
           status: 'failed',
           observation: `Error executing tool "${toolName}": ${res.error}`,
+          digest: { failed: true },
         };
       }
       const { output } = res;
@@ -256,6 +273,8 @@ function fakeExecuteTool(handler: ToolHandler): ToolExecutor {
         status: 'completed',
         observation:
           typeof output === 'string' ? output : JSON.stringify(output),
+        output,
+        ...(res.digest && { digest: res.digest }),
       };
     })();
   };
@@ -288,11 +307,21 @@ const buildHooks = () => [
   new StuckHook(),
   new MaxIterationsHook(),
 ];
+// 投影器解析已加载资源要用的两个服务；这些用例不加载资源，给空实现即可。
+const resourceStubs = {
+  toolService: { resolve: () => undefined },
+  skillService: {
+    getAllSkillInfo: async () => [],
+    getSkillContent: async () => undefined,
+  },
+};
 const buildProjector = () =>
   new RunContextProjector(
     providerServiceMock as never,
     summaryStubLlm(),
     makeMockCache(),
+    resourceStubs.toolService as never,
+    resourceStubs.skillService as never,
   );
 
 // Assemble a real `AgentRunContext` (real `AgentRun`/`RunConfigVO`) with scripted LLM,
@@ -323,8 +352,8 @@ function buildCtx(opts: BuildCtxOptions): BuiltCtx {
     projected: [],
     hooks: opts.hooks ?? new HookPlan(buildHooks()),
     projector: opts.projector ?? buildProjector(),
+    pipeline: new ToolOutputPipeline(makeMockCache(), undefined),
     toolSet: opts.toolSet,
-    interactive: true,
   };
   return { ctx, run, calls, runTool: fakeExecuteTool(opts.handler) };
 }
@@ -733,6 +762,8 @@ describe('runReactLoop', () => {
           { resolveContextSize: () => 100 } as never,
           summaryStubLlm(),
           makeMockCache(),
+          resourceStubs.toolService as never,
+          resourceStubs.skillService as never,
         ),
       });
 
@@ -806,13 +837,104 @@ describe('runReactLoop', () => {
     });
   });
 
+  describe('加载记录与摘要', () => {
+    const loadHandler: ToolHandler = (name, args) =>
+      name === 'load'
+        ? {
+            output: {
+              handle: `skill:${(args as { skill: string }).skill}`,
+              chars: 5,
+            },
+          }
+        : { output: `${name}_result` };
+
+    it('load 成功 → 落一条 resource 行(只记句柄),不落 Observation;随后模型照常收尾', async () => {
+      const { ctx, calls, runTool } = buildCtx({
+        responses: [call('load', { skill: 'pdf' }), responseUser('ok')],
+        handler: loadHandler,
+      });
+
+      const events = await collect(runReactLoop(ctx, runTool));
+
+      expect(events.filter(e => e.type === 'resource')).toEqual([
+        { type: 'resource', handle: 'skill:pdf' },
+      ]);
+      expect(events.some(e => e.type === 'observation')).toBe(false);
+      expect(ctx.log.map(e => e.type)).toEqual([
+        'assistant_output',
+        'resource',
+        'assistant_output',
+      ]);
+      // 第二步模型看到的是加载记录本身(正文由视图按句柄现取)
+      expect(calls[1]!.messages.map(m => m.content)).toEqual([
+        'do the task',
+        expect.stringContaining('<tool>load</tool>'),
+        'Loaded skill:pdf\n\n[no longer available]', // 测试投影器的技能服务是空实现 → 占位
+      ]);
+    });
+
+    it('重复加载同一句柄 → 不再落 resource 行,只回一句已加载', async () => {
+      const { ctx, runTool } = buildCtx({
+        responses: [
+          call('load', { skill: 'pdf' }),
+          call('load', { skill: 'pdf' }),
+          responseUser('ok'),
+        ],
+        handler: loadHandler,
+      });
+
+      const events = await collect(runReactLoop(ctx, runTool));
+
+      expect(events.filter(e => e.type === 'resource')).toHaveLength(1);
+      const nudge = events.find(e => e.type === 'observation') as {
+        content: string;
+      };
+      expect(nudge.content).toBe('Observation: skill:pdf is already loaded.\n');
+    });
+
+    it('load 失败(句柄不存在)→ tool_error 与失败 Observation,不落 resource 行', async () => {
+      const { ctx, runTool } = buildCtx({
+        responses: [call('load', { skill: 'nope' }), responseUser('ok')],
+        handler: (name, _args) =>
+          name === 'load'
+            ? { error: "Skill 'nope' not found. Available: pdf" }
+            : { output: 'x' },
+      });
+
+      const events = await collect(runReactLoop(ctx, runTool));
+
+      expect(events.some(e => e.type === 'tool_error')).toBe(true);
+      expect(events.some(e => e.type === 'resource')).toBe(false);
+      expect(events.find(e => e.type === 'observation')).toMatchObject({
+        tool: 'load',
+        digest: { failed: true },
+      });
+    });
+
+    it('工具摘要随 Observation 落库(执行账本的原料)', async () => {
+      const { ctx, runTool } = buildCtx({
+        responses: [call('bash', { command: 'ls' }), responseUser('ok')],
+        handler: () => ({
+          output: { exitCode: 0 },
+          digest: { cmd: 'ls', exitCode: 0 },
+        }),
+      });
+
+      const events = await collect(runReactLoop(ctx, runTool));
+      expect(events.find(e => e.type === 'observation')).toMatchObject({
+        tool: 'bash',
+        digest: { cmd: 'ls', exitCode: 0 },
+      });
+    });
+  });
+
   describe('ParallelBatch', () => {
-    /** 批调度测试用工具集：web_fetch/document_search 声明 parallel，bash 未声明（serial）。 */
+    /** 批调度测试用工具集：web_fetch/document_search 是 read，bash 是 write（栅栏）。 */
     const batchToolSet = () =>
       ToolSet.of([
-        { id: 'web_fetch', mode: 'listed', concurrency: 'parallel' },
-        { id: 'document_search', mode: 'listed', concurrency: 'parallel' },
-        { id: 'bash', mode: 'listed' },
+        { id: 'web_fetch', mode: 'listed', kind: 'read' },
+        { id: 'document_search', mode: 'listed', kind: 'read' },
+        { id: 'bash', mode: 'listed', kind: 'write' },
       ]);
 
     /** 受控 ToolExecutor：记录 start/end 日志；fetchTotal>1 时 web_fetch 等全部启动后才完成（制造重叠窗口）。 */

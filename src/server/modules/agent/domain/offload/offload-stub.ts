@@ -1,5 +1,4 @@
 import { ToolIds } from '@/shared/constants';
-import type { ParsedAction } from '@/server/modules/agent/domain/port/agent-run-context.port';
 import type { CachedReference } from '@/server/modules/agent/domain/port/cache.port';
 
 export const OBSERVATION_PREFIX = 'Observation: ';
@@ -33,7 +32,10 @@ export function cappedObservation(
 }
 
 // 动作 → 落盘文件名里的语义 hint：tool + 首个 scalar 入参；bash 取命令动词。
-export function hintFromAction(parsed: ParsedAction): string {
+export function hintFromAction(parsed: {
+  tool: string;
+  input: Record<string, unknown>;
+}): string {
   const { tool, input } = parsed;
   if (tool === ToolIds.BASH) {
     const cmd = (input as { command?: unknown }).command;

@@ -43,7 +43,6 @@ describe('createRun（前缀直通 + 日志镜像 + bg feed 垫尾）', () => {
       prefix,
       events,
       toolSet: {} as never,
-      interactive: true,
     });
 
     expect(ctx.prefix).toEqual(prefix);
@@ -63,7 +62,6 @@ describe('createRun（前缀直通 + 日志镜像 + bg feed 垫尾）', () => {
       environment: '<session-context>env</session-context>',
       events: [] as ConversationEvent[],
       toolSet: {} as never,
-      interactive: true,
     } as const;
 
     const main = await makeExecutor('[bash] job done').createRun(base);

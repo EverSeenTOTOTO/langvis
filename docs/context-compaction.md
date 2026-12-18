@@ -10,25 +10,26 @@
 
 ## 词汇表
 
-| 术语              | 含义                                                                  | 在代码/数据里                                                                  |
-| ----------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| 日志              | 会话的全部事实,只追加,唯一事实源;气泡从这里出                         | `conversation_events` 表                                                       |
-| 行                | 日志里的一条记录                                                      | `ConversationEvent`(`user_input`/`assistant_output`/`tool_result`/`compact`/…) |
-| 轮次              | 用户提一次问 → 生成一个回答;提问行是它的锚                            | 一条 `user_input` 到其 `turn_ended`                                            |
-| 步 / tick         | ReAct 循环的一次迭代:调一次模型 →(可能)执行工具 → 追加行              | `runReactLoop` 的一次循环                                                      |
-| 在途              | 轮次已开始(提问已入日志)但还没到终态                                  | 有 `user_input`、尚无对应的 `turn_ended`                                       |
-| 视图              | 模型这一刻看到的消息列表;由日志**只读**算出                           | `projectContext(events, { prefix, trailer })`                                  |
-| 前缀              | 视图开头永不折叠的常驻部分                                            | `ctx.prefix`(只有 system prompt;子 agent 为 system + 任务)                     |
-| 日志镜像          | 引擎内存里的事件数组:启动时读出的历史 + 运行中追加的行                | `ctx.log`,与落库行一一对应                                                     |
-| summary 行 / 压缩 | 往日志**追加**一条 `compact` 行;它的 `cut` 表示"我之前的行都被我覆盖" | `compact { content, cut?, archivePath? }`                                      |
-| cut               | 最新 summary 行声明的渲染起点:只渲染 `seq ≥ cut` 的行                 | `CompactPayload.cut`                                                           |
-| 快照              | 压缩时让模型写的结构化摘要(七字段)                                    | `SNAPSHOT_PROMPT` 的输出,是 summary 内容的一部分                               |
-| 保留窗口          | 压缩时尽量逐字留下的近期范围                                          | `contextSize × KEEP_RATIO`                                                     |
-| 归档              | 被覆盖区域的原文写成的文件,供模型 `rg` 回查                           | `<workDir>/.langvis/offload/compact__fc_<id>`                                  |
-| 阈值              | 视图 tokens 超过 `contextSize × threshold` 就压缩                     | `context.threshold`,默认 0.8                                                   |
-| 桩                | 工具结果超限时上下文里留下的那一小段(预览 + 路径 + 指引)              | `ToolCall.observationFor`                                                      |
-| pinned            | 结果必须原样留在上下文的工具                                          | `PINNED_TOOLS`(`list_tools`、`skill_call`)                                     |
-| 接缝              | 主循环留给外部机制的调用点;只有视图与守卫两个                         | `ctx.projector.project`、`ctx.hooks.review`                                    |
+| 术语              | 含义                                                                        | 在代码/数据里                                                                  |
+| ----------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| 日志              | 会话的全部事实,只追加,唯一事实源;气泡从这里出                               | `conversation_events` 表                                                       |
+| 行                | 日志里的一条记录                                                            | `ConversationEvent`(`user_input`/`assistant_output`/`tool_result`/`compact`/…) |
+| 轮次              | 用户提一次问 → 生成一个回答;提问行是它的锚                                  | 一条 `user_input` 到其 `turn_ended`                                            |
+| 步 / tick         | ReAct 循环的一次迭代:调一次模型 →(可能)执行工具 → 追加行                    | `runReactLoop` 的一次循环                                                      |
+| 在途              | 轮次已开始(提问已入日志)但还没到终态                                        | 有 `user_input`、尚无对应的 `turn_ended`                                       |
+| 视图              | 模型这一刻看到的消息列表;由日志**只读**算出                                 | `projectContext(events, { prefix, trailer })`                                  |
+| 前缀              | 视图开头永不折叠的常驻部分                                                  | `ctx.prefix`(只有 system prompt;子 agent 为 system + 任务)                     |
+| 日志镜像          | 引擎内存里的事件数组:启动时读出的历史 + 运行中追加的行                      | `ctx.log`,与落库行一一对应                                                     |
+| summary 行 / 压缩 | 往日志**追加**一条 `compact` 行;它的 `cut` 表示"我之前的行都被我覆盖"       | `compact { content, cut?, archivePath? }`                                      |
+| cut               | 最新 summary 行声明的渲染起点:只渲染 `seq ≥ cut` 的行                       | `CompactPayload.cut`                                                           |
+| 快照              | 压缩时让模型写的结构化摘要(七字段)                                          | `SNAPSHOT_PROMPT` 的输出,是 summary 内容的一部分                               |
+| 保留窗口          | 压缩时尽量逐字留下的近期范围                                                | `contextSize × KEEP_RATIO`                                                     |
+| 归档              | 被覆盖区域的原文写成的文件,供模型 `rg` 回查                                 | `<workDir>/.langvis/offload/compact__fc_<id>`                                  |
+| 阈值              | 视图 tokens 超过 `contextSize × threshold` 就压缩                           | `context.threshold`,默认 0.8                                                   |
+| 桩                | 工具结果超限时上下文里留下的那一小段(预览 + 路径 + 指引)                    | `ToolCall.observationFor`                                                      |
+| 保留区            | 视图里固定展示已加载资源全文的一段:按句柄、有预算、不因轮次变老或压缩而丢失 | `projectContext` 的保留区段                                                    |
+| 加载记录          | 模型调 `load` 取回一份资源后落在日志里的那行,只记句柄                       | `resource { handle }`                                                          |
+| 接缝              | 主循环留给外部机制的调用点;只有视图与守卫两个                               | `ctx.projector.project`、`ctx.hooks.review`                                    |
 
 "历史"与"上下文"不是一回事:**历史 = 日志里的全部事实(用户可见),上下文 = 视图。压缩只动后者。**
 轮内、轮间不区分:在途轮次就是"最近一轮",同一个视图函数、同一种 summary 行。
@@ -36,14 +37,15 @@
 ## 规则 1:视图是一个纯函数
 
 ```
-视图 = prefix ─ 最新 summary 的内容 ─ pinned 行 ─ seq ≥ cut 的行 ─ trailer
+视图 = prefix ─ 最新 summary 的内容 ─ 更早的轮次 ─ 保留区 ─ 最近两轮 ─ trailer
 ```
 
 - **行的渲染**:`user_input` → user(`@file` 展开紧跟其后,单独一条);`assistant_output` → assistant(信封原文);
   `tool_result` → user;`turn_ended`、summary 行自身、旧的 `run_snapshot` / `context` 行不进视图。
 - **轮次规则**:最近两轮(在途的那轮和它前一轮)留全过程;更早的只留提问和最终回答;
   没有产出的旧轮次给一条终态说明(`[Generation failed: …]`)。
-- **pinned**:被覆盖区间里的 `list_tools` 结果(工具 schema)和 `skill` 正文,每个工具留最近一次。
+- **保留区**:已加载资源(`load` 取回的工具参数与技能正文)的全文,按句柄排在更早轮次与最近两轮之间;
+  加载的那一轮还在最近两轮里时正文原位出现,不重复。细则见 [tools-and-skills.md](tools-and-skills.md)。
 - **trailer**:垫在全部行之后的不落库内容——会话环境(日期、git 概要、工作区根目录)在前,后台任务的未读输出在后。
 
 压缩点之间视图严格只追加。只有两处有界的改写:summary 落下的那一刻;轮次边界上"前前轮"从全过程降为问答
@@ -75,8 +77,8 @@ LLM 报错或空结果:不落行、视图不变,日志再长 8 行后才重试�
 
 工具结果(序列化后)超过 `context.toolOutputCap`(默认 8000 字符)→ **全文落盘**,回灌给模型的只剩桩:
 头部预览 1536 字符 + 路径 + 取用指引(`rg -n "<keyword>" -C3 <file>` / `sed -n`,不要整读)。
-`untrusted` 工具的标签保持平衡(预览在内、指引在外);`PINNED_TOOLS` 豁免。
-流上的 `tool_result` 事件仍带全文(前端展示的真相);日志里的 `tool_result` 行是桩,并带 `tool` 名供规则 1 识别 pinned。
+`untrusted` 工具的标签保持平衡(预览在内、指引在外)。
+流上的 `tool_result` 事件仍带全文(前端展示的真相);日志里的 `tool_result` 行是桩,并带 `tool` 名与结构化摘要。
 
 ## 规则 4:主循环只有两个接缝
 
@@ -93,15 +95,15 @@ for (;;) {
 
 ## 保留与丢弃
 
-| 内容                                                         | 压缩后                    | 去向                          |
-| ------------------------------------------------------------ | ------------------------- | ----------------------------- |
-| 被覆盖轮次的用户提问原文                                     | **保留**(逐字;超长截首尾) | summary 行                    |
-| 保留窗口内的轮次(按整轮)                                     | **保留**(逐字)            | 日志行                        |
-| `list_tools` schema / `skill` 正文                           | **保留**(每工具最近一次)  | 日志行                        |
-| 未被覆盖的更早轮次                                           | 只留提问和最终回答        | 日志行                        |
-| 被覆盖轮次的工具调用、工具结果、中间回答                     | 丢弃 → 快照概括           | 归档文件(原文可回查)          |
-| 超限的工具产出正文                                           | 从一开始就不进上下文      | `<workDir>/.langvis/offload/` |
-| `turn_ended`、旧 summary、旧 `run_snapshot`、旧 `context` 行 | 不进视图                  | —                             |
+| 内容                                                         | 压缩后                     | 去向                          |
+| ------------------------------------------------------------ | -------------------------- | ----------------------------- |
+| 被覆盖轮次的用户提问原文                                     | **保留**(逐字;超长截首尾)  | summary 行                    |
+| 保留窗口内的轮次(按整轮)                                     | **保留**(逐字)             | 日志行                        |
+| 已加载的工具参数 / 技能正文(保留区内)                        | **保留**(有预算)           | `resource` 行 + 按句柄现取    |
+| 未被覆盖的更早轮次                                           | 只留提问和最终回答         | 日志行                        |
+| 被覆盖轮次的工具调用、工具结果、中间回答                     | 丢弃 → 执行账本 + 快照概括 | 归档文件(原文可回查)          |
+| 超限的工具产出正文                                           | 从一开始就不进上下文       | `<workDir>/.langvis/offload/` |
+| `turn_ended`、旧 summary、旧 `run_snapshot`、旧 `context` 行 | 不进视图                   | —                             |
 
 ## 契约
 
@@ -110,8 +112,10 @@ for (;;) {
    单测与 e2e 都断言"上一次请求(去掉末尾那块)是下一次请求的前缀"。
 3. **镜像 ↔ 落库**:`ctx.log` 与 `conversation_events` 一一对应、顺序一致——镜像行的 `seq` = 末行 + 1,
    与数据库分配的相同。前提是运行中只有本作业写日志,且运行器逐个 await 落库后才拉下一个事件。
-4. **两把尺子**:压缩阈值量的是完整视图(含前缀与末尾的环境块,它们同样占窗口);状态条只量日志行,
+4. **两把尺子**:压缩阈值量的是完整视图(含前缀、保留区与末尾的环境块,它们同样占窗口);状态条只量日志行,
    所以这部分越大,条到阈值时的读数越低。
+5. **压缩留痕**:compact 行里由代码写出已加载资源清单与执行账本(结构化,不交给自然语言快照);
+   保留区里的资源不进归档、不重复进快照输入。
 
 ## 配置
 
@@ -144,7 +148,7 @@ CLI 端收到 `context_compacted` 后显示一行 INFO(`🗜 上下文已压缩 
 
 ## 测试地图
 
-- 视图:`tests/server/shared/context/view.test.ts`(形状、轮次规则、cut、pinned、trailer、旧行兼容、只追加)。
+- 视图:`tests/server/shared/context/view.test.ts`(形状、轮次规则、cut、保留区、trailer、旧行兼容、只追加)。
 - 压缩:`tests/server/shared/compaction/compactor.test.ts`(单次、对半递归、收敛);
   `run-context-projector.test.ts`(切点、逐字保留、归档、冷却、溢出、首 tick 含前缀、视图只追加)。
 - 写入限时流:`tests/server/modules/agent/domain/offload/offload-stub.test.ts`。

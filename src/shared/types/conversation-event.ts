@@ -8,6 +8,7 @@ export type ConversationEventType =
   | 'user_input' // 用户输入(turn 锚点,id 即 turnId)
   | 'assistant_output' // LLM 轮次定稿全文(原始工具调用信封,含末轮 response_user)
   | 'tool_result' // Observation 回灌(与模型所见逐字一致;含解析错误提示、空响应 nudge)
+  | 'resource' // 加载记录:模型调 load 取回的资源句柄;正文不落库,渲染时按句柄现取
   | 'compact' // 压缩产出的 summary 行:cut 之前的行被它覆盖
   | 'context' // 旧数据:首激活时写入的会话环境快照,不再写入(环境由前缀现算),投影时忽略
   | 'assistant_partial' // 中断/失败/取消时在途轮次的半截文本(保留作历史与中断标记)
@@ -29,8 +30,17 @@ export interface AssistantOutputPayload {
 
 export interface ToolResultPayload {
   observation: string;
-  /** 产出该结果的工具名（视图据此识别 pinned 结果）；旧行可能没有。 */
+  /** 产出该结果的工具名；旧行可能没有。 */
   tool?: string;
+  /** 结构化摘要(工具自述,如 bash 的 {cmd, exitCode});执行账本据此汇总,失败带 failed: true。 */
+  digest?: ToolDigest;
+}
+
+export type ToolDigest = Record<string, string | number | boolean>;
+
+/** 加载记录:只记句柄(skill:<id> / tool:<id>),正文由视图按句柄现取。 */
+export interface ResourcePayload {
+  handle: string;
 }
 
 export interface ContentPayload {
@@ -41,7 +51,7 @@ export interface ContentPayload {
 export interface CompactPayload {
   /** 所有用户提问原文 + 状态快照 + 归档指引。 */
   content: string;
-  /** 视图只渲染 seq ≥ cut 的行(加 pinned 与 context 行);缺省(旧行)= 本行 seq + 1。 */
+  /** 视图只渲染 seq ≥ cut 的行;缺省(旧行)= 本行 seq + 1。 */
   cut?: number;
   /** 被覆盖部分的原文归档(workDir 相对路径),模型可 rg 回查。 */
   archivePath?: string;
@@ -63,6 +73,7 @@ export type ConversationEventPayload =
   | UserInputPayload
   | AssistantOutputPayload
   | ToolResultPayload
+  | ResourcePayload
   | CompactPayload
   | ContentPayload
   | AssistantPartialPayload

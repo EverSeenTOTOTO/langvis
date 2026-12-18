@@ -30,6 +30,7 @@ export const SNAPSHOT_PROMPT = Prompt.empty()
       '  <artifact_trail>evolution of critical files/symbols: what changed and why</artifact_trail>',
       '  <file_system_state>current view of relevant filesystem (cwd, created/read/edited paths)</file_system_state>',
       '  <recent_actions>fact-based summary of recent tool calls and results</recent_actions>',
+      '  <active_workflows>skills whose instructions you are currently following and the step you are on; "none" if not applicable</active_workflows>',
       '  <task_state>plan and the IMMEDIATE next step, marked [DONE]/[IN PROGRESS]/[TODO]</task_state>',
       '</snapshot>',
     ].join('\n'),

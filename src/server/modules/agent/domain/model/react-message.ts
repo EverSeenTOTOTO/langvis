@@ -15,12 +15,12 @@ export const PARSE_ERROR_OBSERVATION_PREFIX =
 export const EMPTY_RESPONSE_NUDGE =
   'Observation: [System] Your previous response was empty. Provide a tool call now (or answer via response_user).';
 
-// 控制流工具：改变 run 终态或协调态（应答/提问/换绑工具集），不参与多块并发
+// 控制流工具：决定对话走向（应答/提问/加载/派生子任务），必须是一次响应里唯一的动作
 const CONTROL_FLOW_TOOLS = new Set<string>([
   ToolIds.RESPONSE_USER,
   ToolIds.ASK_USER,
-  ToolIds.LIST_TOOLS,
-  ToolIds.SKILL_CALL,
+  ToolIds.LOAD,
+  ToolIds.CALL_SUBAGENTS,
 ]);
 
 /** 解析 ReAct 响应为动作数组：多个 <tool_call> 块 = 并发批；无包裹的裸 tool/input 按单动作兼容。 */

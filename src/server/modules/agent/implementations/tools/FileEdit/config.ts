@@ -16,6 +16,8 @@ export interface FileEditOutput {
 
 export const config: ToolConfig<FileEditInput, FileEditOutput> = {
   name: 'file_edit',
+  kind: 'write',
+  group: 'core',
   description:
     'Edit an existing file by replacing text. Requires user confirmation. Only the first occurrence of old_string is replaced. Use for precise, targeted modifications.',
   inputSchema: {

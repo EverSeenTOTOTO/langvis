@@ -61,24 +61,28 @@ function fitTotal(asks: string[]): string[] {
   ];
 }
 
-/** summary 行内容：提问原文 + 状态快照 + 归档指引。 */
+/** summary 行内容：提问原文 + 已加载资源 + 执行账本 + 状态快照 + 归档指引。 */
 export function buildSummaryContent(opts: {
   asks: string[];
   snapshot: string;
   archivePath?: string;
+  /** 已加载资源清单（代码生成）：哪些全文仍在、哪些需要重新加载。 */
+  resources?: string;
+  /** 执行账本（代码生成）：动过哪些文件、跑过哪些命令及结果。 */
+  ledger?: string;
 }): string {
   const asks = opts.asks.map((ask, i) => `${i + 1}. ${ask}`).join('\n\n');
   const archive = opts.archivePath
     ? `Full text of the compacted part is saved at ${opts.archivePath} (relative to your workDir; bash cwd=workDir). Look up details on demand: rg -n "<keyword>" -C3 ${opts.archivePath}. Do NOT cat the whole file.`
     : 'The compacted part is no longer available verbatim.';
+  const sections = [
+    ['User requests (verbatim, chronological)', asks],
+    ['Loaded resources', opts.resources],
+    ['Execution ledger', opts.ledger],
+    ['State snapshot', opts.snapshot],
+    ['Archive', archive],
+  ].filter(([, body]) => body);
   return `[compacted history — earlier context was summarized; the user's own requests are kept verbatim below]
 
-## User requests (verbatim, chronological)
-${asks}
-
-## State snapshot
-${opts.snapshot}
-
-## Archive
-${archive}`;
+${sections.map(([title, body]) => `## ${title}\n${body}`).join('\n\n')}`;
 }

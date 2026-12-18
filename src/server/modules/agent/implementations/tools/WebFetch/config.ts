@@ -30,7 +30,8 @@ export type WebFetchOutput = WebFetchOutputConcise | WebFetchOutputDetailed;
 
 export const config: ToolConfig<WebFetchInput, WebFetchOutput> = {
   name: 'web_fetch',
-  concurrency: 'parallel',
+  kind: 'read',
+  group: 'core',
   untrustedOutput: true,
   description:
     'Fetch and extract main content from a web page URL; choose concise (default) or detailed output via response_format.',

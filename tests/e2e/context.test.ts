@@ -15,6 +15,7 @@ import { Role } from '@/shared/types/entities';
 import type { LlmMessage } from '@/shared/types/entities';
 import type {
   CompactPayload,
+  ResourcePayload,
   ToolResultPayload,
 } from '@/shared/types/conversation-event';
 import { estimateTokens } from '@/server/utils/estimateTokens';
@@ -400,4 +401,52 @@ describe('上下文 —— 跨轮压缩', () => {
     ]);
     expect(bubbles.at(-1)).toMatchObject({ role: 'assistant', content: 'ok' });
   }, 60_000);
+});
+
+describe('上下文 —— 已加载资源', () => {
+  it('load → 日志只记句柄;正文按句柄现取,轮次变老之后仍在视图里', async () => {
+    const conversationId = await newConversation({
+      model: { modelId: 'fake:chat' },
+    });
+    const before = fake.requests.length;
+    fake.turns.push({ chunks: [envelope('load', { skill: 'translate' })] }, {});
+
+    await start(conversationId, 'translate this');
+    await waitJobDone(conversationId);
+
+    // 日志:加载记录只记句柄,不存正文
+    const record = (await logOf(conversationId)).find(
+      r => r.type === 'resource',
+    )!;
+    expect((record.payload as ResourcePayload).handle).toBe('skill:translate');
+
+    // 加载后的下一步:模型看到的是技能正文
+    const [, afterLoad] = fake.requests.slice(before);
+    expect(
+      afterLoad!.messages.some(m =>
+        m.content.startsWith('Loaded skill:translate\n\n## 角色'),
+      ),
+    ).toBe(true);
+
+    // 再聊两轮,加载那一轮已经退出最近两轮:正文仍在视图里(保留区)
+    for (const ask of ['second', 'third']) {
+      await start(conversationId, ask);
+      await waitJobDone(conversationId);
+    }
+    const latest = fake.requests.at(-1)!;
+    expect(
+      latest.messages.some(m =>
+        m.content.startsWith('Loaded skill:translate\n\n## 角色'),
+      ),
+    ).toBe(true);
+    // 气泡不受加载记录影响
+    expect((await messages(conversationId)).map(b => b.role)).toEqual([
+      'user',
+      'assistant',
+      'user',
+      'assistant',
+      'user',
+      'assistant',
+    ]);
+  }, 120_000);
 });

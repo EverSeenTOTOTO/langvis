@@ -6,11 +6,11 @@ import type { ToolCallContext } from '@/server/modules/agent/domain/port/tool-ca
 import type { RunEvent } from '@/shared/types/events';
 import { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import type { TextToSpeechInput } from '../TextToSpeech';
-import type { ResponseUserTtsConfig } from './config';
+import type { ResponseUserVoice } from './config';
 
 export interface ResponseUserInput {
   message: string;
-  tts?: ResponseUserTtsConfig;
+  voice?: ResponseUserVoice;
 }
 
 export interface ResponseUserOutput {
@@ -18,7 +18,7 @@ export interface ResponseUserOutput {
 }
 
 // ResponseUser — 人机边界交付工具：message 已由 react-loop 流式以 text_chunk 流出，此处不重复 yield。
-// 可选 tts 在交付后合成语音，失败仅告警。
+// 可选的语音回复在交付后合成，失败仅告警。
 @tool(ToolIds.RESPONSE_USER)
 export default class ResponseUserTool extends Tool<ResponseUserOutput> {
   readonly id!: string;
@@ -30,10 +30,10 @@ export default class ResponseUserTool extends Tool<ResponseUserOutput> {
   ): AsyncGenerator<RunEvent, ResponseUserOutput, void> {
     ctx.signal.throwIfAborted();
 
-    const { message, tts } = ctx.input as unknown as ResponseUserInput;
+    const { message, voice } = ctx.input as unknown as ResponseUserInput;
 
-    if (tts?.enabled) {
-      yield* this.synthesizeAudio(ctx, message, tts);
+    if (voice) {
+      yield* this.synthesizeAudio(ctx, message, voice);
     }
 
     this.logger.info(`ResponseUser delivered for run ${ctx.run.runId}`);
@@ -45,15 +45,8 @@ export default class ResponseUserTool extends Tool<ResponseUserOutput> {
   private async *synthesizeAudio(
     ctx: ToolCallContext,
     message: string,
-    tts: ResponseUserTtsConfig,
+    voice: ResponseUserVoice,
   ): AsyncGenerator<RunEvent, void, void> {
-    if (!tts.voice) {
-      this.logger.warn(
-        `ResponseUser tts enabled for run ${ctx.run.runId} but no voice provided — skipping audio`,
-      );
-      return;
-    }
-
     this.logger.info(
       `Generating speech audio response for run ${ctx.run.runId}`,
     );
@@ -62,9 +55,8 @@ export default class ResponseUserTool extends Tool<ResponseUserOutput> {
       const params: TextToSpeechInput = {
         text: message,
         reqId: ctx.run.runId,
-        voice: tts.voice,
-        emotion: tts.emotion,
-        speedRatio: tts.speedRatio,
+        voice: voice.voice,
+        emotion: voice.emotion,
       };
       const result = await ctx.llm.tts(undefined, params, ctx.signal);
       yield { type: 'audio', filePath: result.filePath, voice: result.voice };

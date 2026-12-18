@@ -19,37 +19,17 @@ export interface AskUserOutput {
 }
 
 // HITL：在 ctx.run 的聚合运行期协调态上登记待输入表单并阻塞等待提交。
-// 状态在聚合上，由 web 提交端经 executor.getActiveRun 写入；此处只等 Deferred 被 resolve。
+// 状态在聚合上，由提交端经 executor 的活跃 run（或子 agent 上报登记）写入；此处只等 Deferred 被 resolve。
 @tool(ToolIds.ASK_USER)
 export default class AskUserTool extends Tool<AskUserOutput> {
   readonly id!: string;
   readonly config!: ToolConfig;
   protected readonly logger!: Logger;
 
-  describe(
-    input: Record<string, unknown>,
-    output?: unknown,
-    error?: string,
-  ): string {
-    const { message } = input as { message?: string };
-    if (error)
-      return `asked user${message ? `: ${message}` : ''} → failed: ${error}`;
-    const submitted = (output as { submitted?: boolean } | undefined)
-      ?.submitted;
-    return `asked user${message ? `: ${message}` : ''}${submitted ? ' (answered)' : ' (cancelled)'}`;
-  }
-
   async *call(
     ctx: ToolCallContext,
   ): AsyncGenerator<RunEvent, AskUserOutput, void> {
     ctx.signal.throwIfAborted();
-
-    // 非交互式 run（子 agent）无 HTTP 提交入口——直接 fail-fast，避免空等 300s 超时。
-    if (!ctx.interactive) {
-      throw new Error(
-        'HITL unavailable in non-interactive (sub-agent) run; cannot request user input',
-      );
-    }
 
     const run = ctx.run;
     const params = ctx.input as unknown as AskUserInput;

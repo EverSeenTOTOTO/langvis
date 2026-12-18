@@ -55,20 +55,13 @@ export default class BashTool extends Tool<BashOutput> {
     super();
   }
 
-  describe(
-    input: Record<string, unknown>,
-    output?: unknown,
-    error?: string,
-  ): string {
+  digest(input: Record<string, unknown>, output?: BashOutput) {
     const { command } = input as unknown as BashInput;
-    if (error) return `ran \`${command}\` → failed: ${error}`;
-    const o = output as BashOutput | undefined;
-    const status = o?.timedOut
-      ? 'timed out'
-      : o?.exitCode === 0
-        ? 'ok'
-        : `exit ${o?.exitCode ?? '?'}`;
-    return `ran \`${command}\` → ${status}`;
+    if (!command) return undefined;
+    return {
+      cmd: command.slice(0, 80),
+      ...(output?.exitCode !== undefined && { exitCode: output.exitCode }),
+    };
   }
 
   async *call(
@@ -76,40 +69,7 @@ export default class BashTool extends Tool<BashOutput> {
   ): AsyncGenerator<RunEvent, BashOutput, void> {
     ctx.signal.throwIfAborted();
 
-    const { command, timeout, background, wait, kill } =
-      ctx.input as unknown as BashInput;
-
-    // ── 后台任务控制面：wait / kill 与执行面共用一次 bash 调用的入口 ──
-    if (wait?.taskId) {
-      const task = this.backgroundTasks.get(wait.taskId);
-      if (!task || task.conversationId !== ctx.conversationId) {
-        throw new Error(`background task not found: ${wait.taskId}`);
-      }
-      const output = this.backgroundTasks.drain(task, wait.tail);
-      return {
-        exitCode: 0,
-        stdout: output,
-        stderr: '',
-        background: {
-          taskId: task.taskId,
-          running: task.exitCode === null,
-          exitCode: task.exitCode,
-        },
-      };
-    }
-    if (kill?.taskId) {
-      const task = this.backgroundTasks.get(kill.taskId);
-      if (!task || task.conversationId !== ctx.conversationId) {
-        throw new Error(`background task not found: ${kill.taskId}`);
-      }
-      this.backgroundTasks.kill(task);
-      return {
-        exitCode: 0,
-        stdout: `killed ${task.taskId}`,
-        stderr: '',
-        background: { taskId: task.taskId, running: false, exitCode: null },
-      };
-    }
+    const { command, timeout, background } = ctx.input as unknown as BashInput;
     const workDir = ctx.workDir;
     const suggestedTimeout = Math.min(
       Math.max(timeout ?? DEFAULT_TIMEOUT, 1),
@@ -154,7 +114,7 @@ export default class BashTool extends Tool<BashOutput> {
       });
       return {
         exitCode: 0,
-        stdout: `background task started: ${task.taskId}\nuse bash {wait:{taskId:"${task.taskId}"}} to drain output`,
+        stdout: `background task started: ${task.taskId}\nuse tasks {action:"wait", taskId:"${task.taskId}"} to drain output`,
         stderr: '',
         background: { taskId: task.taskId, running: true, exitCode: null },
       };

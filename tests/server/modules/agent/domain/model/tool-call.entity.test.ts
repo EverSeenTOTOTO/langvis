@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { ToolCall } from '@/server/modules/agent/domain/model/tool-call.entity';
+import { ToolOutputPipeline } from '@/server/modules/agent/domain/model/tool-output-pipeline';
 import type { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import { AgentRun } from '@/server/modules/agent/domain/model/agent-run.entity';
 import { RunConfigVO } from '@/server/modules/agent/domain/model/run-config.vo';
@@ -55,6 +56,7 @@ function makeMockLlm(): LlmPort {
 
 function makeCtx(runtimeConfig: Record<string, unknown> = {}): AgentRunContext {
   const config = RunConfigVO.of({ tools: [], runtimeConfig });
+  const cache = makeMockCache();
   return {
     run: new AgentRun('run_1', config),
     config,
@@ -63,7 +65,7 @@ function makeCtx(runtimeConfig: Record<string, unknown> = {}): AgentRunContext {
     conversationId: 'conv_1',
     signal: new AbortController().signal,
     llm: makeMockLlm(),
-    cache: makeMockCache(),
+    cache,
     auth: noopAuth(),
     prefix: [],
     log: [],
@@ -76,7 +78,12 @@ function makeCtx(runtimeConfig: Record<string, unknown> = {}): AgentRunContext {
         events: [],
       }),
     },
-    interactive: true,
+    pipeline: new ToolOutputPipeline(
+      cache,
+      (
+        runtimeConfig.context as { toolOutputCap?: number } | undefined
+      )?.toolOutputCap,
+    ),
   };
 }
 
@@ -95,6 +102,16 @@ async function collect(
   const events: RunEvent[] = [];
   for await (const e of gen) events.push(e);
   return events;
+}
+
+/** 跑完整个 execute,取它的完成值。 */
+async function resultOf(
+  gen: AsyncGenerator<RunEvent, ToolRunResult>,
+): Promise<ToolRunResult> {
+  for (;;) {
+    const r = await gen.next();
+    if (r.done) return r.value;
+  }
 }
 
 describe('ToolCall', () => {
@@ -154,16 +171,45 @@ describe('ToolCall', () => {
       );
     });
 
-    it('pinned 工具超限也不桩：schema / skill 正文必须原样留在上下文', async () => {
-      const body = 'y'.repeat(500);
-      const ctx = makeCtx({ context: { toolOutputCap: 200 } });
-      const toolCall = createToolCall(
-        makeMockTool({ output: body, id: 'skill_call' }),
-        ctx,
+    it('摘要:成功时由工具自述,随结果返回(执行账本的原料;不进 observation)', async () => {
+      const digest = vi.fn(
+        (_input: Record<string, unknown>, output?: unknown) => ({
+          cmd: 'ls',
+          exitCode: (output as { exitCode: number }).exitCode,
+        }),
       );
-      await collect(toolCall.execute());
-      expect(ctx.cache.offload).not.toHaveBeenCalled();
-      expect(toolCall.observation).toBe(body);
+      const output = { exitCode: 1, stdout: '' };
+      const tool = {
+        ...makeMockTool({ output }),
+        digest,
+      } as unknown as Tool;
+      const toolCall = createToolCall(tool);
+      const result = await resultOf(toolCall.execute());
+
+      expect(digest).toHaveBeenCalledWith({ input: 'test' }, output);
+      expect(result.digest).toEqual({ cmd: 'ls', exitCode: 1 });
+      expect(result.output).toBe(output);
+      expect(result.observation).toBe(JSON.stringify(output));
+    });
+
+    it('摘要:工具失败时统一带 failed: true;工具没实现 digest 则没有摘要', async () => {
+      const digest = vi.fn((input: Record<string, unknown>) => ({
+        cmd: input.command,
+      }));
+      const failing = {
+        ...makeMockTool(),
+        call: vi.fn().mockImplementation(function* () {
+          throw new Error('boom');
+        }),
+        digest,
+      } as unknown as Tool;
+      const failed = await resultOf(createToolCall(failing).execute());
+      expect(failed.status).toBe('failed');
+      expect(digest).toHaveBeenCalledWith({ input: 'test' }, undefined, 'boom');
+      expect(failed.digest).toEqual({ failed: true, cmd: undefined });
+
+      const plain = await resultOf(createToolCall(makeMockTool()).execute());
+      expect(plain.digest).toBeUndefined();
     });
 
     it('untrusted 工具超限：预览留在标签内、落盘指引在标签外，标签保持平衡', async () => {
@@ -247,24 +293,11 @@ describe('ToolCall', () => {
       expect(toolCall.observation).toBe('raw output');
     });
 
-    it('wraps output for untrusted tools', () => {
-      const toolCall = createToolCall(makeMockTool({ untrustedOutput: true }));
-      (toolCall as any).complete('external content');
-      expect(toolCall.observation).toContain('<untrusted_content>');
-      expect(toolCall.observation).toContain('external content');
-    });
-
     it('returns error message for failed status', () => {
       const toolCall = createToolCall();
       (toolCall as any).fail('something went wrong');
       expect(toolCall.observation).toContain('Error executing tool');
       expect(toolCall.observation).toContain('something went wrong');
-    });
-
-    it('stringifies non-string output', () => {
-      const toolCall = createToolCall();
-      (toolCall as any).complete({ key: 'value' });
-      expect(toolCall.observation).toBe(JSON.stringify({ key: 'value' }));
     });
   });
 

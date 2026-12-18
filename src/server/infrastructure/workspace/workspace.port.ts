@@ -14,6 +14,12 @@ export interface WorkspacePort {
     newString: string,
     workDir: string,
   ): Promise<{ changes: number }>;
+  /** 建文件或整体覆盖（父目录按需创建）。 */
+  writeFile(
+    filename: string,
+    content: string,
+    workDir: string,
+  ): Promise<{ size: number; created: boolean }>;
 }
 
 export const WORKSPACE_PORT = Symbol('WORKSPACE_PORT');

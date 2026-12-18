@@ -23,6 +23,8 @@ export const config: ToolConfig<
   EmbeddingGenerateOutput
 > = {
   name: 'EmbeddingGenerate Tool',
+  kind: 'read',
+  group: 'internal',
   description:
     'Generate embeddings for text chunks using OpenAI embedding API.',
   inputSchema: {

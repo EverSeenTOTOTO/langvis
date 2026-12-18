@@ -9,13 +9,17 @@ export interface AgentEnginePort {
   launch(params: LaunchParams): AsyncGenerator<EnrichedEvent>;
   /** 取消本实例持有的 run;不在本实例或已终态 → false。 */
   cancel(runId: string, reason: string): boolean;
-  /** HITL 提交(仅对在本实例等待输入的 run 有效)。 */
+  /** HITL 提交(仅对在本实例等待输入的 run 有效)；requestId 指向子 agent 上报的请求。 */
   submitInput(
     runId: string,
     data: unknown,
     action: 'submit' | 'cancel',
+    requestId?: string,
   ): InputSubmitResult;
-  inputStatus(runId: string): {
+  inputStatus(
+    runId: string,
+    requestId?: string,
+  ): {
     exists: boolean;
     submitted: boolean;
     message: string;

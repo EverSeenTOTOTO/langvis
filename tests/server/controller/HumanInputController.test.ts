@@ -24,6 +24,27 @@ describe('HumanInputController（以 jobId 经控制面提交/查询）', () => 
       'job_1',
       { name: 'John' },
       'submit',
+      undefined,
+    );
+  });
+
+  it('取消与子 agent 上报的 requestId 都透传（旧客户端的冗余 runId 也收）', async () => {
+    control.submitInput.mockResolvedValue('success');
+    await controller.submitInput('job_parent', {
+      runId: 'job_parent',
+      requestId: 'tc_1#run_child',
+      action: 'cancel',
+    });
+    expect(control.submitInput).toHaveBeenCalledWith(
+      'job_parent',
+      {},
+      'cancel',
+      'tc_1#run_child',
+    );
+    await controller.getStatus('job_parent', 'tc_1#run_child');
+    expect(control.inputStatus).toHaveBeenCalledWith(
+      'job_parent',
+      'tc_1#run_child',
     );
   });
 

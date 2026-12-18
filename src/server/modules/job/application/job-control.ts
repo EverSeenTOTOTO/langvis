@@ -56,12 +56,16 @@ export class JobControl implements OnApplicationShutdown {
           message.jobId,
           message.data,
           message.action,
+          message.requestId,
         );
         void this.channels.publishReply(message.replyTo, { ok: true, result });
         return;
       }
       case 'input_status': {
-        const result = this.engine.inputStatus(message.jobId);
+        const result = this.engine.inputStatus(
+          message.jobId,
+          message.requestId,
+        );
         void this.channels.publishReply(message.replyTo, { ok: true, result });
       }
     }
@@ -79,8 +83,9 @@ export class JobControl implements OnApplicationShutdown {
     jobId: string,
     data: unknown,
     action: 'submit' | 'cancel',
+    requestId?: string,
   ): Promise<InputSubmitResult> {
-    const local = this.engine.submitInput(jobId, data, action);
+    const local = this.engine.submitInput(jobId, data, action, requestId);
     if (local !== 'not_found') return local;
     // 不在本实例:作业必须仍在跑且租约有效,否则视为不存在。
     const job = await this.jobRepo.findById(jobId);
@@ -93,14 +98,21 @@ export class JobControl implements OnApplicationShutdown {
     }
     const reply = (await this.channels.requestControl(
       jobId,
-      { kind: 'input', jobId, data, action, replyTo: `reply:${randomUUID()}` },
+      {
+        kind: 'input',
+        jobId,
+        data,
+        action,
+        ...(requestId && { requestId }),
+        replyTo: `reply:${randomUUID()}`,
+      },
       REQUEST_TIMEOUT_MS,
     )) as ControlReply | null;
     return reply?.ok ? (reply.result as InputSubmitResult) : 'not_found';
   }
 
-  async inputStatus(jobId: string): Promise<InputStatus> {
-    const local = this.engine.inputStatus(jobId);
+  async inputStatus(jobId: string, requestId?: string): Promise<InputStatus> {
+    const local = this.engine.inputStatus(jobId, requestId);
     if (local !== null) return local;
     const job = await this.jobRepo.findById(jobId);
     if (
@@ -112,7 +124,12 @@ export class JobControl implements OnApplicationShutdown {
     }
     const reply = (await this.channels.requestControl(
       jobId,
-      { kind: 'input_status', jobId, replyTo: `reply:${randomUUID()}` },
+      {
+        kind: 'input_status',
+        jobId,
+        ...(requestId && { requestId }),
+        replyTo: `reply:${randomUUID()}`,
+      },
       REQUEST_TIMEOUT_MS,
     )) as ControlReply | null;
     return reply?.ok ? (reply.result as InputStatus) : null;

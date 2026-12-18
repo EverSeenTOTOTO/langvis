@@ -5,15 +5,23 @@ import type { LlmPort } from '@/server/shared/llm.port';
 import type { CachePort } from './cache.port';
 import type { AuthorizationPort } from './authorization.port';
 import type { HookPlan } from '../model/hook';
+import type { ToolOutputPipeline } from '../model/tool-output-pipeline';
 import type { ToolSet } from '../model/tool-set.vo';
 import type { LlmMessage } from '@/shared/types/entities';
-import type { ConversationEvent } from '@/shared/types/conversation-event';
+import type {
+  ConversationEvent,
+  ToolDigest,
+} from '@/shared/types/conversation-event';
 import type { ConversationConfig } from '@/server/modules/conversation/contracts';
 
 /** 工具执行结果：observation 供模型回灌；status 作终态判定（如 response_user 失败不退出）。 */
 export interface ToolRunResult {
   observation: string;
   status: 'pending' | 'completed' | 'failed';
+  /** 原始输出：主循环据它识别加载的资源句柄。 */
+  output?: unknown;
+  /** 结构化摘要，随 tool_result 行落库。 */
+  digest?: ToolDigest;
 }
 
 /** 工具执行能力；executor 持有，显式注入 loop。 */
@@ -60,8 +68,6 @@ export interface LaunchParams {
   events: ConversationEvent[];
   /** 该 run 的有界工具集——executeTool 仅允许集合内成员。会话 run 传全集,子 agent 传子集。 */
   toolSet: ToolSet;
-  /** 是否允许 HITL。会话 run = true；子 agent = false。 */
-  interactive: boolean;
   /** 父 run 的取消信号（子 agent 用）；父 abort 时传播并 cancel 本 run。 */
   parentSignal?: AbortSignal;
 }
@@ -86,12 +92,12 @@ export interface AgentRunContext {
   trailer?: LlmMessage[];
   readonly hooks?: HookPlan;
   readonly projector: RunProjector;
+  /** 工具产出管线（per-run）：observation 定稿、摘要、span。 */
+  readonly pipeline: ToolOutputPipeline;
   /** 本 tick 实际发给模型的视图(投影后由 loop 赋值;守卫据此估算发送量)。 */
   projected: LlmMessage[];
   /** 该 run 的有界工具集（含并发声明——loop 批调度据此分级 parallel/serial）。 */
   readonly toolSet?: ToolSet;
   // 本 tick 权威解析出的动作：loop 解析后赋值，hook 据此拦截而不各自 re-parse。
   pendingActions?: readonly ParsedAction[];
-  /** 是否允许 HITL。conv run = true；子 agent = false。ToolCall 经 ToolCallContext 透传给工具。 */
-  readonly interactive: boolean;
 }

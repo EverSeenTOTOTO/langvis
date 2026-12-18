@@ -20,7 +20,7 @@ function makeCtx(
     llm: {} as never,
     auth: {} as never,
     runId: 'run_1',
-    interactive: true,
+
     runtimeConfig: {},
     ...overrides,
   } as unknown as ToolCallContext;
@@ -151,45 +151,6 @@ describe('AuthorizationProvider', () => {
     expect(tracker.calls).toBe(0);
     const grants = await store.readSection<string[]>(workDir, 'grants');
     expect(grants).toEqual(['read-path:/etc']);
-  });
-
-  it('非 interactive → 抛（不调 AskUser）', async () => {
-    const tracker = registerFakeAskUser({
-      submitted: true,
-      data: { confirmed: true },
-    });
-
-    await expect(
-      collect(
-        provider.ensureApproved(
-          makeCtx(workDir, { interactive: false }),
-          'exec-cmd',
-          'bash:abc',
-          { prompt: 'p', formSchema: {} },
-        ),
-      ),
-    ).rejects.toThrow(/non-interactive/);
-    expect(tracker.calls).toBe(0);
-  });
-
-  it('非 interactive + grant 命中 → 直接 return（子 agent 继承父授权的正例）', async () => {
-    await store.writeSection(workDir, 'grants', ['exec-cmd:bash:abc']);
-    const tracker = registerFakeAskUser({
-      submitted: true,
-      data: { confirmed: true },
-    });
-
-    const ret = await collect(
-      provider.ensureApproved(
-        makeCtx(workDir, { interactive: false }),
-        'exec-cmd',
-        'bash:abc',
-        { prompt: 'p', formSchema: {} },
-      ),
-    );
-
-    expect(ret).toBeUndefined();
-    expect(tracker.calls).toBe(0);
   });
 
   it('deny → 抛（不写 grants）', async () => {

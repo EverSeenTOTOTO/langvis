@@ -3,6 +3,7 @@ import matter from 'gray-matter';
 import { globby } from 'globby';
 import type { SkillInfo } from '@/shared/types';
 import { isProd } from '@/server/utils/env';
+import { DEFAULT_SKILL_GROUP } from '@/shared/constants';
 import Logger from '@/server/utils/logger';
 
 export type { SkillInfo };
@@ -45,6 +46,8 @@ export class SkillService {
             id,
             name,
             description,
+            group:
+              typeof data.group === 'string' ? data.group : DEFAULT_SKILL_GROUP,
             filePath: absolutePath,
           });
         } catch (error) {
@@ -70,10 +73,15 @@ export class SkillService {
     return [...this.skills.keys()];
   }
 
+  getSkillGroup(id: string): string | undefined {
+    return this.skills.get(id)?.group;
+  }
+
+  /** 技能正文（不含 front matter）；正文每次现读，文件改动在下次加载时生效。 */
   async getSkillContent(id: string): Promise<string | undefined> {
     await this.initialize();
     const skill = this.skills.get(id);
     if (!skill) return undefined;
-    return fs.readFileSync(skill.filePath, 'utf-8');
+    return matter(fs.readFileSync(skill.filePath, 'utf-8')).content.trim();
   }
 }

@@ -1,6 +1,7 @@
 ---
 name: 文档归档与检索
 description: Archive web pages and emails to vector database with metadata extraction, chunking, and embeddings. Use when user wants to save, archive, or store web content or emails for later retrieval, or mentions archiving documents, saving links, or building a knowledge base.
+group: documents
 ---
 
 ## 关键规则

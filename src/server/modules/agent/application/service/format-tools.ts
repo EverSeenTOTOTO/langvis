@@ -11,26 +11,7 @@ type SchemaProp = {
   maxLength?: number;
 };
 
-export function formatSkillsToMarkdown(skills: SkillInfo[]): string {
-  if (!skills || skills.length === 0) {
-    return 'No skills available.';
-  }
-
-  return skills
-    .map(skill => {
-      const sections: string[] = [];
-      sections.push(`### ${skill.id}`);
-      sections.push('');
-      sections.push(skill.description);
-      sections.push('');
-      sections.push('**Input:** `skillId` (string) — 技能ID');
-      sections.push('');
-      return sections.join('\n');
-    })
-    .join('\n---\n\n');
-}
-
-/** roster 单行：描述首行，超长截断——常驻名单以匹配信号优先，完整描述走 list_tools。 */
+/** roster 单行：描述首行，超长截断——常驻名单以匹配信号优先，完整描述按需 load。 */
 function oneLine(description: string | undefined, max = 160): string {
   const line = (description ?? '').split('\n')[0]!.trim();
   return line.length > max ? `${line.slice(0, max)}…` : line;

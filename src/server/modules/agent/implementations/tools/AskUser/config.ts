@@ -12,6 +12,8 @@ export const config: ToolConfig<
   }
 > = {
   name: 'AskUser Tool',
+  kind: 'write',
+  group: 'control',
   untrustedOutput: true,
   description: `Request human input during agent execution. This tool pauses the agent and displays a form to the user.
 

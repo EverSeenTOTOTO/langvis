@@ -19,6 +19,8 @@ export const config: ToolConfig<
   }
 > = {
   name: 'SpeechToText Tool',
+  kind: 'write',
+  group: 'voice',
   description: 'Transcribes audio files to text using STT API (Whisper).',
   inputSchema: {
     type: 'object',

@@ -5,8 +5,11 @@ export {
   projectContext,
   renderRow,
   coveredBefore,
+  resourcePlacement,
   FULL_DETAIL_TURNS,
   type ContextViewOptions,
+  type ResourcePlacement,
+  type ResourceView,
 } from './view';
 export { contextUsage } from './usage';
 export {

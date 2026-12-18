@@ -1,6 +1,7 @@
 import { ModuleRef } from '@nestjs/core';
 import { AgentRun } from '@/server/modules/agent/domain/model/agent-run.entity';
 import { ToolCall } from '@/server/modules/agent/domain/model/tool-call.entity';
+import { ToolOutputPipeline } from '@/server/modules/agent/domain/model/tool-output-pipeline';
 import type { Hook } from '@/server/modules/agent/domain/model/hook';
 import type {
   AgentRunContext,
@@ -36,8 +37,13 @@ import { Inject } from '@nestjs/common';
 import type { EnrichedEvent, RunEvent } from '@/shared/types/events';
 import { classifyError } from '@/server/modules/agent/domain/errors/error-code';
 
-/** 落库工件(round/observation/compact):不进 AgentRun 的内存事件流——由作业运行器直接消费并写事件日志。 */
-const PERSISTED_EVENT_TYPES = new Set(['round', 'observation', 'compact']);
+/** 落库工件(round/observation/resource/compact):不进 AgentRun 的内存事件流——由作业运行器直接消费并写事件日志。 */
+const PERSISTED_EVENT_TYPES = new Set([
+  'round',
+  'observation',
+  'resource',
+  'compact',
+]);
 
 export class AgentRunExecutor {
   private readonly logger = Logger.child({ source: 'AgentRunExecutor' });
@@ -98,8 +104,11 @@ export class AgentRunExecutor {
       // per-run 瞬态：TRANSIENT providers 经 ModuleRef.resolve 每次 promise 新建
       hooks: new HookPlan(await this.resolveHooks()),
       projector: await this.moduleRef.resolve(RunContextProjector),
+      pipeline: new ToolOutputPipeline(
+        this.cache,
+        runtimeConfig.context?.toolOutputCap,
+      ),
       toolSet: params.toolSet,
-      interactive: params.interactive,
       projected: [],
     };
 
@@ -207,6 +216,27 @@ export class AgentRunExecutor {
   /** 取活跃 run（仅本实例内存）;不存在 → undefined。 */
   getActiveRun(runId: string): AgentRun | undefined {
     return this.activeRuns.get(runId);
+  }
+
+  // 子 agent 的提问/审批由父 run 的 call_subagents 转交给用户；请求 id 登记在这里，
+  // 答案经作业控制面按 requestId 回到发起的那个子 run。
+
+  private readonly escalations = new Map<string, AgentRun>();
+
+  registerEscalation(requestId: string, run: AgentRun): void {
+    this.escalations.set(requestId, run);
+  }
+
+  releaseEscalation(requestId: string): void {
+    this.escalations.delete(requestId);
+  }
+
+  /** HITL 的目标 run：带 requestId 的是子 agent 上报的请求，否则就是作业自己的 run。 */
+  resolveInputTarget(runId: string, requestId?: string): AgentRun | undefined {
+    return (
+      (requestId ? this.escalations.get(requestId) : undefined) ??
+      this.activeRuns.get(runId)
+    );
   }
 
   /** per-run 瞬态 hooks：resolve 对 TRANSIENT 每次新建（get 不支持 scoped provider）。 */

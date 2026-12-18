@@ -6,7 +6,6 @@ import {
   parseResponse,
   ReActStreamSplitter,
 } from '@/server/modules/agent/domain/model/react-message';
-import { OBSERVATION_PREFIX } from '@/server/modules/agent/domain/offload/offload-stub';
 import type {
   AgentRunContext,
   ParsedAction,
@@ -14,14 +13,16 @@ import type {
   ToolRunResult,
 } from '@/server/modules/agent/domain/port/agent-run-context.port';
 import type { LogRow } from '@/server/modules/agent/domain/model/run-log';
-import { appendRow } from '@/server/modules/agent/domain/model/run-log';
+import {
+  appendRow,
+  resultRow,
+} from '@/server/modules/agent/domain/model/run-log';
 import {
   ContinueTick,
   StopLoop,
 } from '@/server/modules/agent/domain/model/hook';
 import { mergeGenerators } from '@/server/utils/mergeGenerators';
 import Logger from '@/server/utils/logger';
-import { traceGen } from '@/server/utils/otel';
 
 const logger = Logger.child({ source: 'ReactLoop' });
 
@@ -56,14 +57,14 @@ async function* executeBatch(
   actions: readonly ParsedAction[],
   runTool: ToolExecutor,
 ): AsyncGenerator<RunEvent, ToolRunResult[], void> {
-  const isParallel = (name: string) => ctx.toolSet?.isParallel(name) ?? false;
+  const isRead = (name: string) => ctx.toolSet?.isRead(name) ?? false;
   const results: ToolRunResult[] = [];
   let i = 0;
   while (i < actions.length) {
     ctx.signal.throwIfAborted();
-    if (isParallel(actions[i]!.tool)) {
+    if (isRead(actions[i]!.tool)) {
       let j = i;
-      while (j < actions.length && isParallel(actions[j]!.tool)) j++;
+      while (j < actions.length && isRead(actions[j]!.tool)) j++;
       const segment = yield* runConcurrent(
         actions.slice(i, j).map(a => runTool(a.tool, a.input)),
       );
@@ -166,39 +167,18 @@ export async function* runReactLoop(
 
       if (actions.length === 1) {
         const { tool, input } = actions[0]!;
-        const result = yield* traceGen(
-          'tool.call',
-          { 'tool.name': tool },
-          toolSpan =>
-            (async function* () {
-              const r = yield* runTool(tool, input);
-              toolSpan.setAttribute('tool.status', r.status);
-              return r;
-            })(),
-        );
+        const result = yield* runTool(tool, input);
         // response_user 成功（completed=delivered）才退出；失败不退出，回灌 error 供模型重试。
         if (tool === ToolIds.RESPONSE_USER && result.status === 'completed')
           return;
 
-        yield* commit(ctx, {
-          type: 'tool_result',
-          payload: {
-            observation: `${OBSERVATION_PREFIX}${result.observation}\n`,
-            tool,
-          },
-        });
+        yield* commit(ctx, resultRow(ctx.log, tool, result));
       } else {
         // 多动作批：parallel 段并发、serial 栅栏；Observation 按发射序回灌（配对不变式）。
         // response_user 等控制流工具已在 parse 层禁止出现在多块响应中。
         const results = yield* executeBatch(ctx, actions, runTool);
         for (const [i, result] of results.entries()) {
-          yield* commit(ctx, {
-            type: 'tool_result',
-            payload: {
-              observation: `${OBSERVATION_PREFIX}${result.observation}\n`,
-              tool: actions[i]!.tool,
-            },
-          });
+          yield* commit(ctx, resultRow(ctx.log, actions[i]!.tool, result));
         }
       }
     } catch (e) {

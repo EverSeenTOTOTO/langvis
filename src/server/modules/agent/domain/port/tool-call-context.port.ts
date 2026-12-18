@@ -19,7 +19,6 @@ export interface ToolCallContext {
   /** 承载 HITL 协调态的聚合实例（AskUser 读写待输入/已提交，不经 executor 反查）。 */
   readonly run: AgentRun;
   /** 是否允许 HITL。conv run = true；子 agent = false（无 HTTP 提交入口，AskUser 会 fail-fast）。 */
-  readonly interactive: boolean;
   /** 运行时配置快照。供工具读取用户默认值（如 TTS voice/modelId），避免把这些内部参数暴露给模型。 */
   readonly runtimeConfig: ConversationConfig;
 }

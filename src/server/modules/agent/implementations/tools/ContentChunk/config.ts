@@ -26,7 +26,8 @@ export interface ContentChunkOutput {
 
 export const config: ToolConfig<ContentChunkInput, ContentChunkOutput> = {
   name: 'ContentChunk Tool',
-  concurrency: 'parallel',
+  kind: 'read',
+  group: 'internal',
   description:
     'Split document content into chunks using different strategies (paragraph or fixed).',
   inputSchema: {

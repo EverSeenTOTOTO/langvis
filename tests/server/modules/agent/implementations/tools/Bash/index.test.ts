@@ -35,7 +35,6 @@ const { default: BashTool } = await import(
 function makeCtx(
   input: Record<string, unknown>,
   auth: AuthorizationPort,
-  interactive = true,
 ): ToolCallContext {
   return {
     callId: 'tc_1',
@@ -46,7 +45,6 @@ function makeCtx(
     llm: {} as never,
     auth,
     runId: 'run_1',
-    interactive,
     runtimeConfig: {},
   } as unknown as ToolCallContext;
 }
@@ -114,39 +112,37 @@ describe('BashTool 授权门', () => {
     expect(String(resource)).toBe('/etc');
   });
 
-  it('非交互 safe（只读 + pwd 内）→ 不调 ensureApproved，静默执行', async () => {
+  it('safe（只读 + pwd 内）→ 不调 ensureApproved，静默执行', async () => {
     const ensureApproved = stubEnsureApproved(async function* () {
       throw new Error('should not be called');
     });
     const auth = { ensureApproved } as unknown as AuthorizationPort;
-    await run(makeCtx({ command: 'ls', timeout: 30 }, auth, false));
+    await run(makeCtx({ command: 'ls', timeout: 30 }, auth));
     expect(ensureApproved).not.toHaveBeenCalled();
     expect(runChildMock).toHaveBeenCalledTimes(1);
     const opts = runChildMock.mock.calls[0]![1];
     expect(opts.timeoutSec).toBe(30);
   });
 
-  it('非交互 sensitive + 继承 grant 命中（返 undefined）→ 执行，timeout 回落 suggested', async () => {
+  it('sensitive 命中已有授权（返 undefined）→ 执行，timeout 回落 suggested', async () => {
     const ensureApproved = stubEnsureApproved(async function* () {
       return undefined;
     });
     const auth = { ensureApproved } as unknown as AuthorizationPort;
-    await run(makeCtx({ command: 'rm ./a', timeout: 15 }, auth, false));
+    await run(makeCtx({ command: 'rm ./a', timeout: 15 }, auth));
     expect(ensureApproved).toHaveBeenCalledTimes(1);
     const opts = runChildMock.mock.calls[0]![1];
     expect(opts.timeoutSec).toBe(15);
   });
 
-  it('非交互 sensitive 无 grant（ensureApproved 抛）→ 工具抛错，不执行命令', async () => {
+  it('授权被拒（ensureApproved 抛）→ 工具抛错，不执行命令', async () => {
     const ensureApproved = stubEnsureApproved(async function* () {
-      throw new Error(
-        'Authorization for exec-cmd on "bash:abc" unavailable in non-interactive (sub-agent) run',
-      );
+      throw new Error('用户拒绝授权 exec-cmd 于 "bash:abc"');
     });
     const auth = { ensureApproved } as unknown as AuthorizationPort;
     await expect(
-      run(makeCtx({ command: 'rm ./a', timeout: 15 }, auth, false)),
-    ).rejects.toThrow(/non-interactive/);
+      run(makeCtx({ command: 'rm ./a', timeout: 15 }, auth)),
+    ).rejects.toThrow(/拒绝授权/);
     expect(runChildMock).not.toHaveBeenCalled();
   });
 });

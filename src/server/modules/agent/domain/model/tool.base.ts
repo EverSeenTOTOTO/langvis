@@ -1,5 +1,5 @@
 import type { Logger } from '@/server/utils/logger';
-import type { ToolConfig } from '@/shared/types';
+import type { ToolConfig, ToolDigest } from '@/shared/types';
 import type { ToolCallContext } from '../port/tool-call-context.port';
 import type { RunEvent } from '@/shared/types/events';
 
@@ -11,12 +11,12 @@ export abstract class Tool<O = unknown> {
 
   abstract call(ctx: ToolCallContext): AsyncGenerator<RunEvent, O, void>;
 
-  /** 单次调用的人类可读过程叙述（turn-end 确定性摘要消费）。未实现则走通用回退。 */
-  describe?(
+  /** 结构化摘要（执行账本的原料）：`cmd` + `exitCode` 记为一次命令，`path` + `op` 记为一次文件操作。output 只在成功时提供。 */
+  digest?(
     input: Record<string, unknown>,
-    output?: unknown,
+    output?: O,
     error?: string,
-  ): string;
+  ): ToolDigest | undefined;
 }
 
 export type ToolConstructor = new (...args: any[]) => Tool;

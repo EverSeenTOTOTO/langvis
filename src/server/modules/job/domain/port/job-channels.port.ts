@@ -22,9 +22,16 @@ export type ControlMessage =
       jobId: string;
       data: unknown;
       action: 'submit' | 'cancel';
+      /** 子 agent 上报的请求 id；作业自己的提问没有。 */
+      requestId?: string;
       replyTo: string;
     }
-  | { kind: 'input_status'; jobId: string; replyTo: string };
+  | {
+      kind: 'input_status';
+      jobId: string;
+      requestId?: string;
+      replyTo: string;
+    };
 
 export type ControlReply = { ok: true; result: unknown } | { ok: false };
 

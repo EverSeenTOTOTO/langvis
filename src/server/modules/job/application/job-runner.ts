@@ -26,7 +26,6 @@ import {
   CONVERSATION_EVENT_REPOSITORY,
   JOB_REPOSITORY,
 } from '@/server/modules/conversation/conversation.di-tokens';
-import { Role } from '@/shared/types/entities';
 import { jobMetrics } from './metrics';
 import Logger from '@/server/utils/logger';
 
@@ -38,7 +37,12 @@ const STREAM_TTL_SECONDS = 24 * 60 * 60;
 /** 上游基础设施类错误码:连接中断/超时/限流——归 interrupted(可重试),其余归 failed。 */
 const INFRA_ERROR_CODES = new Set(['provider', 'timeout', 'rate_limited']);
 /** 落库工件:引擎已把它追加进日志镜像,这里照常持久化(不进流)。 */
-const PERSISTED_EVENT_TYPES = new Set(['round', 'observation', 'compact']);
+const PERSISTED_EVENT_TYPES = new Set([
+  'round',
+  'observation',
+  'resource',
+  'compact',
+]);
 
 interface TerminalOutcome {
   status: JobTerminalStatus;
@@ -132,20 +136,17 @@ export class JobRunner {
       const events = await this.eventRepo.findByConversationId(conversationId);
       const sessionContext =
         await this.conversation.sessionContext(conversationId);
-      // 视图 = 前缀 + 日志投影 + 末尾的环境块。前缀只有 system prompt——它稳定，服务商的前缀缓存
+      // 视图 = [规则段, 固定段] + 日志投影 + 末尾的环境块。开头两段在会话内不变——服务商的前缀缓存
       // 才对得上;日期与会话环境每轮都可能变，由引擎垫在视图末尾(不落库)。历史与压缩都在引擎里。
       const generated = this.engine.launch({
         runId: job.id,
         workDir,
         conversationId,
         runtimeConfig,
-        prefix: [
-          { role: Role.SYSTEM, content: await this.prompt.getSystemPrompt() },
-        ],
+        prefix: await this.prompt.prefix(runtimeConfig),
         environment: sessionContext ?? undefined,
         events,
-        toolSet: this.prompt.buildToolSet(),
-        interactive: true,
+        toolSet: this.prompt.buildToolSet(runtimeConfig),
       });
 
       let outcome: TerminalOutcome | null = {
@@ -207,7 +208,16 @@ export class JobRunner {
               payload: {
                 observation: event.content,
                 ...(event.tool && { tool: event.tool }),
+                ...(event.digest && { digest: event.digest }),
               },
+            },
+          ]);
+        } else if (event.type === 'resource') {
+          await this.eventRepo.append(conversationId, [
+            {
+              type: 'resource',
+              runId: job.id,
+              payload: { handle: event.handle },
             },
           ]);
         } else if (event.type === 'compact') {

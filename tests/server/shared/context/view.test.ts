@@ -1,14 +1,21 @@
-import { beforeEach, describe, it, expect } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 import type { ConversationEvent } from '@/shared/types/conversation-event';
 import type { LlmMessage } from '@/shared/types/entities';
 import {
   FULL_DETAIL_TURNS,
   coveredBefore,
   projectContext,
+  resourcePlacement,
 } from '@/server/shared/context/view';
 
-// 模型视图的契约:prefix ─ 最新 summary ─ pinned 行 ─ cut 之后的行(按轮次规则) ─ trailer(不落库)。
+// 模型视图的契约:prefix ─ 最新 summary ─ 更早的轮次 ─ 保留区 ─ 最近两轮 ─ trailer(不落库)。
 // 压缩点之间只追加;在途轮次就是"最近一轮",轮内轮间用同一个函数。
+
+// 保留区的预算按 token 计:这里用内容字符数代理,预算用例才有确定性的数字。
+vi.mock('@/server/utils/estimateTokens', () => ({
+  estimateTokens: (msgs: { content?: string }[] | undefined) =>
+    (msgs ?? []).reduce((sum, m) => sum + (m?.content?.length ?? 0), 0),
+}));
 
 let seq = 0;
 function ev(
@@ -320,26 +327,126 @@ describe('projectContext —— summary 行与 cut', () => {
   });
 });
 
-describe('projectContext —— pinned 结果', () => {
-  it('被覆盖区间里的工具 schema / skill 正文每个工具留最近一次,排在 summary 之后', () => {
+describe('projectContext —— 已加载资源与保留区', () => {
+  const loaded = (handle: string) => ev('resource', { handle });
+  const bodies: Record<string, string> = {
+    'skill:pdf': 'PDF BODY',
+    'tool:doc': '### doc\nDOC SCHEMA',
+  };
+  const withResources = (
+    events: ConversationEvent[],
+    budgetTokens = 10_000,
+    resolve: (handle: string) => string | undefined = handle => bodies[handle],
+  ) =>
+    projectContext(events, {
+      prefix: PREFIX,
+      resources: { resolve, budgetTokens },
+    });
+  /** 一轮里加载一份资源并收尾。 */
+  const loadTurn = (q: string, handle: string) => [
+    user(q),
+    out('<tool_call>load</tool_call>'),
+    loaded(handle),
+    out(`<final>${q}-done</final>`),
+    end(),
+  ];
+
+  it('加载当步:正文作为这一步的结果原位出现在末尾,之前的视图原封不动(轮内只追加)', () => {
+    const log = [...turn('q1', 'a'), user('q2')];
+    const before = view(log);
+    log.push(out('<tool_call>load</tool_call>'), loaded('skill:pdf'));
+    const after = withResources(log);
+    expect(after.slice(0, before.length)).toEqual(before);
+    expect(after.slice(before.length).map(m => m.content)).toEqual([
+      '<tool_call>load</tool_call>',
+      'Loaded skill:pdf\n\nPDF BODY',
+    ]);
+  });
+
+  it('那一轮变老(退出最近两轮):正文迁入保留区,排在更早轮次之后、最近两轮之前', () => {
+    const messages = withResources([
+      ...loadTurn('q1', 'skill:pdf'),
+      ...turn('q2', 'b'),
+      ...turn('q3', 'c'),
+    ]);
+    expect(contents(messages)).toEqual([
+      'q1',
+      '<final>q1-done</final>',
+      'Loaded skill:pdf\n\nPDF BODY',
+      'q2',
+      '<tool_call>b</tool_call>',
+      'Observation: b\n',
+      '<final>b</final>',
+      'q3',
+      '<tool_call>c</tool_call>',
+      'Observation: c\n',
+      '<final>c</final>',
+    ]);
+  });
+
+  it('压缩把加载记录覆盖掉之后全文仍在:按首次加载先后排在 summary 之后,原位不再出现', () => {
     const events = [
-      user('q1'),
-      out('<tool_call>list_tools</tool_call>'),
-      obs('Observation: {schema v1}\n', 'list_tools'),
-      out('<tool_call>list_tools</tool_call>'),
-      obs('Observation: {schema v2}\n', 'list_tools'),
-      out('<tool_call>skill_call</tool_call>'),
-      obs('Observation: {skill body}\n', 'skill_call'),
-      end(),
-      summary('SUMMARY', 8),
-      user('q2'),
+      ...loadTurn('q1', 'skill:pdf'),
+      ...loadTurn('q2', 'tool:doc'),
+      summary('SUMMARY', /* q3 的 seq */ 11),
+      user('q3'),
     ];
-    const messages = view(events);
+    const messages = withResources(events);
+    // 保留区是紧随 summary 的一条消息,里面按首次加载先后排
     expect(contents(messages)).toEqual([
       'SUMMARY',
-      'Observation: {schema v2}\n',
-      'Observation: {skill body}\n',
-      'q2',
+      'Loaded skill:pdf\n\nPDF BODY\n\nLoaded tool:doc\n\n### doc\nDOC SCHEMA',
+      'q3',
     ]);
+    expect(
+      resourcePlacement(events, {
+        prefix: [],
+        resources: { resolve: h => bodies[h], budgetTokens: 10_000 },
+      }),
+    ).toEqual({
+      kept: ['skill:pdf', 'tool:doc'],
+      evicted: [],
+      inPlace: [],
+    });
+  });
+
+  it('预算:从最新往回留,超出即淘汰最早加载的;至少留住最新一份,被淘汰的留一行重新加载提示', () => {
+    const events = [
+      ...loadTurn('q1', 'skill:a'),
+      ...loadTurn('q2', 'skill:b'),
+      ...loadTurn('q3', 'skill:c'),
+      ...turn('q4', 'd'),
+      user('q5'),
+    ];
+    const body = (handle: string) => handle.slice(-1)!.toUpperCase();
+    // 每份 "Loaded skill:x\n\nX" 18 字符;预算 40 留得下最新的两份
+    const zone = withResources(events, 40, body).find(m =>
+      m.content.startsWith('Loaded skill:'),
+    )!;
+    expect(zone.content).toBe(
+      [
+        'Loaded skill:b\n\nB',
+        'Loaded skill:c\n\nC',
+        '(No longer kept in full — reload when needed: load skill=a)',
+      ].join('\n\n'),
+    );
+    // 预算再小也留住最新的一份
+    const tiny = withResources(events, 1, body).find(m =>
+      m.content.startsWith('Loaded skill:'),
+    )!;
+    expect(tiny.content).toBe(
+      'Loaded skill:c\n\nC\n\n(No longer kept in full — reload when needed: load skill=a, load skill=b)',
+    );
+  });
+
+  it('资源已不存在(技能被删):留一行说明,不报错', () => {
+    const messages = withResources(
+      loadTurn('q1', 'skill:gone'),
+      10_000,
+      () => undefined,
+    );
+    expect(contents(messages)).toContain(
+      'Loaded skill:gone\n\n[no longer available]',
+    );
   });
 });

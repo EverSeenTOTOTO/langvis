@@ -82,22 +82,20 @@ export class WorkspaceService {
     filename: string,
     content: string,
     workDir: string,
-  ): Promise<{ size: number }> {
+  ): Promise<{ size: number; created: boolean }> {
     const filePath = resolveSafePath(filename, workDir);
 
     const exists = await fs
       .stat(filePath)
       .then(s => s.isFile())
       .catch(() => false);
-    if (exists) {
-      throw new Error(
-        `File already exists: ${filename}. Use edit_file to modify it.`,
-      );
-    }
 
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     await fs.writeFile(filePath, content, 'utf-8');
-    return { size: Buffer.byteLength(content, 'utf-8') };
+    return {
+      size: Buffer.byteLength(content, 'utf-8'),
+      created: !exists,
+    };
   }
 
   async editFile(

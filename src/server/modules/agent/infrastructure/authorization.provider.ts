@@ -14,7 +14,7 @@ import {
   type EnsureApprovedOptions,
 } from '../domain/port/authorization.port';
 
-// 横切授权实现：mode 短路（yolo 全放/auto 文件读写放）→ grants 命中直放 → interactive 弹 AskUser。
+// 横切授权实现：mode 短路（yolo 全放/auto 文件读写放）→ grants 命中直放 → 弹 AskUser。
 // grant 只落 edit-path（路径键可复用）；真相源 = workDir 的 `.langvis/grants.json`，跨 run 持久。
 export class AuthorizationProvider implements AuthorizationPort {
   constructor(
@@ -39,12 +39,6 @@ export class AuthorizationProvider implements AuthorizationPort {
     if (mode === 'auto' && action !== 'exec-cmd') return;
 
     if (await this.hasGrant(ctx.workDir, key)) return;
-
-    if (!ctx.interactive) {
-      throw new Error(
-        `Authorization for ${action} on "${resource}" unavailable in non-interactive (sub-agent) run; cannot request user input`,
-      );
-    }
 
     const askUser = this.moduleRef.get<AskUserTool>(ToolIds.ASK_USER, {
       strict: false,

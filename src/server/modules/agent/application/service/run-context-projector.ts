@@ -2,25 +2,30 @@ import { Inject } from '@nestjs/common';
 import type { LlmMessage } from '@/shared/types/entities';
 import type {
   ConversationEvent,
-  ToolResultPayload,
+  ResourcePayload,
 } from '@/shared/types/conversation-event';
 import type { RunEvent } from '@/shared/types/events';
-import { PINNED_TOOLS } from '@/shared/constants';
 import {
   SNAPSHOT_PROMPT,
   coveredBefore,
   projectContext,
   renderRow,
+  resourcePlacement,
 } from '@/server/shared/context';
-import type { ContextConfig } from '@/server/shared/context';
+import type {
+  ContextConfig,
+  ResourcePlacement,
+  ResourceView,
+} from '@/server/shared/context';
 import {
+  buildLedger,
   buildSummaryContent,
   compact,
   verbatimAsks,
 } from '@/server/shared/compaction';
 import { estimateTokens } from '@/server/utils/estimateTokens';
-import type { ModelRegistryPort } from '@/server/infrastructure/model-registry/model-registry.port';
 import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry/model-registry.port';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry/model-registry.port';
 import { LLM_PORT, type LlmPort } from '@/server/shared/llm.port';
 import { CACHE_PORT } from '@/server/modules/agent/agent.di-tokens';
 import type { CachePort } from '@/server/modules/agent/domain/port/cache.port';
@@ -30,6 +35,10 @@ import type {
   RunView,
 } from '@/server/modules/agent/domain/port/agent-run-context.port';
 import { appendRow } from '@/server/modules/agent/domain/model/run-log';
+import { ToolService } from './tool.service';
+import { SkillService } from './skill.service';
+import { formatToolsToMarkdown } from './format-tools';
+import type { SkillInfo } from '@/shared/types';
 import Logger from '@/server/utils/logger';
 
 /** 不可恢复超窗时向用户解释的消息（与守卫文案风格一致）。 */
@@ -44,9 +53,9 @@ const COMPACT_BUDGET_RATIO = 0.75;
 const COMPACT_RETRY_ROWS = 8;
 const DEFAULT_THRESHOLD = 0.8;
 
-const isPinned = (e: ConversationEvent): boolean =>
-  e.type === 'tool_result' &&
-  PINNED_TOOLS.has((e.payload as ToolResultPayload).tool ?? '');
+/** 保留区预算：窗口的一成，夹在 2k–12k 之间；没有窗口信息时按 4k。 */
+const keptBudget = (total: number | undefined): number =>
+  total ? Math.max(2000, Math.min(Math.floor(total * 0.1), 12000)) : 4000;
 
 // 视图接缝的实现（per-run 瞬态）：每个 tick 调模型之前把日志镜像投影成 LLM 视图；
 // 视图超过 contextSize×threshold 就先压缩——往镜像追加一条 summary 行（规则见 docs/context-compaction.md）。
@@ -64,12 +73,16 @@ export class RunContextProjector implements RunProjector {
   private ticked = false;
   /** 上次压缩失败时的日志长度（冷却位）；null = 不在冷却。 */
   private failedAtLen: number | null = null;
+  /** 句柄 → 正文；每个 run 只解析一次（技能文件的改动在下一个作业生效）。 */
+  private readonly resolved = new Map<string, string | null>();
 
   constructor(
     @Inject(MODEL_REGISTRY_PORT)
     private readonly modelRegistry: ModelRegistryPort,
     @Inject(LLM_PORT) private readonly llm: LlmPort,
     @Inject(CACHE_PORT) private readonly cache: CachePort,
+    @Inject(ToolService) private readonly toolService: ToolService,
+    @Inject(SkillService) private readonly skillService: SkillService,
   ) {}
 
   async project(ctx: AgentRunContext): Promise<RunView> {
@@ -77,12 +90,14 @@ export class RunContextProjector implements RunProjector {
       ctx.config.runtimeConfig,
     );
     const events: RunEvent[] = [];
+    await this.warmResources(ctx.log);
     // 压缩检查点 = 每次调模型之前：超阈值先折叠，视图反映折叠后的样子。
     await this.compactIfOver(ctx, total, events);
 
     const messages = projectContext(ctx.log, {
       prefix: ctx.prefix,
       trailer: ctx.trailer,
+      resources: this.resources(total),
     });
     const tokens = estimateTokens(messages);
     this.lastTokens = tokens;
@@ -134,7 +149,7 @@ export class RunContextProjector implements RunProjector {
     }
     const appended = ctx.log
       .slice(this.lastLen)
-      .map(renderRow)
+      .map(e => renderRow(e, this.resolve))
       .filter((m): m is LlmMessage => m !== null);
     // 阈值量的是完整视图：前缀与视图末尾的环境块同样占窗口，首次投影没有上次读数，从它们起算
     const base =
@@ -155,12 +170,17 @@ export class RunContextProjector implements RunProjector {
     events: RunEvent[],
   ): Promise<void> {
     const chosen = this.chooseCut(ctx, total);
-    if (!chosen) return;
+    // 没有可折的内容：同样进入冷却，免得每 tick 白算一遍
+    if (!chosen) {
+      this.failedAtLen = ctx.log.length;
+      return;
+    }
     const { cut, scope } = chosen;
+    const resources = this.resources(total);
 
-    // 被覆盖的视图部分 = cut 之前的行按模型所见渲染（pinned 结果原样保留，不参与折叠）
+    // 被覆盖的视图部分 = cut 之前的行按模型所见渲染；已加载的资源不进归档（可重新加载）
     const covered = projectContext(
-      ctx.log.filter(e => e.seq < cut && !isPinned(e)),
+      ctx.log.filter(e => e.seq < cut && e.type !== 'resource'),
       { prefix: [] },
     );
     const archivePath = await this.archive(ctx, covered);
@@ -199,8 +219,16 @@ export class RunContextProjector implements RunProjector {
       return;
     }
 
+    // 痕迹由代码写：被覆盖区间里的加载记录与工具执行，不交给自然语言快照
+    const placement = resourcePlacement(
+      ctx.log,
+      { prefix: [], resources },
+      cut,
+    );
     const content = buildSummaryContent({
       asks: verbatimAsks(ctx.log, cut),
+      resources: await this.resourceTrace(ctx.log, cut, placement),
+      ledger: buildLedger(ctx.log, cut),
       snapshot,
       archivePath,
     });
@@ -237,7 +265,7 @@ export class RunContextProjector implements RunProjector {
 
     const keepTokens = total * KEEP_RATIO;
     const sizes = log.map(e => {
-      const m = renderRow(e);
+      const m = renderRow(e, this.resolve);
       return m ? estimateTokens([m]) : 0;
     });
     const sizeOf = (from: number, to: number): number => {
@@ -290,6 +318,76 @@ export class RunContextProjector implements RunProjector {
       );
       return undefined;
     }
+  }
+
+  // ── 已加载资源 ──────────────────────────────────────────────────────────
+
+  private resources(total: number | undefined): ResourceView {
+    return { resolve: this.resolve, budgetTokens: keptBudget(total) };
+  }
+
+  private resolve = (handle: string): string | undefined => {
+    const content = this.resolved.get(handle);
+    return content ?? undefined;
+  };
+
+  /** 投影前补齐镜像里还没解析过的句柄。 */
+  private async warmResources(
+    log: readonly ConversationEvent[],
+  ): Promise<void> {
+    const pending = new Set<string>();
+    for (const e of log) {
+      const handle = (e.payload as ResourcePayload).handle;
+      if (e.type === 'resource' && !this.resolved.has(handle)) {
+        pending.add(handle);
+      }
+    }
+    for (const handle of pending) {
+      this.resolved.set(handle, await this.fetchResource(handle));
+    }
+  }
+
+  private async fetchResource(handle: string): Promise<string | null> {
+    const sep = handle.indexOf(':');
+    const id = handle.slice(sep + 1);
+    if (handle.startsWith('skill:')) {
+      return (await this.skillService.getSkillContent(id)) ?? null;
+    }
+    if (handle.startsWith('tool:')) {
+      const tool = this.toolService.resolve(id);
+      return tool ? formatToolsToMarkdown([tool], { detail: true }) : null;
+    }
+    return null;
+  }
+
+  /** 痕迹里的已加载资源清单：被覆盖的加载记录逐个说明去向（全文仍在保留区，或需要重新加载）。 */
+  private async resourceTrace(
+    log: readonly ConversationEvent[],
+    cut: number,
+    placement: ResourcePlacement,
+  ): Promise<string> {
+    const skills = await this.skillService.getAllSkillInfo();
+    const lines: string[] = [];
+    for (const e of log) {
+      if (e.seq >= cut) break;
+      if (e.type !== 'resource') continue;
+      const { handle } = e.payload as ResourcePayload;
+      const where = placement.kept.includes(handle)
+        ? 'full text is kept below'
+        : `evicted — reload with \`load ${handle.replace(':', '=')}\``;
+      lines.push(`- ${handle} — ${this.describe(handle, skills)} (${where})`);
+    }
+    return lines.join('\n');
+  }
+
+  private describe(handle: string, skills: SkillInfo[]): string {
+    const [kind, id] = handle.split(':', 2) as [string, string];
+    if (kind === 'skill') {
+      return skills.find(s => s.id === id)?.description ?? '';
+    }
+    return (this.toolService.resolve(id)?.config.description ?? '')
+      .split('\n')[0]!
+      .slice(0, 120);
   }
 }
 

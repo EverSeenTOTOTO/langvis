@@ -4,12 +4,8 @@ import { ToolIds } from '@/shared/constants';
 export interface BashInput {
   command: string;
   timeout?: number;
-  /** true：不阻塞等待，立即返回 taskId；后续经 wait 拉增量、kill 终止。 */
+  /** true：不阻塞等待，立即返回 taskId；之后用 tasks 工具拉增量、终止。 */
   background?: boolean;
-  /** 拉取后台任务未读增量（tail 限最大字符数）。 */
-  wait?: { taskId: string; tail?: number };
-  /** 终止后台任务。 */
-  kill?: { taskId: string };
 }
 
 export interface BashOutput {
@@ -29,13 +25,15 @@ export interface BashOutput {
 
 export const config = {
   name: 'bash',
+  kind: 'write',
+  group: 'core',
   description: [
-    'Execute a shell command in the workspace directory. Read-only commands confined to the workspace run without confirmation; anything else (writes, execution, out-of-workspace paths, shell metacharacters) requires user approval. In sub-agent runs only already-approved commands run — the rest fail fast.',
+    'Execute a shell command in the workspace directory. Read-only commands confined to the workspace run without confirmation; anything else (writes, execution, out-of-workspace paths, shell metacharacters) requires user approval.',
     'Efficiency: prefer quiet flags (`npm install --silent`, `curl -s`) and disable pagers (`git --no-pager`, `PAGER=cat`) — interactive pagers hang the non-interactive shell and noisy output wastes context.',
     'Non-interactive shell: commands that wait for input (e.g. `vim`, `ssh`, prompts) will hang until timeout. Pass `-y`/`--yes`/`--force` flags where available; avoid interactive TUIs entirely.',
-    'Timeout kills the process — a timedOut result means "too slow", not "failed": for long tasks (servers, watchers, builds) use background:true and poll with wait instead.',
+    'Timeout kills the process — a timedOut result means "too slow", not "failed": for long tasks (servers, watchers, builds) use background:true and drain or stop them with the tasks tool instead.',
     'Large output is saved to a file and replaced in your context by a preview plus its path: search it with rg -n "<keyword>" -C3 <file> or read a line range with sed -n (never cat the whole file). Prefer narrow commands up front (`sed -n` ranges, `rg -m` caps, quiet flags).',
-    'Prefer dedicated tools over shell when they fit: file edits go through edit_file; prefer `rg` instead of `grep`, `fd` instead of `find`, `lsd` instead of `ls`, `bat` instead of `cat`.',
+    'Prefer dedicated tools over shell when they fit: reading and editing files goes through read_file / file_edit / write_file; prefer `rg` instead of `grep`, `fd` instead of `find`.',
   ].join('\n'),
   untrustedOutput: true,
   inputSchema: {
@@ -55,29 +53,7 @@ export const config = {
         type: 'boolean',
         nullable: true,
         description:
-          'Run without blocking: returns a taskId immediately. Combine with `wait`/`kill` in later bash calls to drain output or terminate. Use for long-running tasks (servers, watchers, builds).',
-      },
-      wait: {
-        type: 'object',
-        nullable: true,
-        description:
-          'Drain unread output from a background task since your last wait. Use in a loop until running=false.',
-        properties: {
-          taskId: { type: 'string' },
-          tail: {
-            type: 'number',
-            nullable: true,
-            description: 'Cap returned characters to the most recent N.',
-          },
-        },
-        required: ['taskId'],
-      },
-      kill: {
-        type: 'object',
-        nullable: true,
-        description: 'Terminate a background task (SIGTERM→SIGKILL).',
-        properties: { taskId: { type: 'string' } },
-        required: ['taskId'],
+          'Run without blocking: returns a taskId immediately. Drain its output or terminate it later with the tasks tool. Use for long-running tasks (servers, watchers, builds).',
       },
     },
     required: ['command'],

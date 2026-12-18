@@ -1,11 +1,13 @@
-// inline 成员 schema 全文进 system 提示，listed 仅 id 进列表；resolve 越界抛 ToolNotFoundError。
+import type { ToolKind } from '@/shared/types';
+
+// inline 成员 schema 全文进固定段，listed 仅 id 进目录；resolve 越界抛 ToolNotFoundError。
 export type ToolMode = 'inline' | 'listed';
 
 export interface ToolMember {
   id: string;
   mode: ToolMode;
-  /** 并发声明（来自 ToolConfig）：parallel = 只读可并发；缺省 serial = 写/协调工具，批执行时是栅栏。 */
-  concurrency?: 'parallel' | 'serial';
+  /** 读写声明（来自 ToolConfig）：read 可与同批其它 read 工具并发；write 是栅栏。 */
+  kind: ToolKind;
 }
 
 export class ToolSet {
@@ -32,22 +34,22 @@ export class ToolSet {
     return this.members.some(m => m.id === id);
   }
 
-  /** 是否可与其他 parallel 工具同批并发执行（缺省声明 = serial）。 */
-  isParallel(id: string): boolean {
-    return this.members.some(m => m.id === id && m.concurrency === 'parallel');
+  /** 是否可与其他 read 工具同批并发执行。 */
+  isRead(id: string): boolean {
+    return this.members.some(m => m.id === id && m.kind === 'read');
   }
 
-  /** 全部成员 id（inline 在前、listed 在后，保持构造顺序）。 */
+  /** 全部成员 id（保持构造顺序）。 */
   memberIds(): string[] {
     return this.members.map(m => m.id);
   }
 
-  /** inline 成员 id（保持构造顺序——提示里工具文档的排列序）。 */
+  /** inline 成员 id（保持构造顺序——固定段里工具文档的排列序）。 */
   inlineIds(): string[] {
     return this.members.filter(m => m.mode === 'inline').map(m => m.id);
   }
 
-  /** listed 成员 id（仅进 "Other Tools and Skills" 列表）。 */
+  /** listed 成员 id（仅进目录）。 */
   listedIds(): string[] {
     return this.members.filter(m => m.mode === 'listed').map(m => m.id);
   }

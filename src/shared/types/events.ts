@@ -1,6 +1,7 @@
 // RunEvent 领域事实、EnrichedEvent 富化元数据、StreamFrame 传输帧。
 
 import type { JobStatus } from './job';
+import type { ToolDigest } from './conversation-event';
 
 // ─── 领域事件 ───
 
@@ -47,8 +48,10 @@ export type RunEvent =
   // 落库工件：round/observation/compact 由作业运行器直接消费并写事件日志（内容与 text_chunk/工具事件重复），
   // 不进作业流——观众只从流上看增量，从快照上看已落库的事实。
   | { type: 'round'; content: string; responseId?: string }
-  // tool = 产出该结果的工具名：视图据此识别 pinned 结果（schema/skill 正文永不折叠）。
-  | { type: 'observation'; content: string; tool?: string }
+  // tool = 产出该结果的工具名；digest = 结构化摘要（执行账本的原料）。
+  | { type: 'observation'; content: string; tool?: string; digest?: ToolDigest }
+  // 加载记录落库（引擎已把 resource 行追加进日志镜像，运行器照常持久化）。
+  | { type: 'resource'; handle: string }
   // 压缩产出的 summary 行落库（引擎已把它追加进日志镜像，运行器照常持久化）。
   | {
       type: 'compact';

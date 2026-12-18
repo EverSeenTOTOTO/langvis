@@ -16,12 +16,11 @@ export interface AuthorizationContext {
   readonly signal: AbortSignal;
   readonly workDir: string;
   readonly conversationId: string;
-  readonly interactive: boolean;
   readonly runtimeConfig: unknown;
 }
 
 export interface AuthorizationPort {
-  // ensureApproved：命中已授 → return；interactive 弹 AskUser（allow 写文件返 data，deny 抛）；非 interactive → 抛。
+  // ensureApproved：命中已授 → return；否则弹 AskUser（allow 写文件返 data，deny 抛）。子 agent 的审批经上报到达用户。
   ensureApproved(
     ctx: AuthorizationContext,
     action: AuthAction,
