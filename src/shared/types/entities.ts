@@ -1,3 +1,5 @@
+import type { ConversationSource } from '@/shared/types/observability';
+
 export enum Role {
   SYSTEM = 'system',
   USER = 'user',
@@ -26,6 +28,8 @@ export type Conversation = {
   userId: string;
   createdAt: Date;
   workspacePath?: string | null;
+  /** 会话来源：CLI 传工作目录、网页端由系统生成临时目录、邮件归档（可观测性基线 §3 任务类别）。 */
+  source: ConversationSource;
 };
 
 export type User = {

@@ -19,6 +19,7 @@ export { Job };
 })
 @Index('idx_jobs_turn', ['turnId', 'attempt'])
 @Index('idx_jobs_conversation', ['conversationId'])
+@Index('idx_jobs_trace', ['traceId'])
 @Index('idx_jobs_one_active_per_turn', ['turnId'], {
   unique: true,
   where: `"status" IN ('pending', 'running')`,
@@ -61,8 +62,9 @@ export class JobEntity implements Job {
   @Column({ type: 'int', nullable: true })
   ttftMs!: number | null;
 
-  @Column({ type: 'jsonb', nullable: true })
-  tokens!: Record<string, number> | null;
+  /** 创建它的请求的追踪标识——作业拉起的运行与日志凭它接上链路；非请求路径建的作业为空。 */
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  traceId!: string | null;
 
   @Column({ type: 'varchar', length: 128, nullable: true })
   upstreamResponseId!: string | null;

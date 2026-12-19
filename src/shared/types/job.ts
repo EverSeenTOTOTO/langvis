@@ -37,7 +37,8 @@ export interface Job {
   /** 客户端幂等键(同会话同键只生成一次)。 */
   clientRequestId: string | null;
   ttftMs: number | null;
-  tokens: Record<string, number> | null;
+  /** 创建它的请求的追踪标识（可观测性基线 §5.2）；非请求路径建的作业为空。 */
+  traceId: string | null;
   /** 上游响应 id(attempt 至多派发一次的对账凭据)。 */
   upstreamResponseId: string | null;
   errorCode: string | null;

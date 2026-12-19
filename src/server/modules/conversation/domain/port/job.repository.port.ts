@@ -4,7 +4,6 @@ export interface JobFinishFields {
   reason?: string | null;
   errorCode?: string | null;
   ttftMs?: number | null;
-  tokens?: Record<string, number> | null;
   upstreamResponseId?: string | null;
 }
 

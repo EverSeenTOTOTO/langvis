@@ -1,5 +1,6 @@
 import { Inject } from '@nestjs/common';
 import type { Conversation } from '@/shared/types/entities';
+import type { ConversationSource } from '@/shared/types/observability';
 import type { Job, JobPayload, JobTerminalStatus } from '@/shared/types/job';
 import type { StreamFrame } from '@/shared/types/events';
 import type {
@@ -96,6 +97,8 @@ export class ConversationService implements ConversationServicePort {
     userId: string;
     config?: Record<string, any> | null;
     workspacePath?: string | null;
+    /** 会话来源缺省按目录推断：客户端传了目录是 CLI，系统生成的是网页端；邮件归档显式传 email。 */
+    source?: ConversationSource;
   }): Promise<Conversation> {
     const workspacePath =
       params.workspacePath ?? this.workspaceService.generateEphemeralPath();
@@ -104,6 +107,7 @@ export class ConversationService implements ConversationServicePort {
       params.userId,
       params.config,
       workspacePath,
+      params.source ?? (params.workspacePath ? 'cli' : 'web'),
     );
   }
 
@@ -365,7 +369,6 @@ export class ConversationService implements ConversationServicePort {
         reason: params.reason,
         errorCode: params.errorCode,
         ttftMs: params.ttftMs,
-        tokens: params.tokens,
         upstreamResponseId: params.upstreamResponseId,
       });
       if (!ok) return false;
@@ -427,7 +430,8 @@ export class ConversationService implements ConversationServicePort {
       cancelRequested: false,
       clientRequestId: extra.clientRequestId,
       ttftMs: null,
-      tokens: null,
+      // 创建它的请求的追踪标识——作业行带过去，另一实例认领后链路才接得上
+      traceId: TraceContext.get()?.traceId ?? null,
       upstreamResponseId: null,
       errorCode: null,
       createdAt: new Date(),

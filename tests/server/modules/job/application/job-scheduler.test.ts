@@ -23,7 +23,7 @@ function pendingJob(id: string, conversationId = 'conv_1'): Job {
     cancelRequested: false,
     clientRequestId: null,
     ttftMs: null,
-    tokens: null,
+    traceId: null,
     upstreamResponseId: null,
     errorCode: null,
     createdAt: new Date(0),

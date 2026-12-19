@@ -38,6 +38,10 @@ export class ConversationEntity implements Conversation {
   @Column({ type: 'varchar', length: 1024, nullable: true })
   workspacePath!: string | null;
 
+  /** 会话来源——任务类别的第一个属性：cli / web / email。 */
+  @Column({ type: 'varchar', length: 16 })
+  source!: Conversation['source'];
+
   // 应用层给值(CLAUDE.md 的时间戳纪律):库默认 now() 是库时钟,与作业行里应用给的时间差一个时区
   @Column('timestamp')
   createdAt!: Date;

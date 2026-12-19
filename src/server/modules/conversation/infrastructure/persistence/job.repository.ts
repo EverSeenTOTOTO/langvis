@@ -21,7 +21,7 @@ type JobRow = {
   cancelRequested: boolean;
   clientRequestId: string | null;
   ttftMs: number | null;
-  tokens: Record<string, number> | null;
+  traceId: string | null;
   upstreamResponseId: string | null;
   errorCode: string | null;
   createdAt: Date;
@@ -173,10 +173,9 @@ export class JobRepository implements JobRepositoryPort {
            "reason" = COALESCE($3, "reason"),
            "errorCode" = $4,
            "ttftMs" = COALESCE($5, "ttftMs"),
-           "tokens" = COALESCE($6::jsonb, "tokens"),
-           "upstreamResponseId" = COALESCE($7, "upstreamResponseId"),
+           "upstreamResponseId" = COALESCE($6, "upstreamResponseId"),
            "leaseExpiresAt" = NULL,
-           "finishedAt" = $8
+           "finishedAt" = $7
        WHERE "id" = $1 AND "status" = 'running'
        RETURNING "id"`,
       [
@@ -185,7 +184,6 @@ export class JobRepository implements JobRepositoryPort {
         fields.reason ?? null,
         fields.errorCode ?? null,
         fields.ttftMs ?? null,
-        fields.tokens ? JSON.stringify(fields.tokens) : null,
         fields.upstreamResponseId ?? null,
         new Date(),
       ],

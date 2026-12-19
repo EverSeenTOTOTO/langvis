@@ -15,6 +15,7 @@ export class ConversationRepository implements ConversationRepositoryPort {
     userId: string,
     config?: Record<string, any> | null,
     workspacePath?: string | null,
+    source: Conversation['source'] = 'web',
   ): Promise<Conversation> {
     const conversationRepository = this.db.getRepository(ConversationEntity);
     const conversation = conversationRepository.create({
@@ -22,6 +23,7 @@ export class ConversationRepository implements ConversationRepositoryPort {
       config: config ?? {},
       userId,
       workspacePath: workspacePath ?? null,
+      source,
       createdAt: new Date(),
     });
     return await conversationRepository.save(conversation);

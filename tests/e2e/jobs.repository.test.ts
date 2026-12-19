@@ -43,7 +43,7 @@ const makeJob = (overrides: Partial<Job> = {}): Job => ({
   cancelRequested: false,
   clientRequestId: null,
   ttftMs: null,
-  tokens: null,
+  traceId: null,
   upstreamResponseId: null,
   errorCode: null,
   createdAt: new Date(),
@@ -131,7 +131,6 @@ describe('JobRepository —— 不可逆状态机(真库)', () => {
     expect(
       await jobs.finish(j1.id, 'completed', {
         ttftMs: 120,
-        tokens: { input: 10, output: 5 },
         upstreamResponseId: 'chatcmpl_x',
       }),
     ).toBe(true);
@@ -143,7 +142,6 @@ describe('JobRepository —— 不可逆状态机(真库)', () => {
     expect(done).toMatchObject({
       status: 'completed',
       ttftMs: 120,
-      tokens: { input: 10, output: 5 },
       upstreamResponseId: 'chatcmpl_x',
       leaseExpiresAt: null,
     });

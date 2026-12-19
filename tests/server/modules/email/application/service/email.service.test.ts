@@ -68,6 +68,7 @@ describe('EmailService', () => {
       userId: 'u1',
       config: { model: { modelId: undefined } },
       workspacePath: '/tmp/langvis-workspace/email-archive',
+      source: 'email',
     });
     // 排队消息进的是刚建的会话(异步,不等它完成)
     await vi.waitFor(() =>

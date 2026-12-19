@@ -41,7 +41,7 @@ function job(overrides: Partial<Job> = {}): Job {
     cancelRequested: false,
     clientRequestId: null,
     ttftMs: null,
-    tokens: null,
+    traceId: null,
     upstreamResponseId: null,
     errorCode: null,
     createdAt: new Date(0),
@@ -145,7 +145,13 @@ describe('ConversationService —— CRUD / 快照', () => {
     const { service, convRepo, workspace } = setup();
     await service.create({ name: 'n', userId: 'u1', config: {} });
     expect(workspace.generateEphemeralPath).toHaveBeenCalled();
-    expect(convRepo.create).toHaveBeenCalledWith('n', 'u1', {}, '/tmp/eph_1');
+    expect(convRepo.create).toHaveBeenCalledWith(
+      'n',
+      'u1',
+      {},
+      '/tmp/eph_1',
+      'web',
+    );
   });
 
   it('update:会话不存在 → NotFound;成功返回更新后的会话', async () => {

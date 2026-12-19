@@ -44,7 +44,6 @@ export interface FinalizeTurnParams {
   reason?: string;
   errorCode?: string;
   ttftMs?: number;
-  tokens?: Record<string, number> | null;
   upstreamResponseId?: string | null;
   /** 在途轮次的半截文本(非 completed 时保留作历史与中断标记)。 */
   partial?: string;
@@ -57,6 +56,7 @@ export interface ConversationServicePort {
     userId: string;
     config?: Record<string, any> | null;
     workspacePath?: string | null;
+    source?: Conversation['source'];
   }): Promise<Conversation>;
 
   /** 归属校验:不存在/非本人统一 NotFound。 */

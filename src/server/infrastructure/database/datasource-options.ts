@@ -5,6 +5,12 @@ import { DocumentChunkEntity } from '@/shared/entities/DocumentChunk';
 import { DocumentEntity } from '@/shared/entities/Document';
 import { EmailEntity } from '@/shared/entities/Email';
 import { JobEntity } from '@/shared/entities/Job';
+import { RequestTraceEntity } from '@/shared/entities/RequestTrace';
+import { RunCompactionEntity } from '@/shared/entities/RunCompaction';
+import { RunModelCallEntity } from '@/shared/entities/RunModelCall';
+import { RunRecordEntity } from '@/shared/entities/RunRecord';
+import { RunStepEntity } from '@/shared/entities/RunStep';
+import { RunToolCallEntity } from '@/shared/entities/RunToolCall';
 import { SettingsEntity } from '@/shared/entities/Settings';
 import {
   entities,
@@ -36,6 +42,12 @@ export function buildDataSourceOptions(): DataSourceOptions {
       EmailEntity,
       JobEntity,
       SettingsEntity,
+      RunRecordEntity,
+      RunStepEntity,
+      RunModelCallEntity,
+      RunToolCallEntity,
+      RunCompactionEntity,
+      RequestTraceEntity,
     ],
     migrations: [...authMigrations, ...appMigrations],
     migrationsRun: true,

@@ -155,6 +155,7 @@ export class EmailService {
       userId,
       config: { model: { modelId: defaultModel?.id } },
       workspacePath: await this.workspace.archiveDirectory(),
+      source: 'email',
     });
 
     const input: ArchivePromptInput = {

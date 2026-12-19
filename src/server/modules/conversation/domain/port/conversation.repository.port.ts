@@ -6,6 +6,7 @@ export interface ConversationRepositoryPort {
     userId: string,
     config?: Record<string, any> | null,
     workspacePath?: string | null,
+    source?: Conversation['source'],
   ): Promise<Conversation>;
 
   findById(id: string, userId?: string): Promise<Conversation | null>;
