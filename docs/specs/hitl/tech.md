@@ -33,7 +33,7 @@ flowchart LR
 - 归属先于一切：作业不是本人的与作业不存在回同一个 404（响应体一致），提交与查询都一样。
 - 取消必须真的走取消：客户端放弃表单时发 `action: 'cancel'`，服务端当"用户拒绝"，不是一份空答案。
 - 拒绝、放弃、超时在授权门眼里是一回事。
-- grant 只落 `edit-path`（路径键可复用），真相源是 `<workDir>/.langvis/grants.json`，跨 run、跨子 agent 继承；命令级审批不持久。
+- grant 只落 `edit-path`（路径键可复用），真相源是 `<workDir>/.langvis/grants.json`，跨 run、跨子 agent 继承；命令级审批不持久：分类器判 `sensitive` 的整条一次 `ensureApproved('exec-cmd')`，`auto` 模式只多放文件读写（分类规则见 tools 的技术方案 §4）。
 - 子 agent 的请求不经父 agent：父 run 的 `call_subagents` 把它转成顶层 `tool_progress`，`callId` 合成为 `父调用#子run`——不能沿用父调用的 callId，客户端对 `call_subagents` 自己的 callId 是静默的。
 - 等待期间作业仍是 `running`，租约照常续。
 
@@ -222,3 +222,5 @@ sequenceDiagram
 - **`requestId` 信任客户端回传**：服务端按登记表解析，未登记的 id 落不到任何 run，但登记表本身没有签名——同一作业内的所有者本就有权作答，风险可接受。
 - **控制通道 3 秒超时按 404 处理**：持有者活着但慢时，用户会看到"不存在"，需要刷新重试——没有区分"慢"与"不在"。
 - **grant 真相源在工作目录**：清理工作区会丢授权；也没有界面查看或撤销已授权路径。
+- **`auto` 模式放得太少**（待办）：负责人意向是 auto 应放更多——至少项目内构建 / 测试命令；现在命令仍逐条问。
+- **`grants.json` 可能被提交进用户仓库**（待办）：langvis 不往 `.langvis/` 写 `.gitignore`；应自动写一个内容为 `*` 的 `.gitignore`。

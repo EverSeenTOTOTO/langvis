@@ -49,7 +49,7 @@ flowchart LR
 ### 决策 3：回退 = 整段截断 + 删作业行，一个事务，不动文件
 
 - **备选**：软删除标记；只删记录不动作业；文件也回滚。
-- **为什么选它**：I8 要求轮次的行相邻，从某条提问起整段截断是唯一不破坏连续性的回退方式；作业行若不删会留下指向不存在轮次的作业（`jobs.turnId` 无外键）；文件回滚交给 git，系统不复制版本控制。
+- **为什么选它**：I8 要求轮次的行相邻，从某条提问起整段截断是唯一不破坏连续性的回退方式；作业行若不删会留下指向不存在轮次的作业（库里 `jobs.turnId` 没有外键——迁移文件声明了但实际未建，见 jobs 的技术方案 §9）；文件回滚交给 git，系统不复制版本控制。
 - **何时重新考虑**：无。
 
 ### 决策 4：归属不符回 404，不回 403
@@ -103,6 +103,8 @@ flowchart LR
 | createdAt / updatedAt | timestamp          |                                                          |
 
 索引：`idx_conversations_user_workspace (userId, workspacePath)`。
+
+删除会话由外键级联到事件日志与作业行（`conversation_events`、`jobs` 对 `conversations` 都是 `ON DELETE CASCADE`）；运行中的作业随行消失后，运行器下一次心跳更新 0 行即停手。
 
 **conversation_groups**：`id`、`name`、`order`、`userId`、`createdAt`；`UNGROUPED_GROUP_NAME = 'Ungrouped'`。
 
@@ -216,7 +218,7 @@ sequenceDiagram
     API-->>CLI: { id, messageId, restored: true, deletedMessages }
 ```
 
-要点：同事务、同一把会话 advisory lock（与 jobs 的认领互斥）；`jobs.turnId` 无外键，所以作业行必须显式删；文件不动，交给 git。回退后 `compact` 行若在被删区间内，视图自动回到全量渲染（context 的契约 1）。
+要点：同事务、同一把会话 advisory lock（与作业的认领、重试、终态收尾互斥）；库里 `jobs.turnId` 没有外键，所以作业行必须显式删；文件不动，交给 git。回退后 `compact` 行若在被删区间内，视图自动回到全量渲染（context 的契约 1）。
 
 ## 6. 非功能性设计
 

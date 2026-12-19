@@ -35,6 +35,7 @@ flowchart LR
 - 加载记录 `resource { handle }` 是落库工件：镜像行与落库行一一对应——`PERSISTED_EVENT_TYPES` 两处（`agent-run-executor.ts`、`job-runner.ts`）与 JobRunner 的落库分支要一起改。
 - 工具抛错不终止本轮；预设关掉的、编造的工具名 → 抛错，整个作业失败。
 - 子 agent 的提问与审批越级上报到人，父 agent 不介入。
+- bash 命令先过分类器：只读白名单 + 工作目录子树内 + 不碰敏感路径才直放，其余整条一次授权；`auto` 模式只多放文件读写，命令照问。
 
 ## 2. 决策与取舍
 
@@ -99,6 +100,7 @@ flowchart LR
 | `src/server/modules/agent/domain/offload/offload-stub.ts`             | 超限产出落盘与桩                                                                          |
 | `src/server/modules/agent/implementations/tools/*/`                   | 20 个工具实现，`config.ts` 声明 `kind`、`group`、schema                                   |
 | `src/server/modules/agent/implementations/tools/Load/`                | `load`：句柄校验、回长度                                                                  |
+| `src/server/modules/agent/implementations/tools/Bash/classifier.ts`   | 命令分类器：只读白名单、flag 黑名单、敏感路径、子树包含、管道逐段、变量折中               |
 | `src/server/modules/agent/implementations/tools/CallSubagents/`       | 派生子 agent、越级上报登记                                                                |
 | `src/server/modules/agent/infrastructure/authorization.provider.ts`   | 授权门：模式短路 → grants 命中 → `ask_user`；`grants.json` 读写                           |
 | `src/server/modules/agent/implementations/skills/*/skill.md`          | 技能正文，front matter 的 `group` 决定开闭                                                |
@@ -129,7 +131,9 @@ flowchart LR
 
 **grants.json**（`<workDir>/.langvis/grants.json`）：字符串数组，元素为已授权的路径键；经 `store.readSection(workDir, 'grants')` 读写。
 
-**后台任务**：`bash { background: true }` 注册即返回 taskId；未读输出进入下一个作业的 trailer。
+**命令分类器**（`Bash/classifier.ts`，工具侧判定——auth 层对 workDir 一无所知）：`classifyBashCommand(command, workDir)` → `safe` 直放不调 auth；`sensitive` 整条一次 `ensureApproved('exec-cmd')`。safe 的条件：命令在只读白名单内（`rg`、`grep`、`cat`、`head`、`ls`、`find`、`wc`、`stat`、`tree`、`which`、`pwd`、`date`、`printenv`……）且不带写副作用 flag（如 `find -exec`、`git branch -d/-m/-u`）；路径解析到绝对路径后落在工作目录子树内（`~` 先展开，不展开会误判 safe）；不碰敏感路径（`.env*`、`*credentials*`、`id_rsa` 等私钥、`*.pem`、`*.key`、`secrets/` 目录）；管道与 `&&` / `||` / `;` 逐段判定，任一段 sensitive 整条 sensitive；未引号的 shell 元字符（`| & ; ( ) < >` 反引号、反斜杠、换行）即 sensitive；变量引用：`$PWD` / `$HOME` 可静态求值则代入后照常判路径，良性非路径变量免路径检查，其余未知变量 → sensitive。
+
+**后台任务**：`bash { background: true }` 注册即返回 taskId；未读输出进入下一个作业的 trailer。注册表是进程内存（`BackgroundTaskRegistry` 的 `Map`）——多实例下实例 A 起的任务实例 B 看不到，未读输出也只在 A（§9）。
 
 ## 5. 核心流程
 
@@ -330,3 +334,5 @@ sequenceDiagram
 - **内容审查接入点空置**：管线留了位置，但没有任何实现；工具产出直通模型。
 - **`grants.json` 以工作目录为真相源**：换目录或清理工作区会丢授权，用户会被重新问一遍——可接受，但没有提示。
 - **后台任务输出只进下一个作业的 trailer**：当前作业内看不到后台任务的后续输出，只能靠 `tasks wait`。
+- **`auto` 模式放得太少**（待办）：现在只多放文件读写；项目内的构建 / 测试命令（`pnpm test`、`make`）仍每次确认。负责人意向：auto 应放更多。
+- **后台任务注册表是进程内存**（待办）：多实例部署下应共享（Redis 或落库），让任何实例都能 list / wait / kill。

@@ -160,25 +160,25 @@ I8 是其余读侧逻辑（气泡投影、LLM 上下文、折叠、rewind）都�
 
 **jobs**
 
-| 字段                               | 类型                        | 说明                                                                         |
-| ---------------------------------- | --------------------------- | ---------------------------------------------------------------------------- |
-| id                                 | varchar(16) PK              | `job_` 前缀，应用层生成                                                      |
-| conversationId                     | varchar(16)                 |                                                                              |
-| turnId                             | varchar(16)                 | 轮次锚 = `user_input` 事件 id；认领时才落日志，故无外键，rewind 显式删 job   |
-| payload                            | jsonb null                  | 排队中的用户消息；认领后可清                                                 |
-| attempt                            | int，默认 1                 | 重试 = 新 attempt                                                            |
-| status                             | varchar(16)，默认 `pending` | `pending` / `running` / `completed` / `failed` / `interrupted` / `cancelled` |
-| reason                             | text null                   | 取消 / 失败原因                                                              |
-| owner                              | varchar(64) null            | 持有者实例                                                                   |
-| leaseExpiresAt                     | timestamp null              | 租约到期；心跳每 3s 续到 now + 10s                                           |
-| cancelRequested                    | boolean，默认 false         | 运行中被请求取消的标记                                                       |
-| clientRequestId                    | varchar(64) null            | 幂等键                                                                       |
-| ttftMs / tokens                    | int null / jsonb null       | 首片耗时与用量                                                               |
-| upstreamResponseId                 | varchar(128) null           | 上游 responseId（I4）                                                        |
-| errorCode                          | varchar(32) null            |                                                                              |
-| createdAt / startedAt / finishedAt | timestamp                   | 应用层时间                                                                   |
+| 字段                               | 类型                        | 说明                                                                                                                                                                   |
+| ---------------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| id                                 | varchar(16) PK              | `job_` 前缀，应用层生成                                                                                                                                                |
+| conversationId                     | varchar(16)                 |                                                                                                                                                                        |
+| turnId                             | varchar(16)                 | 轮次锚 = `user_input` 事件 id，认领时才落日志。迁移 006 的文件声明了到 `conversation_events` 的外键，但实际库里没有这条约束（§9）——以库为准：无外键，rewind 显式删 job |
+| payload                            | jsonb null                  | 排队中的用户消息；认领后可清                                                                                                                                           |
+| attempt                            | int，默认 1                 | 重试 = 新 attempt                                                                                                                                                      |
+| status                             | varchar(16)，默认 `pending` | `pending` / `running` / `completed` / `failed` / `interrupted` / `cancelled`                                                                                           |
+| reason                             | text null                   | 取消 / 失败原因                                                                                                                                                        |
+| owner                              | varchar(64) null            | 持有者实例                                                                                                                                                             |
+| leaseExpiresAt                     | timestamp null              | 租约到期；心跳每 3s 续到 now + 10s                                                                                                                                     |
+| cancelRequested                    | boolean，默认 false         | 运行中被请求取消的标记                                                                                                                                                 |
+| clientRequestId                    | varchar(64) null            | 幂等键                                                                                                                                                                 |
+| ttftMs / tokens                    | int null / jsonb null       | 首片耗时与用量                                                                                                                                                         |
+| upstreamResponseId                 | varchar(128) null           | 上游 responseId（I4）                                                                                                                                                  |
+| errorCode                          | varchar(32) null            |                                                                                                                                                                        |
+| createdAt / startedAt / finishedAt | timestamp                   | 全部由应用层给值（应用时钟）——库的 `now()` 是库时钟，与应用给的时间差一个时区                                                                                          |
 
-索引：`idx_jobs_one_running_per_conv`（`conversationId` 唯一，`WHERE status = 'running'`）、`idx_jobs_client_request`（`conversationId, clientRequestId` 唯一，`WHERE clientRequestId IS NOT NULL`）、`idx_jobs_pending`（`conversationId, createdAt`，`WHERE status = 'pending'`）、`idx_jobs_turn`（`turnId, attempt`）。索引由迁移建，实体只声明形状。
+索引（迁移 006 与 010 建，实体只声明形状）：`idx_jobs_one_running_per_conv`（`conversationId` 唯一，`WHERE status = 'running'`）、`idx_jobs_client_request`（`conversationId, clientRequestId` 唯一，`WHERE clientRequestId IS NOT NULL`）、`idx_jobs_pending`（`conversationId, createdAt`，`WHERE status = 'pending'`）、`idx_jobs_turn`（`turnId, attempt`）、`idx_jobs_conversation`（`conversationId`，会话级查找与删会话级联）、`idx_jobs_one_active_per_turn`（`turnId` 唯一，`WHERE status IN ('pending', 'running')`——并发重试在库层撞车）。
 
 **conversation_events 中属于脊柱的行**：`user_input`（认领时写，id = turnId）、`assistant_output`（终稿）、`assistant_partial`（半截）、`turn_ended`（终态标记）。其余行见 context 的技术方案。
 
@@ -189,7 +189,7 @@ I8 是其余读侧逻辑（气泡投影、LLM 上下文、折叠、rewind）都�
 **Q1：认领**（服务 §5 场景 A 第 6 步）— 走 `idx_jobs_pending`；一个事务内持会话 advisory lock
 
 ```sql
-UPDATE jobs SET status = 'running', owner = $instance, "leaseExpiresAt" = now() + interval '10 seconds', "startedAt" = now()
+UPDATE jobs SET status = 'running', owner = $instance, "leaseExpiresAt" = $lease_until, "startedAt" = $app_now
 WHERE id = $job AND status = 'pending'
   AND NOT EXISTS (SELECT 1 FROM jobs WHERE "conversationId" = $cid AND status = 'running')
 RETURNING *;   -- 0 行 = 被别的实例拿走 / 会话已有 running
@@ -198,7 +198,7 @@ RETURNING *;   -- 0 行 = 被别的实例拿走 / 会话已有 running
 **Q2：终态**（场景 A 第 8 步、场景 C）— 只从 `running` 写
 
 ```sql
-UPDATE jobs SET status = $terminal, "finishedAt" = now(), reason = $reason
+UPDATE jobs SET status = $terminal, "finishedAt" = $app_now, reason = $reason
 WHERE id = $job AND status = 'running';
 -- 同事务：INSERT assistant_partial（有半截时）、INSERT turn_ended
 ```
@@ -206,7 +206,7 @@ WHERE id = $job AND status = 'running';
 **Q3：看门狗收敛**（场景 C 第 3 步）
 
 ```sql
-UPDATE jobs SET status = CASE WHEN "cancelRequested" THEN 'cancelled' ELSE 'interrupted' END, "finishedAt" = now()
+UPDATE jobs SET status = CASE WHEN "cancelRequested" THEN 'cancelled' ELSE 'interrupted' END, "finishedAt" = $app_now
 WHERE status = 'running' AND "leaseExpiresAt" < now()
 RETURNING *;   -- 每实例都在跑；谁先到谁处理
 ```
@@ -798,7 +798,7 @@ sequenceDiagram
 
 **一致性与并发**
 
-- 事务边界：认领（会话锁 + `pending → running` + 写 `user_input`）一个事务；终态（状态 + 半截 + `turn_ended`）一个事务；取消排队作业一个事务。跨服务写没有。
+- 事务边界：认领（会话锁 + `pending → running` + 写 `user_input`）一个事务；终态（状态 + 半截 + `turn_ended`）一个事务；取消排队作业一个事务；重试与终态收尾也持同一把会话 advisory lock（`8f347ed0` 补的）。跨服务写没有。
 - 并发控制：一切状态迁移是带守卫的 UPDATE，0 行即拒绝；`idx_jobs_one_running_per_conv` 部分唯一索引兜住"每会话至多一个 running"；多实例认领、看门狗收敛、运行器与取消竞争终态，都靠同一把守卫仲裁。
 - 读写：单库，无读写分离。
 
@@ -840,5 +840,6 @@ sequenceDiagram
 - **数值没有记录依据**：空闲回收 10 分钟、流 24h 过期、`MAXLEN ~20000`、心跳 3s / 租约 10s / 看门狗 5s、退避 5s × 2 上限 60s。都在运行，但为什么是这些数无处可查。
 - **`jobs.turnId` 无外键**：认领时才落日志所以无法加外键，rewind 必须显式删 job；漏删会留下指向不存在轮次的作业。
 - **Redis 丢失期间在途作业全部落 `interrupted`**：接受，但多实例下会同时触发一波收敛。
+- **迁移文件与实际库不一致——`FK_jobs_turn`**：迁移 `1788134400006-Jobs.ts` 声明了 `jobs.turnId → conversation_events(id) ON DELETE CASCADE`，迁移记录里它也跑过，没有任何迁移删过它，但开发库里没有这条约束（`make sql` 查 `pg_constraint` 核实）。基线以库为准；但 fresh DB 从迁移建库会带上这条外键，而待认领作业在 `user_input` 落日志之前就插入——会被外键直接拒掉。必须二选一：从迁移文件里去掉这条外键，或改成 `DEFERRABLE INITIALLY DEFERRED` 并补一条对齐现有库的迁移。
 - **服务商流中途挂死是否有上限——两处说法不一致**：`llm.provider.ts` 的注释说 `LLM_REQUEST_TIMEOUT_MS`（默认 120s）覆盖"供应商挂死、避免 SSE 端无限等待"；设计原文说它只是"到响应头"的期限，不限制生成本身。若后者为准，响应头已到、分片不再来的作业会一直心跳、永不收敛。需要定一个。
 - **多端同时在线依赖 better-auth 允许同一账号多会话**：未见显式配置，按默认允许写（spec §4.3）。
