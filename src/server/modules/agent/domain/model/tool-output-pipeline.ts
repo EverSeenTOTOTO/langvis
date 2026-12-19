@@ -1,4 +1,3 @@
-import type { Span } from '@opentelemetry/api';
 import type { RunEvent } from '@/shared/types/events';
 import type { ToolDigest } from '@/shared/types/conversation-event';
 import { wrapUntrusted } from '@/shared/utils';
@@ -6,18 +5,12 @@ import {
   roughTokens,
   type ContextBudget,
 } from '@/server/shared/context/budget';
-import { meter, traceGen } from '@/server/utils/otel';
 import type { CachePort } from '../port/cache.port';
 import { cappedObservation, hintFromAction } from '../offload/offload-stub';
 import type { Tool } from './tool.base';
 
-// 工具产出的管线（每个 run 一个实例）：structure（转文本、untrusted 包装）→ cap（超限落盘留桩）→ digest（结构化摘要）→ report（span 与时延）。
+// 工具产出的管线（每个 run 一个实例）：structure（转文本、untrusted 包装）→ cap（超限落盘留桩）→ digest（结构化摘要）→ report（收口）。
 // 前三段决定模型看到什么、日志记什么；内容审查、采集上报以后作为新的一段接在 report 之前。
-
-const durationMs = meter.createHistogram('langvis.tool.duration_ms', {
-  description: '工具调用时长（按工具与终态）',
-  unit: 'ms',
-});
 
 type CapBudget = Pick<
   ContextBudget,
@@ -73,29 +66,12 @@ export class ToolOutputPipeline {
       : { failed: true, ...tool.digest?.(input, undefined, result.error) };
   }
 
-  /** report：每次调用一个 span（批执行里的调用同样有），结束时记状态与时延。 */
+  /** report：工具调用的收口（批执行里的调用同样经过）。时长的记录不在这里——可观测性按事件时间差算。 */
   async *report<T>(
     toolName: string,
     call: AsyncGenerator<RunEvent, T, void>,
   ): AsyncGenerator<RunEvent, T, void> {
-    const started = Date.now();
-    const outcome = { status: 'failed' };
-    try {
-      return yield* traceGen(
-        'tool.call',
-        { 'tool.name': toolName },
-        async function* (span: Span) {
-          const value = yield* call;
-          outcome.status = 'completed';
-          span.setAttribute('tool.status', 'completed');
-          return value;
-        },
-      );
-    } finally {
-      durationMs.record(Date.now() - started, {
-        'tool.name': toolName,
-        'tool.status': outcome.status,
-      });
-    }
+    void toolName;
+    return yield* call;
   }
 }

@@ -26,7 +26,6 @@ import {
   CONVERSATION_EVENT_REPOSITORY,
   JOB_REPOSITORY,
 } from '@/server/modules/conversation/conversation.di-tokens';
-import { jobMetrics } from './metrics';
 import Logger from '@/server/utils/logger';
 import { PERSISTED_EVENT_TYPES } from '@/shared/types/events';
 import { jobPolicy } from '../domain/job-policy';
@@ -268,14 +267,7 @@ export class JobRunner {
     } = {},
   ): Promise<void> {
     const conversationId = job.conversationId;
-    jobMetrics.ttftMs.record(extra.ttftMs ?? 0);
-    jobMetrics.durationMs.record(Date.now() - startedAt);
-    jobMetrics.terminal.add(1, { status: outcome.status, job: job.id });
-    if (outcome.status === 'failed') {
-      jobMetrics.upstreamErrors.add(1, {
-        code: outcome.errorCode ?? 'unknown',
-      });
-    }
+    void startedAt;
 
     const ok = await this.conversation.finalizeTurn({
       job,

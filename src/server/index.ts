@@ -1,5 +1,4 @@
 import './load-env';
-import './tracing';
 import { isProd } from '@/server/utils/env';
 import bodyParser from 'body-parser';
 import compression from 'compression';
@@ -17,7 +16,6 @@ import { AppModule } from './app.module';
 import errorHandler from './middleware/errorHandler';
 import logger from './utils/logger';
 import { TerminalServer } from '@/server/terminal/terminal.server';
-import { shutdownTracing } from './tracing';
 
 logger.info(
   `Starting with environment: ${isProd ? 'production' : 'development'}`,
@@ -125,7 +123,6 @@ async function startMain(): Promise<void> {
     // Nest 拥有全部实例：close() 触发 onApplicationShutdown（app 层先停、DB 池最后）
     nestApp
       .close()
-      .then(() => shutdownTracing())
       .then(() => gracefulClose(server, 0))
       .catch((err: Error) => {
         logger.error('Error during shutdown:', err);

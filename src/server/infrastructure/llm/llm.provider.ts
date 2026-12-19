@@ -6,7 +6,6 @@ import type {
   ChatCompletionMessageParam,
 } from 'openai/resources/chat/completions';
 import logger from '@/server/utils/logger';
-import { meter, traceGen, traceSync } from '@/server/utils/otel';
 import { ModelRegistryService } from '@/server/infrastructure/model-registry/model-registry.service';
 import { stripThinking } from '@/server/modules/agent/domain/model/llm-text';
 import type { ModelDefinition, ModelType } from '@/shared/types/provider';
@@ -139,18 +138,12 @@ function logLLMRequest(
   }
 }
 
-/** 透明重试计数：重试不能只活在日志里——按模型、provider 与失败归类进指标。 */
-const transparentRetries = meter.createCounter(
-  'langvis.llm.transparent_retries',
-  { description: '上游透明重试次数（首片前的瞬时失败）' },
-);
-
+/** 透明重试要留痕：一条 warn（次数与原因同时进模型调用记录，见可观测性模块）。 */
 function reportRetry(
   model: string,
   provider: string,
   retry: LlmRetryInfo,
 ): void {
-  transparentRetries.add(1, { model, provider, code: retry.code });
   logger.warn(
     `LLM upstream retry ${retry.attempt}/${retry.max} (${retry.code})`,
     {
@@ -240,71 +233,58 @@ export class LlmProvider implements LlmPort {
     logLLMRequest(resolved, data, defaultParams.temperature, messages);
 
     // 单次尝试的完整流式调用（create + 消费）；首 delta 前失败可重试
-    const makeAttempt = () =>
-      traceGen<LlmStreamChunk, LlmChatResult>(
-        'gen_ai.chat',
+    const makeAttempt = async function* (): AsyncGenerator<
+      LlmStreamChunk,
+      LlmChatResult
+    > {
+      const response = await client.chat.completions.create(
         {
-          'gen_ai.request.model': resolved,
-          'gen_ai.provider': providerId,
-          'gen_ai.request.message_count': messages.length,
+          model: modelCode,
+          ...defaultParams,
+          ...data,
+          messages,
+          stream: true as const,
         },
-        span =>
-          (async function* () {
-            const response = await client.chat.completions.create(
-              {
-                model: modelCode,
-                ...defaultParams,
-                ...data,
-                messages,
-                stream: true as const,
-              },
-              { signal },
-            );
-
-            let content = '';
-            let responseId: string | undefined;
-
-            for await (const chunk of response) {
-              responseId ??= chunk?.id || undefined;
-              const choice = chunk?.choices?.[0];
-              const finishReason = choice?.finish_reason;
-              const delta = choice?.delta as
-                | {
-                    content?: string;
-                    reasoning_content?: string;
-                    reasoning?: string;
-                  }
-                | undefined;
-
-              // 原生思维链（reasoning_content / reasoning）单独成道，不进 content（信封解析不受污染）
-              const reasoning = delta?.reasoning_content ?? delta?.reasoning;
-              if (reasoning) yield { reasoning };
-
-              if (delta?.content) {
-                content += delta.content;
-                yield delta.content;
-              }
-
-              if (finishReason) {
-                span.setAttribute(
-                  'gen_ai.response.finish_reason',
-                  finishReason,
-                );
-                if (finishReason === 'content_filter') {
-                  throw new Error(
-                    'Content filter triggered - response incomplete.',
-                  );
-                }
-                if (finishReason === 'length') {
-                  logger.warn('LLM stream truncated: max_tokens limit reached');
-                }
-                break;
-              }
-            }
-
-            return { content, ...(responseId && { responseId }) };
-          })(),
+        { signal },
       );
+
+      let content = '';
+      let responseId: string | undefined;
+
+      for await (const chunk of response) {
+        responseId ??= chunk?.id || undefined;
+        const choice = chunk?.choices?.[0];
+        const finishReason = choice?.finish_reason;
+        const delta = choice?.delta as
+          | {
+              content?: string;
+              reasoning_content?: string;
+              reasoning?: string;
+            }
+          | undefined;
+
+        // 原生思维链（reasoning_content / reasoning）单独成道，不进 content（信封解析不受污染）
+        const reasoning = delta?.reasoning_content ?? delta?.reasoning;
+        if (reasoning) yield { reasoning };
+
+        if (delta?.content) {
+          content += delta.content;
+          yield delta.content;
+        }
+
+        if (finishReason) {
+          if (finishReason === 'content_filter') {
+            throw new Error('Content filter triggered - response incomplete.');
+          }
+          if (finishReason === 'length') {
+            logger.warn('LLM stream truncated: max_tokens limit reached');
+          }
+          break;
+        }
+      }
+
+      return { content, ...(responseId && { responseId }) };
+    };
 
     return yield* withStreamRetry(makeAttempt, signal, retry =>
       reportRetry(resolved, providerId, retry),
@@ -336,66 +316,46 @@ export class LlmProvider implements LlmPort {
 
     const startedAt = Date.now();
     return withRetry(
-      () =>
-        traceSync(
-          'gen_ai.chat',
-          {
-            'gen_ai.request.model': resolved,
-            'gen_ai.provider': providerId,
-            'gen_ai.request.message_count': messages.length,
-          },
-          async span => {
-            try {
-              const response = await client.chat.completions.create(
-                {
-                  model: modelCode,
-                  ...defaultParams,
-                  ...data,
-                  messages,
-                  stream: false,
-                },
-                { signal },
-              );
+      async () => {
+        try {
+          const response = await client.chat.completions.create(
+            {
+              model: modelCode,
+              ...defaultParams,
+              ...data,
+              messages,
+              stream: false,
+            },
+            { signal },
+          );
 
-              const content = response.choices[0]?.message?.content ?? '';
-              const finishReason = response.choices[0]?.finish_reason;
+          const content = response.choices[0]?.message?.content ?? '';
+          const finishReason = response.choices[0]?.finish_reason;
 
-              span.setAttribute(
-                'gen_ai.response.finish_reason',
-                finishReason ?? 'none',
-              );
-              span.setAttribute(
-                'gen_ai.response.content_length',
-                content.length,
-              );
+          if (finishReason === 'content_filter') {
+            throw new Error('Content filter triggered - response incomplete.');
+          }
+          if (finishReason === 'length') {
+            logger.warn('LLM response truncated: max_tokens limit reached');
+          }
 
-              if (finishReason === 'content_filter') {
-                throw new Error(
-                  'Content filter triggered - response incomplete.',
-                );
-              }
-              if (finishReason === 'length') {
-                logger.warn('LLM response truncated: max_tokens limit reached');
-              }
-
-              logger.info('LLM call done', {
-                model: resolved,
-                durationMs: Date.now() - startedAt,
-              });
-              return stripThinking(content);
-            } catch (err) {
-              const apiError = err as APIError;
-              logger.error('LLM call failed', {
-                model: resolved,
-                provider: providerId,
-                status: apiError?.status ?? 'unknown',
-                durationMs: Date.now() - startedAt,
-                error: apiError?.error ?? apiError?.message ?? String(err),
-              });
-              throw err;
-            }
-          },
-        ),
+          logger.info('LLM call done', {
+            model: resolved,
+            durationMs: Date.now() - startedAt,
+          });
+          return stripThinking(content);
+        } catch (err) {
+          const apiError = err as APIError;
+          logger.error('LLM call failed', {
+            model: resolved,
+            provider: providerId,
+            status: apiError?.status ?? 'unknown',
+            durationMs: Date.now() - startedAt,
+            error: apiError?.error ?? apiError?.message ?? String(err),
+          });
+          throw err;
+        }
+      },
       signal,
       retry => reportRetry(resolved, providerId, retry),
     );

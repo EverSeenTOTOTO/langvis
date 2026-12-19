@@ -11,7 +11,6 @@ import type {
 import { CONVERSATION_SERVICE } from '@/server/modules/conversation/contracts';
 import { JOB_REPOSITORY } from '@/server/modules/conversation/conversation.di-tokens';
 import { extractPartial } from './job-runner';
-import { jobMetrics } from './metrics';
 import Logger from '@/server/utils/logger';
 import { jobPolicy } from '../domain/job-policy';
 
@@ -52,8 +51,6 @@ export class JobWatchdog implements OnApplicationShutdown {
     // reclaimExpired 只返回终态行(cancelled / interrupted)。
     const status = job.status as JobTerminalStatus;
     this.logger.warn(`Job ${job.id} reclaimed → ${status} (${job.reason})`);
-    jobMetrics.leaseReclaimed.add(1, { status });
-    jobMetrics.terminal.add(1, { status, job: job.id });
     const partial =
       status === 'interrupted'
         ? await extractPartial(this.stream, job.id)

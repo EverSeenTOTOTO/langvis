@@ -18,7 +18,6 @@ import {
   type JobRepositoryPort,
 } from '@/server/modules/conversation/contracts';
 import { JOB_REPOSITORY } from '@/server/modules/conversation/conversation.di-tokens';
-import { jobMetrics } from './metrics';
 import Logger from '@/server/utils/logger';
 import { jobPolicy } from '../domain/job-policy';
 
@@ -197,7 +196,6 @@ class JobConnection {
         if (isBehindHead(since.seq, first)) {
           // 游标低于流头:中间条目已被裁剪,只能从头回放——客户端须重置在途渲染。
           this.write({ type: 'resync', reason: 'stream trimmed below cursor' });
-          jobMetrics.resyncs.add(1, { reason: 'trimmed' });
         } else {
           this.cursor = since.seq;
         }
@@ -223,7 +221,6 @@ class JobConnection {
     }
     if (since?.jobId && since.seq) {
       this.write({ type: 'resync', reason: 'job stream expired' });
-      jobMetrics.resyncs.add(1, { reason: 'expired' });
     }
   }
 

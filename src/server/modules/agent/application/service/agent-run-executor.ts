@@ -25,12 +25,9 @@ import { HOOK_TYPES } from '@/server/modules/agent/application/hooks/registry';
 import { RunContextProjector } from './run-context-projector';
 import { AgentService } from './agent.service';
 import { runReactLoop } from './react-loop';
-import { ToolLatencyTracker } from './tool-latency-tracker';
 import { BackgroundTaskRegistry } from './background-task-registry';
 import { Role, type LlmMessage } from '@/shared/types/entities';
 import Logger from '@/server/utils/logger';
-import { traceGen } from '@/server/utils/otel';
-import { SpanStatusCode } from '@opentelemetry/api';
 import chalk from 'chalk';
 import {
   CACHE_PORT,
@@ -150,65 +147,52 @@ export class AgentRunExecutor {
     runTool: ToolExecutor,
   ): AsyncGenerator<EnrichedEvent> {
     if (TraceContext.get()) TraceContext.update({ runId: run.runId });
-    const startedAt = Date.now();
-    const tracker = new ToolLatencyTracker(this.logger);
+    const stats = { iterations: 0, startedAt: Date.now() };
     if (!run.isTerminated) yield run.start();
 
-    yield* traceGen(
-      'agent.run',
-      {
-        'run.id': run.runId,
-        'conversation.id': ctx.conversationId,
-        'model.id': ctx.config.runtimeConfig.model?.modelId ?? 'default',
-      },
-      span =>
-        async function* (this: AgentRunExecutor) {
-          try {
-            for await (const event of runReactLoop(ctx, runTool)) {
-              const enriched = PERSISTED_EVENT_TYPES.has(event.type)
-                ? ({ ...event, runId: run.runId, at: Date.now() } as const)
-                : run.append(event);
-              if (!enriched) continue;
-              tracker.observe(enriched);
-              yield enriched;
-            }
-
-            if (!run.isTerminated) {
-              yield run.complete();
-            }
-          } catch (err) {
-            // abort / 已终态：控制流退出不标记 span 异常。
-            if (ctx.signal.aborted || run.isTerminated) return;
-            span.recordException(err as Error);
-            span.setStatus({
-              code: SpanStatusCode.ERROR,
-              message: (err as Error)?.message ?? String(err),
-            });
-            this.logger.error(`Run ${chalk.cyan(run.runId)} failed: ${err}`);
-            yield run.fail(
-              (err as Error)?.message ?? String(err),
-              classifyError(err),
-            );
-          } finally {
-            span.setAttribute('run.status', run.currentStatus);
-            span.setAttribute('run.iterations', tracker.iterations);
-            span.setAttribute('run.duration_ms', Date.now() - startedAt);
-            this.logger.info(
-              `Run ${chalk.cyan(run.runId)} → ${run.currentStatus}`,
-              {
-                status: run.currentStatus,
-                iterations: tracker.iterations,
-                durationMs: Date.now() - startedAt,
-                model: ctx.config.runtimeConfig.model?.modelId,
-              },
-            );
-          }
-        }.call(this),
-    );
+    yield* this.drive(run, ctx, runTool, stats);
 
     // 外部取消:终态事件由 cancel() 记入 run 日志,不经执行循环下发——在此补发,
     // 保证终态事件是 launch 流的最后一条(作业运行器与子 agent 聚合据此收敛)。
     if (run.currentStatus === 'cancelled') yield run.eventStream.at(-1)!;
+  }
+
+  /** 拉流主体。catch 里的 return 只结束本段——外部取消的终态补发在 execute 里，不能被它跳过。 */
+  private async *drive(
+    run: AgentRun,
+    ctx: AgentRunContext,
+    runTool: ToolExecutor,
+    stats: { iterations: number; startedAt: number },
+  ): AsyncGenerator<EnrichedEvent> {
+    try {
+      for await (const event of runReactLoop(ctx, runTool)) {
+        const enriched = PERSISTED_EVENT_TYPES.has(event.type)
+          ? ({ ...event, runId: run.runId, at: Date.now() } as const)
+          : run.append(event);
+        if (!enriched) continue;
+        if (enriched.type === 'tool_call') stats.iterations += 1;
+        yield enriched;
+      }
+
+      if (!run.isTerminated) {
+        yield run.complete();
+      }
+    } catch (err) {
+      // abort / 已终态：控制流退出，不是故障。
+      if (ctx.signal.aborted || run.isTerminated) return;
+      this.logger.error(`Run ${chalk.cyan(run.runId)} failed: ${err}`);
+      yield run.fail(
+        (err as Error)?.message ?? String(err),
+        classifyError(err),
+      );
+    } finally {
+      this.logger.info(`Run ${chalk.cyan(run.runId)} → ${run.currentStatus}`, {
+        status: run.currentStatus,
+        iterations: stats.iterations,
+        durationMs: Date.now() - stats.startedAt,
+        model: ctx.config.runtimeConfig.model?.modelId,
+      });
+    }
   }
 
   /** 取消本实例持有的 run;不在本实例(或已终态)→ false,取消事件经 launch 流回流。 */

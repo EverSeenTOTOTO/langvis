@@ -1,34 +1,11 @@
-import { describe, it, expect, vi, afterAll } from 'vitest';
-import { context, trace } from '@opentelemetry/api';
-import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
-import {
-  BasicTracerProvider,
-  SimpleSpanProcessor,
-  InMemorySpanExporter,
-} from '@opentelemetry/sdk-trace-base';
+import { describe, it, expect, vi } from 'vitest';
 import type { RunEvent } from '@/shared/types/events';
 import type { CachePort } from '@/server/modules/agent/domain/port/cache.port';
 import type { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import { contextBudget } from '@/server/shared/context/budget';
+import { ToolOutputPipeline } from '@/server/modules/agent/domain/model/tool-output-pipeline';
 
-// 工具产出管线:observe(structure + cap)决定模型看到什么,digest 产出账本原料,report 给每次调用一个 span。
-
-// otel.ts 在模块加载时取 tracer:先注册 provider,再动态加载被测模块。
-const exporter = new InMemorySpanExporter();
-const provider = new BasicTracerProvider({
-  spanProcessors: [new SimpleSpanProcessor(exporter)],
-});
-trace.setGlobalTracerProvider(provider);
-context.setGlobalContextManager(new AsyncLocalStorageContextManager());
-
-const { ToolOutputPipeline } = await import(
-  '@/server/modules/agent/domain/model/tool-output-pipeline'
-);
-
-afterAll(async () => {
-  await provider.forceFlush();
-  await provider.shutdown();
-});
+// 工具产出管线:observe(structure + cap)决定模型看到什么,digest 产出账本原料,report 是收口。
 
 /** 不限流：context 配成 null。 */
 const uncapped = () => contextBudget(32_000, null);
@@ -207,8 +184,7 @@ describe('ToolOutputPipeline.digest', () => {
 });
 
 describe('ToolOutputPipeline.report', () => {
-  it('每次调用一个 tool.call span(带工具名与终态);工具自己的事件原样透出', async () => {
-    exporter.reset();
+  it('工具自己的事件与返回值原样透出（收口不改内容）', async () => {
     const pipeline = new ToolOutputPipeline(cache(), uncapped());
     const progress: RunEvent = {
       type: 'tool_progress',
@@ -222,17 +198,9 @@ describe('ToolOutputPipeline.report', () => {
 
     expect(events).toEqual([progress]);
     expect(value).toEqual({ exitCode: 0 });
-    const [span, ...rest] = exporter.getFinishedSpans();
-    expect(rest).toEqual([]);
-    expect(span!.name).toBe('tool.call');
-    expect(span!.attributes).toMatchObject({
-      'tool.name': 'bash',
-      'tool.status': 'completed',
-    });
   });
 
-  it('工具抛错:异常上抛、span 记为出错,状态保持 failed', async () => {
-    exporter.reset();
+  it('工具抛错:异常原样上抛', async () => {
     const pipeline = new ToolOutputPipeline(cache(), uncapped());
     const failing = (async function* (): AsyncGenerator<RunEvent, never, void> {
       throw new Error('tool exploded');
@@ -241,8 +209,5 @@ describe('ToolOutputPipeline.report', () => {
     await expect(drain(pipeline.report('bash', failing))).rejects.toThrow(
       'tool exploded',
     );
-    const [span] = exporter.getFinishedSpans();
-    expect(span!.attributes?.['tool.status']).toBeUndefined();
-    expect(span!.status.code).toBe(2);
   });
 });

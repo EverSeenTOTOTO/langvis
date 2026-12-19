@@ -8,7 +8,7 @@ import {
   type JobRepositoryPort,
 } from '@/server/modules/conversation/contracts';
 import { JOB_REPOSITORY } from '@/server/modules/conversation/conversation.di-tokens';
-import { jobMetrics } from './metrics';
+import { jobHealth } from '../domain/job-health';
 import { JobRunner } from './job-runner';
 import Logger from '@/server/utils/logger';
 import { jobPolicy } from '../domain/job-policy';
@@ -67,7 +67,7 @@ export class JobScheduler implements OnApplicationShutdown {
     const candidates = await this.jobRepo.findClaimable(
       Math.max(capacity, 0) + jobPolicy.claimBatch,
     );
-    jobMetrics.setQueueDepth(candidates.length);
+    jobHealth.queueDepth = candidates.length;
     let claimedCount = 0;
     for (const candidate of candidates) {
       if (this.stopped || claimedCount >= capacity) return;
