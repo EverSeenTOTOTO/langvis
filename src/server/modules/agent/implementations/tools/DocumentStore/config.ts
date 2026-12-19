@@ -47,7 +47,11 @@ export const config: ToolConfig<DocumentStoreInput, DocumentStoreOutput> = {
           category: { type: 'string' },
           metadata: { type: 'object' },
           sourceUrl: { type: 'string', nullable: true },
-          sourceType: { type: 'string' },
+          sourceType: {
+            type: 'string',
+            enum: ['web', 'file', 'text', 'email'],
+            description: 'Where the content came from.',
+          },
           rawContent: {
             type: 'string',
             nullable: true,

@@ -17,6 +17,13 @@ const mockRepo = {
   updateStatus: vi.fn(),
 } as unknown as EmailRepositoryPort;
 
+const mockWorkspace = {
+  archiveDirectory: vi
+    .fn()
+    .mockResolvedValue('/tmp/langvis-workspace/email-archive'),
+};
+const modelRegistry = { getDefaultModel: () => undefined } as never;
+
 describe('EmailService', () => {
   let emailService: EmailService;
 
@@ -25,7 +32,51 @@ describe('EmailService', () => {
     emailService = new EmailService(
       mockRepo,
       {} as never,
-      { getDefaultModel: () => undefined } as never,
+      modelRegistry,
+      mockWorkspace as never,
+    );
+  });
+
+  it('archiveToConversation:归档会话落在归档目录(一个目录就是一个集合,没有分组了)', async () => {
+    const conversation = {
+      create: vi.fn().mockResolvedValue({ id: 'conv_archive' }),
+      startTurn: vi.fn().mockResolvedValue({ jobId: 'job_1' }),
+    };
+    const service = new EmailService(
+      mockRepo,
+      conversation as never,
+      modelRegistry,
+      mockWorkspace as never,
+    );
+    vi.mocked(mockRepo.getById).mockResolvedValueOnce({
+      id: 'mail_1',
+      subject: 'Quarterly report',
+      from: 'a@b.c',
+      content: '<p>hi</p>',
+      sentAt: new Date(0),
+    } as never);
+    vi.mocked(mockRepo.updateStatus).mockResolvedValueOnce(true);
+
+    await expect(
+      service.archiveToConversation('mail_1', 'u1'),
+    ).resolves.toEqual({
+      emailId: 'mail_1',
+      conversationId: 'conv_archive',
+    });
+    expect(conversation.create).toHaveBeenCalledWith({
+      name: '归档邮件: Quarterly report',
+      userId: 'u1',
+      config: { model: { modelId: undefined } },
+      workspacePath: '/tmp/langvis-workspace/email-archive',
+    });
+    // 排队消息进的是刚建的会话(异步,不等它完成)
+    await vi.waitFor(() =>
+      expect(conversation.startTurn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          conversationId: 'conv_archive',
+          userId: 'u1',
+        }),
+      ),
     );
   });
 

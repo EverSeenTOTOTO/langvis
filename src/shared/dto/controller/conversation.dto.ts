@@ -6,14 +6,11 @@ export interface CreateConversationRequest {
   config: {
     [key: string]: any;
   };
-  groupId?: string | null;
-  groupName?: string; // 新分组名称，若提供则自动创建分组
   workspacePath?: string | null; // CLI 传 cwd;web 不传→后端生成临时 /tmp
 }
 
 export type ConversationConfig = CreateConversationRequest['config'];
 
-// @ts-expect-error ajv cannot handle `[key: string]: any`?
 @dto<CreateConversationRequest>({
   type: 'object',
   properties: {
@@ -22,8 +19,6 @@ export type ConversationConfig = CreateConversationRequest['config'];
       type: 'object',
       additionalProperties: true,
     },
-    groupId: { type: 'string', nullable: true },
-    groupName: { type: 'string' },
     workspacePath: { type: 'string', nullable: true },
   },
   required: ['name', 'config'],
@@ -35,8 +30,6 @@ export class CreateConversationRequestDto
 {
   name!: string;
   config!: CreateConversationRequest['config'];
-  groupId?: string | null;
-  groupName?: string;
   workspacePath?: string | null;
 }
 
@@ -98,8 +91,6 @@ export interface UpdateConversationRequest {
   config: {
     [key: string]: any;
   };
-  groupId?: string | null;
-  groupName?: string;
 }
 
 // @ts-expect-error ajv cannot handle `[key: string]: any`?
@@ -113,8 +104,6 @@ export interface UpdateConversationRequest {
       nullable: true,
       additionalProperties: true,
     },
-    groupId: { type: 'string', nullable: true },
-    groupName: { type: 'string' },
   },
   required: ['id', 'name', 'config'],
   additionalProperties: false,
@@ -126,8 +115,6 @@ export class UpdateConversationRequestDto
   id!: string;
   name!: string;
   config!: UpdateConversationRequest['config'];
-  groupId?: string | null;
-  groupName?: string;
 }
 
 export interface DeleteConversationRequest {

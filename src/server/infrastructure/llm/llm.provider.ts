@@ -36,7 +36,8 @@ import {
 /** Embedding API 单次批量上限——超过则自动分批串行拼接，对调用方透明。 */
 const EMBED_BATCH_SIZE = Number(process.env.EMBED_BATCH_SIZE) || 32;
 
-// 单请求超时（ms），覆盖 SDK 默认 10min——供应商挂死按此超时，避免 SSE 端无限等待；可经 LLM_REQUEST_TIMEOUT_MS 微调。
+// 到响应头的超时（ms），覆盖 SDK 默认 10min；可经 LLM_REQUEST_TIMEOUT_MS 微调。流式响应头到了之后不再有任何期限——
+// 首片后挂死与长任务无法区分，作业会一直心跳直到用户取消（基线 jobs §2）。
 const LLM_REQUEST_TIMEOUT_MS =
   Number(process.env.LLM_REQUEST_TIMEOUT_MS) || 120_000;
 

@@ -95,8 +95,6 @@ export class ConversationService implements ConversationServicePort {
     name: string;
     userId: string;
     config?: Record<string, any> | null;
-    groupId?: string | null;
-    groupName?: string;
     workspacePath?: string | null;
   }): Promise<Conversation> {
     const workspacePath =
@@ -105,8 +103,6 @@ export class ConversationService implements ConversationServicePort {
       params.name,
       params.userId,
       params.config,
-      params.groupId,
-      params.groupName,
       workspacePath,
     );
   }
@@ -130,10 +126,8 @@ export class ConversationService implements ConversationServicePort {
     userId: string;
     name: string;
     config?: Record<string, any> | null;
-    groupId?: string | null;
-    groupName?: string;
   }): Promise<Conversation> {
-    const { conversationId, userId, name, config, groupId, groupName } = params;
+    const { conversationId, userId, name, config } = params;
     if (TraceContext.get()) TraceContext.update({ conversationId });
     const existing = await this.convRepo.findById(conversationId, userId);
     if (!existing) throw new ConversationNotFoundError(conversationId);
@@ -143,8 +137,6 @@ export class ConversationService implements ConversationServicePort {
       name,
       userId,
       config ?? undefined,
-      groupId ?? undefined,
-      groupName ?? undefined,
     );
     if (!updated) throw new ConversationNotFoundError(conversationId);
     return updated;
@@ -169,11 +161,11 @@ export class ConversationService implements ConversationServicePort {
     }));
   }
 
-  /** 消息快照 = 历史(事件日志)+ 排队中的轮次(作业表);在途 turn 只出 user 气泡,assistant 侧走流。只对会话本人开放。 */
+  /** 消息快照 = 最近 50 轮的历史 + 排队中的轮次(作业表);在途 turn 只出 user 气泡,assistant 侧走流。只对会话本人开放。 */
   async getMessages(conversationId: string, userId: string): Promise<Bubble[]> {
     await this.requireConversation(conversationId, userId);
     const [events, active] = await Promise.all([
-      this.eventRepo.findByConversationId(conversationId),
+      this.eventRepo.findRecentByConversation(conversationId),
       this.jobRepo.findActiveByConversation(conversationId),
     ]);
     return [

@@ -61,6 +61,7 @@ const SOURCE_TYPE_COLORS: Record<string, string> = {
   web: 'cyan',
   file: 'geekblue',
   text: 'volcano',
+  email: 'purple',
 };
 
 interface SearchParams {

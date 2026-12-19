@@ -4,7 +4,11 @@ import {
   type ConversationEvent,
 } from '@/shared/entities/ConversationEvent';
 import type { AppendEventInput } from '../../domain/port/conversation-event.repository.port';
-import type { ConversationEventRepositoryPort } from '../../domain/port/conversation-event.repository.port';
+import {
+  HISTORY_WINDOW_TURNS,
+  type ConversationEventRepositoryPort,
+} from '../../domain/port/conversation-event.repository.port';
+import { MoreThanOrEqual } from 'typeorm';
 import { DatabaseService } from '@/server/infrastructure/database/database.service';
 
 export class ConversationEventRepository
@@ -59,6 +63,25 @@ export class ConversationEventRepository
     const repo = this.db.getRepository(ConversationEventEntity);
     return await repo.find({
       where: { conversationId },
+      order: { seq: 'ASC' },
+    });
+  }
+
+  async findRecentByConversation(
+    conversationId: string,
+    turns: number = HISTORY_WINDOW_TURNS,
+  ): Promise<ConversationEvent[]> {
+    const repo = this.db.getRepository(ConversationEventEntity);
+    // 锚点 = 第 turns 条最新提问的 seq;没有那么多提问就从头的 0 起。两次查询各走一个索引,读取量以 turns 轮封顶。
+    const anchorRows: Array<{ seq: string | number }> = await repo.query(
+      `SELECT seq FROM conversation_events
+       WHERE "conversationId" = $1 AND type = 'user_input'
+       ORDER BY seq DESC OFFSET $2 LIMIT 1`,
+      [conversationId, Math.max(turns - 1, 0)],
+    );
+    const from = anchorRows[0] ? Number(anchorRows[0].seq) : 0;
+    return repo.find({
+      where: { conversationId, seq: MoreThanOrEqual(from) },
       order: { seq: 'ASC' },
     });
   }

@@ -23,9 +23,16 @@ export class ContinueTick extends LoopSignal {
   }
 }
 
+/** 用量池:一个作业里父 agent 与全部子 agent 共同消耗的累计用量——用量闸判的就是它(基线 tools §4.8)。 */
+export interface UsagePool {
+  consumed: number;
+}
+
 /** hook 上下文窄视图(AgentRunContext 结构化兼容)——断与 run 上下文的类型环。 */
 export interface HookContext {
   readonly runId: string;
+  /** 作业级用量池:顶层 run 由执行器新建,子 agent 经启动参数继承父的。 */
+  readonly usagePool: UsagePool;
   /** 日志镜像：守卫经 appendRow 追加行（如到点的说明性回答），与 loop 同一写入面。 */
   readonly log: ConversationEvent[];
   readonly config: RunConfigVO;

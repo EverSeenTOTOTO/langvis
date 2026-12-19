@@ -21,8 +21,6 @@
 | ------------- | -------------- | ---- | ---------------------- | ---------------------------------- |
 | name          | string         | 是   | 1–100                  | 新会话占位 `New chat`              |
 | config        | object         | 是   | 自由对象，已知键见示例 | 会话配置                           |
-| groupId       | string \| null | 否   |                        | 按所属分组；不给则进 `Ungrouped`   |
-| groupName     | string         | 否   |                        | 按名称查找或创建分组               |
 | workspacePath | string \| null | 否   |                        | CLI 传 cwd；不给则系统生成临时目录 |
 
 ```json
@@ -34,8 +32,6 @@
     "approval": { "mode": "default" },
     "context": { "threshold": null, "toolOutputCap": null, "modelId": null }
   },
-  "groupId": null,
-  "groupName": null,
   "workspacePath": "/home/me/repos/langvis"
 }
 ```
@@ -52,8 +48,6 @@
     "approval": { "mode": "default" },
     "context": { "threshold": null, "toolOutputCap": null, "modelId": null }
   },
-  "groupId": "convgrp_01J8Z3K9T0",
-  "order": 100,
   "userId": "7c1f2b0e-3a4d-4c5e-9f6a-1b2c3d4e5f60",
   "workspacePath": "/home/me/repos/langvis",
   "createdAt": "2026-12-19T06:30:00.000Z"
@@ -89,8 +83,6 @@
       "id": "conv_01J8Z3K9T1",
       "name": "重连逻辑梳理",
       "config": { "model": { "modelId": "qwen3.5" } },
-      "groupId": "convgrp_01J8Z3K9T0",
-      "order": 100,
       "userId": "7c1f2b0e-3a4d-4c5e-9f6a-1b2c3d4e5f60",
       "workspacePath": "/home/me/repos/langvis",
       "createdAt": "2026-12-19T06:30:00.000Z",
@@ -118,8 +110,6 @@
   "id": "conv_01J8Z3K9T1",
   "name": "重连逻辑梳理",
   "config": { "model": { "modelId": "qwen3.5" } },
-  "groupId": "convgrp_01J8Z3K9T0",
-  "order": 100,
   "userId": "7c1f2b0e-3a4d-4c5e-9f6a-1b2c3d4e5f60",
   "workspacePath": "/home/me/repos/langvis",
   "createdAt": "2026-12-19T06:30:00.000Z"
@@ -128,7 +118,7 @@
 
 ### 1.4 PUT /api/conversation/\:id
 
-- **用途**：修改名称、配置、分组
+- **用途**：修改名称、配置
 - **鉴权**：登录且为本人
 - **幂等**：是
 - **模式**：同步
@@ -136,19 +126,15 @@
 
 **请求**（全部字段）
 
-| 字段      | 类型           | 必填 | 约束   | 说明 |
-| --------- | -------------- | ---- | ------ | ---- |
-| name      | string         | 是   | 1–100  |      |
-| config    | object         | 是   | 同 1.1 |      |
-| groupId   | string \| null | 否   |        |      |
-| groupName | string         | 否   |        |      |
+| 字段   | 类型   | 必填 | 约束   | 说明 |
+| ------ | ------ | ---- | ------ | ---- |
+| name   | string | 是   | 1–100  |      |
+| config | object | 是   | 同 1.1 |      |
 
 ```json
 {
   "name": "重连逻辑梳理",
-  "config": { "model": { "modelId": "qwen3.5" } },
-  "groupId": null,
-  "groupName": null
+  "config": { "model": { "modelId": "qwen3.5" } }
 }
 ```
 
@@ -253,7 +239,7 @@
 
 ### 1.8 GET /api/conversation/\:id/turns
 
-- **用途**：轮次列表——每条提问的摘要，新的在前，供回退选择
+- **用途**：轮次列表——最近 50 轮里每条提问的摘要，新的在前，供回退选择（更早的不返回）
 - **鉴权**：登录且为本人
 - **幂等**：是
 - **模式**：同步
@@ -279,162 +265,3 @@
   ]
 }
 ```
-
-### 1.9 POST /api/conversation-group
-
-- **用途**：创建分组
-- **鉴权**：登录；归属当前用户
-- **幂等**：否
-- **模式**：同步
-- **调用方**：旧客户端；系统内部（`groupName` 建会话时按名查找或创建）
-
-**请求**（全部字段）
-
-| 字段 | 类型   | 必填 | 约束  | 说明                 |
-| ---- | ------ | ---- | ----- | -------------------- |
-| name | string | 是   | 1–100 | `Ungrouped` 为保留名 |
-
-```json
-{ "name": "项目 A" }
-```
-
-**响应**：201（全部字段）
-
-```json
-{
-  "id": "convgrp_01J8Z3K9T5",
-  "name": "项目 A",
-  "order": 300,
-  "userId": "7c1f2b0e-3a4d-4c5e-9f6a-1b2c3d4e5f60",
-  "createdAt": "2026-12-19T06:40:00.000Z",
-  "conversations": []
-}
-```
-
-### 1.10 GET /api/conversation-group
-
-- **用途**：本人的全部分组及其会话
-- **鉴权**：登录
-- **幂等**：是
-- **模式**：同步
-- **调用方**：旧客户端
-
-**请求**：无
-
-**响应**：200（全部字段）
-
-```json
-[
-  {
-    "id": "convgrp_01J8Z3K9T0",
-    "name": "Ungrouped",
-    "order": 100,
-    "userId": "7c1f2b0e-3a4d-4c5e-9f6a-1b2c3d4e5f60",
-    "createdAt": "2026-12-19T06:30:00.000Z",
-    "conversations": [
-      {
-        "id": "conv_01J8Z3K9T1",
-        "name": "重连逻辑梳理",
-        "config": { "model": { "modelId": "qwen3.5" } },
-        "groupId": "convgrp_01J8Z3K9T0",
-        "order": 100,
-        "userId": "7c1f2b0e-3a4d-4c5e-9f6a-1b2c3d4e5f60",
-        "workspacePath": "/home/me/repos/langvis",
-        "createdAt": "2026-12-19T06:30:00.000Z"
-      }
-    ]
-  }
-]
-```
-
-### 1.11 PUT /api/conversation-group/\:id
-
-- **用途**：改分组名
-- **鉴权**：登录且为本人
-- **幂等**：是
-- **模式**：同步
-- **调用方**：旧客户端
-
-**请求**（全部字段）
-
-| 字段 | 类型   | 必填 | 约束  | 说明           |
-| ---- | ------ | ---- | ----- | -------------- |
-| id   | string | 是   |       | 与路径参数一致 |
-| name | string | 是   | 1–100 |                |
-
-```json
-{ "id": "convgrp_01J8Z3K9T5", "name": "项目 A（归档）" }
-```
-
-**响应**：200——更新后的分组对象，字段同 1.9（含 `conversations`）。
-
-### 1.12 DELETE /api/conversation-group/\:id
-
-- **用途**：删除分组，级联删除其下全部会话
-- **鉴权**：登录且为本人
-- **幂等**：否——第二次 404
-- **模式**：同步
-- **调用方**：旧客户端
-
-**请求**：只有路径参数 `id`
-
-**响应**：200（全部字段）
-
-```json
-{
-  "success": true,
-  "deletedConversationIds": ["conv_01J8Z3K9T1", "conv_01J8Z3K9T2"]
-}
-```
-
-### 1.13 POST /api/conversation-group/reorder
-
-- **用途**：分组间排序
-- **鉴权**：登录且为本人
-- **幂等**：是
-- **模式**：同步
-- **调用方**：旧客户端
-
-**请求**（全部字段）
-
-| 字段  | 类型  | 必填 | 约束                                | 说明 |
-| ----- | ----- | ---- | ----------------------------------- | ---- |
-| items | array | 是   | 元素 `{ id, type: 'group', order }` |      |
-
-```json
-{
-  "items": [
-    { "id": "convgrp_01J8Z3K9T5", "type": "group", "order": 100 },
-    { "id": "convgrp_01J8Z3K9T0", "type": "group", "order": 200 }
-  ]
-}
-```
-
-**响应**：200 `{ "success": true }`
-
-### 1.14 POST /api/conversation-group/reorder-conversations
-
-- **用途**：组内会话排序
-- **鉴权**：登录且为本人
-- **幂等**：是
-- **模式**：同步
-- **调用方**：旧客户端
-
-**请求**（全部字段）
-
-| 字段    | 类型   | 必填 | 约束                 | 说明 |
-| ------- | ------ | ---- | -------------------- | ---- |
-| groupId | string | 是   |                      |      |
-| items   | array  | 是   | 元素 `{ id, order }` |      |
-
-```json
-{
-  "groupId": "convgrp_01J8Z3K9T0",
-  "items": [
-    { "id": "conv_01J8Z3K9T1", "order": 100 },
-    { "id": "conv_01J8Z3K9T2", "order": 200 }
-  ]
-}
-```
-
-**响应**：200 `{ "success": true }`

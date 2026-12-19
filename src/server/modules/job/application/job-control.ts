@@ -15,8 +15,7 @@ import {
 import type { JobRepositoryPort } from '@/server/modules/conversation/contracts';
 import { JOB_REPOSITORY } from '@/server/modules/conversation/conversation.di-tokens';
 import Logger from '@/server/utils/logger';
-
-const REQUEST_TIMEOUT_MS = 3_000;
+import { jobPolicy } from '../domain/job-policy';
 
 type InputStatus = {
   exists: boolean;
@@ -106,7 +105,7 @@ export class JobControl implements OnApplicationShutdown {
         ...(requestId && { requestId }),
         replyTo: `reply:${randomUUID()}`,
       },
-      REQUEST_TIMEOUT_MS,
+      jobPolicy.controlRequestTimeoutMs,
     )) as ControlReply | null;
     return reply?.ok ? (reply.result as InputSubmitResult) : 'not_found';
   }
@@ -130,7 +129,7 @@ export class JobControl implements OnApplicationShutdown {
         ...(requestId && { requestId }),
         replyTo: `reply:${randomUUID()}`,
       },
-      REQUEST_TIMEOUT_MS,
+      jobPolicy.controlRequestTimeoutMs,
     )) as ControlReply | null;
     return reply?.ok ? (reply.result as InputStatus) : null;
   }

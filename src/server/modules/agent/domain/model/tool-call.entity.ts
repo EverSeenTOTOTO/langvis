@@ -77,6 +77,7 @@ export class ToolCall extends Entity<string> {
         llm: this.ctx.llm,
         auth: this.ctx.auth,
         run: this.ctx.run,
+        usagePool: this.ctx.usagePool,
         runtimeConfig: this.ctx.config.runtimeConfig,
       };
       this.#output = yield* this.ctx.pipeline.report(

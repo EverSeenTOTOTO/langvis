@@ -52,8 +52,6 @@ export class ConversationController {
     dto: {
       name: string;
       config?: Record<string, unknown> | null;
-      groupId?: string | null;
-      groupName?: string;
       workspacePath?: string | null;
     },
     @Req() req: Request,
@@ -63,8 +61,6 @@ export class ConversationController {
       name: dto.name,
       userId,
       config: dto.config,
-      groupId: dto.groupId,
-      groupName: dto.groupName,
       workspacePath: dto.workspacePath,
     });
   }
@@ -100,8 +96,6 @@ export class ConversationController {
     dto: {
       name: string;
       config?: Record<string, unknown> | null;
-      groupId?: string | null;
-      groupName?: string;
     },
     @Req() req: Request,
   ) {
@@ -112,8 +106,6 @@ export class ConversationController {
       userId,
       name: dto.name,
       config: dto.config,
-      groupId: dto.groupId,
-      groupName: dto.groupName,
     });
   }
 
@@ -152,7 +144,7 @@ export class ConversationController {
     return this.conversationService.getMessages(id, requireUserId(req));
   }
 
-  /** rewind 点列表：全部 user 消息（turn 锚点），新到旧。 */
+  /** rewind 点列表：最近 50 轮的 user 消息（turn 锚点），新到旧。 */
   @Get(':id/turns')
   async listTurns(@Param('id') id: string, @Req() req: Request) {
     const userId = requireUserId(req);
@@ -161,7 +153,7 @@ export class ConversationController {
       throw new HttpException({ error: 'Conversation not found' }, 404);
     }
 
-    const events = await this.eventRepo.findByConversationId(id);
+    const events = await this.eventRepo.findRecentByConversation(id);
     const turns = projectTurns(events).map(t => ({
       ...t,
       createdAt: new Date(t.createdAt).toISOString(),

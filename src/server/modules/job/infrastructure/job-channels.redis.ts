@@ -9,10 +9,10 @@ import type {
   JobChannels,
 } from '../domain/port/job-channels.port';
 import Logger from '@/server/utils/logger';
+import { jobPolicy } from '../domain/job-policy';
 
 const CONV_PATTERN = 'conv:*:jobs';
 const CONTROL_PATTERN = 'job:*:control';
-const READY_TIMEOUT_MS = 10_000;
 
 const convChannel = (conversationId: string) => `conv:${conversationId}:jobs`;
 const controlChannel = (jobId: string) => `job:${jobId}:control`;
@@ -139,7 +139,7 @@ export class RedisJobChannels implements JobChannels, OnApplicationShutdown {
         conn.once('error', reject);
         setTimeout(
           () => reject(new Error('reply connection not ready')),
-          READY_TIMEOUT_MS,
+          jobPolicy.channelsReadyTimeoutMs,
         ).unref();
       });
       return await new Promise<unknown>(resolve => {

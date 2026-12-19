@@ -1,7 +1,6 @@
 import type { DataSourceOptions } from 'typeorm';
 import { ConversationEntity } from '@/shared/entities/Conversation';
 import { ConversationEventEntity } from '@/shared/entities/ConversationEvent';
-import { ConversationGroupEntity } from '@/shared/entities/ConversationGroup';
 import { DocumentChunkEntity } from '@/shared/entities/DocumentChunk';
 import { DocumentEntity } from '@/shared/entities/Document';
 import { EmailEntity } from '@/shared/entities/Email';
@@ -32,7 +31,6 @@ export function buildDataSourceOptions(): DataSourceOptions {
       ...entities,
       ConversationEntity,
       ConversationEventEntity,
-      ConversationGroupEntity,
       DocumentEntity,
       DocumentChunkEntity,
       EmailEntity,

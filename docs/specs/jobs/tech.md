@@ -132,20 +132,21 @@ I8 是其余读侧逻辑（气泡投影、LLM 上下文、折叠、rewind）都�
 
 ## 3. 代码地图
 
-| 位置                                                                                  | 职责                                                                                                                  |
-| ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `src/server/modules/job/job.controller.ts`                                            | HTTP 面：start / cancel / retry / session / activate                                                                  |
-| `src/server/modules/job/application/job-scheduler.ts`                                 | `JobScheduler`：入队信号即时触发 + 1s 清扫兜底；认领后启动运行器                                                      |
-| `src/server/modules/job/application/job-runner.ts`                                    | `JobRunner`：驱动引擎、事件分流、心跳、收尾                                                                           |
-| `src/server/modules/job/application/job-streamer.ts`                                  | `JobStreamer`：SSE 观众，回放 + 尾随 + resync + 空闲回收                                                              |
-| `src/server/modules/job/application/job-watchdog.ts`                                  | `JobWatchdog`：5s 清扫过期租约并收敛                                                                                  |
-| `src/server/modules/job/application/job-control.ts`                                   | `JobControl`：取消 / HITL 提交路由到持有者                                                                            |
-| `src/server/modules/job/domain/port/job-stream.port.ts`                               | `JobStreamStore`：Redis Stream 读写                                                                                   |
-| `src/server/modules/job/domain/port/job-channels.port.ts`                             | `JobChannels`：通知与控制消息（单实例内存，多实例 Redis 发布订阅）                                                    |
-| `src/server/modules/conversation/application/service/conversation.service.ts`         | `startTurn` / `claimJob` / `finalizeTurn` / `cancelActive` / `recordTerminal` / `retry` / `ownsJob`——所有事务都在这里 |
-| `src/server/modules/agent/application/service/agent-run-executor.ts`、`react-loop.ts` | 引擎：`launch` 换回事件流，被拉取才执行；规则见 tools / context 的技术方案                                            |
-| `src/server/infrastructure/llm/llm-retry.ts`                                          | 唯一一层透明重试                                                                                                      |
-| `src/shared/entities/Job.ts`、`src/shared/dto/controller/chat.dto.ts`                 | 作业实体与接口 DTO                                                                                                    |
+| 位置                                                                                  | 职责                                                                                                                              |
+| ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `src/server/modules/job/job.controller.ts`                                            | HTTP 面：start / cancel / retry / session / activate                                                                              |
+| `src/server/modules/job/domain/job-policy.ts`                                         | `jobPolicy`：全部时限与容量参数的唯一出处（租约、心跳、清扫、看门狗、并发、认领批量、流保留与长度、空闲回收、停机宽限）           |
+| `src/server/modules/job/application/job-scheduler.ts`                                 | `JobScheduler`：入队信号即时触发 + 1s 清扫兜底；认领后启动运行器                                                                  |
+| `src/server/modules/job/application/job-runner.ts`                                    | `JobRunner`：驱动引擎、事件分流（落库工件名单 `PERSISTED_EVENT_TYPES` 在 `shared/types/events.ts`，与执行器共用一份）、心跳、收尾 |
+| `src/server/modules/job/application/job-streamer.ts`                                  | `JobStreamer`：SSE 观众，回放 + 尾随 + resync + 空闲回收                                                                          |
+| `src/server/modules/job/application/job-watchdog.ts`                                  | `JobWatchdog`：5s 清扫过期租约并收敛                                                                                              |
+| `src/server/modules/job/application/job-control.ts`                                   | `JobControl`：取消 / HITL 提交路由到持有者                                                                                        |
+| `src/server/modules/job/domain/port/job-stream.port.ts`                               | `JobStreamStore`：Redis Stream 读写                                                                                               |
+| `src/server/modules/job/domain/port/job-channels.port.ts`                             | `JobChannels`：通知与控制消息（单实例内存，多实例 Redis 发布订阅）                                                                |
+| `src/server/modules/conversation/application/service/conversation.service.ts`         | `startTurn` / `claimJob` / `finalizeTurn` / `cancelActive` / `recordTerminal` / `retry` / `ownsJob`——所有事务都在这里             |
+| `src/server/modules/agent/application/service/agent-run-executor.ts`、`react-loop.ts` | 引擎：`launch` 换回事件流，被拉取才执行；规则见 tools / context 的技术方案                                                        |
+| `src/server/infrastructure/llm/llm-retry.ts`                                          | 唯一一层透明重试                                                                                                                  |
+| `src/shared/entities/Job.ts`、`src/shared/dto/controller/chat.dto.ts`                 | 作业实体与接口 DTO                                                                                                                |
 
 **约定**
 
@@ -837,9 +838,8 @@ sequenceDiagram
 
 ## 9. 风险与待确认
 
-- **数值没有记录依据**：空闲回收 10 分钟、流 24h 过期、`MAXLEN ~20000`、心跳 3s / 租约 10s / 看门狗 5s、退避 5s × 2 上限 60s。都在运行，但为什么是这些数无处可查。
+- **数值有了出处，仍没有校准依据**：全部时限与容量参数集中在 `domain/job-policy.ts`（`jobPolicy`），每个带用途注释；但取值仍是经验值——空闲回收 10 分钟、流 24h 过期、`MAXLEN 20000`、心跳 3s / 租约 10s / 看门狗 5s。可观测落地后用真实作业的时长与失败分布校准（spec §7）。
 - **`jobs.turnId` 无外键**：认领时才落日志所以无法加外键，rewind 必须显式删 job；漏删会留下指向不存在轮次的作业。
 - **Redis 丢失期间在途作业全部落 `interrupted`**：接受，但多实例下会同时触发一波收敛。
-- **迁移文件与实际库不一致——`FK_jobs_turn`**：迁移 `1788134400006-Jobs.ts` 声明了 `jobs.turnId → conversation_events(id) ON DELETE CASCADE`，迁移记录里它也跑过，没有任何迁移删过它，但开发库里没有这条约束（`make sql` 查 `pg_constraint` 核实）。基线以库为准；但 fresh DB 从迁移建库会带上这条外键，而待认领作业在 `user_input` 落日志之前就插入——会被外键直接拒掉。必须二选一：从迁移文件里去掉这条外键，或改成 `DEFERRABLE INITIALLY DEFERRED` 并补一条对齐现有库的迁移。
-- **服务商流中途挂死是否有上限——两处说法不一致**：`llm.provider.ts` 的注释说 `LLM_REQUEST_TIMEOUT_MS`（默认 120s）覆盖"供应商挂死、避免 SSE 端无限等待"；设计原文说它只是"到响应头"的期限，不限制生成本身。若后者为准，响应头已到、分片不再来的作业会一直心跳、永不收敛。需要定一个。
+- **服务商流中途挂死不设上限（已定，spec §2）**：`LLM_REQUEST_TIMEOUT_MS`（默认 120s）在流式请求里只覆盖到响应头；之后分片不再来的作业会一直心跳，直到用户取消或服务停机按取消收尾——长任务可能跑数小时，无法与挂死区分。能区分两者的可靠信号出现时重新考虑。
 - **多端同时在线依赖 better-auth 允许同一账号多会话**：未见显式配置，按默认允许写（spec §4.3）。

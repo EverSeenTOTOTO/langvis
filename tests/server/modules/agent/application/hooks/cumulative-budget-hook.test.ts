@@ -38,6 +38,7 @@ function ctxWith(
   projected: LlmMessage[],
   guard: { maxTokenUsage: number },
   pendingAction?: ParsedAction,
+  usagePool = { consumed: 0 },
 ): AgentRunContext {
   const config = RunConfigVO.of({
     tools: [],
@@ -56,6 +57,7 @@ function ctxWith(
     projected,
     log: [],
     config,
+    usagePool,
     pendingActions: pendingAction ? [pendingAction] : undefined,
   } as unknown as AgentRunContext;
 }
@@ -133,11 +135,48 @@ describe('CumulativeBudgetHook（累计 token 用量兜底，阈值取自 guard.
     expect(ctx.log.length).toBe(before);
   });
 
+  it('用量记在作业级用量池上:子 agent(另一个 hook 实例)的消耗计入同一个池,池空即拦', async () => {
+    mockTokens.value = 600;
+    const pool = { consumed: 0 };
+    const guard = { maxTokenUsage: 1500 };
+    // 父 agent 一步、子 agent 一步,各自都看同一个池:1200 ≤ 1500 谁都不拦
+    expect(
+      (
+        await collect(
+          new CumulativeBudgetHook().review(
+            ctxWith([], guard, undefined, pool),
+          ),
+        )
+      ).ret,
+    ).toBeUndefined();
+    expect(
+      (
+        await collect(
+          new CumulativeBudgetHook().review(
+            ctxWith([], guard, undefined, pool),
+          ),
+        )
+      ).ret,
+    ).toBeUndefined();
+    // 第三步(任意 agent)把池推过预算 → 拦下
+    expect(
+      (
+        await collect(
+          new CumulativeBudgetHook().review(
+            ctxWith([], guard, undefined, pool),
+          ),
+        )
+      ).ret,
+    ).toBeInstanceOf(StopLoop);
+    expect(pool.consumed).toBe(1800);
+  });
+
   it('guard 缺失 → 不启用（next）', async () => {
     mockTokens.value = 1_200_000;
     const config = RunConfigVO.of({ tools: [], runtimeConfig: { model: {} } });
     const ctx = {
       runId: 'run_test',
+      usagePool: { consumed: 0 },
       projected: [
         { role: 'assistant', content: '{"tool":"search","input":{}}' },
       ],

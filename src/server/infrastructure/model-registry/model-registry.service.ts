@@ -62,6 +62,15 @@ export class ModelRegistryService {
         );
       }
 
+      // 压缩关闭、状态条没有总量的模型,启动时就要说出来,别等到溢出才发现(基线 context §4.6)
+      for (const model of this.models.values()) {
+        if (model.type === 'chat' && !((model.contextSize ?? 0) > 0)) {
+          logger.warn(
+            `Model ${model.id} declares no contextSize: compaction is off and the usage bar has no total for it — set contextSize in the providers config`,
+          );
+        }
+      }
+
       logger.info(
         `Total: ${this.providers.size} providers, ${this.models.size} models`,
       );

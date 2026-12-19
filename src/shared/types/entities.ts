@@ -23,21 +23,9 @@ export type Conversation = {
   id: string;
   name: string;
   config: Record<string, any> | null;
-  groupId: string;
-  order: number;
   userId: string;
   createdAt: Date;
   workspacePath?: string | null;
-  group?: ConversationGroup;
-};
-
-export type ConversationGroup = {
-  id: string;
-  name: string;
-  order: number;
-  userId: string;
-  createdAt: Date;
-  conversations?: Conversation[];
 };
 
 export type User = {

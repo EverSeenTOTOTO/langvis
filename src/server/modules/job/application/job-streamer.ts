@@ -20,16 +20,11 @@ import {
 import { JOB_REPOSITORY } from '@/server/modules/conversation/conversation.di-tokens';
 import { jobMetrics } from './metrics';
 import Logger from '@/server/utils/logger';
+import { jobPolicy } from '../domain/job-policy';
 
 /** 游标已被流裁剪甩在头之前——中间条目不可回放。'0' = 从头回放,永远有效。 */
 const isBehindHead = (cursor: string, first: string | null): boolean =>
   first !== null && cursor !== '0' && compareSeq(cursor, first) < 0;
-
-const HEARTBEAT_MS = 20_000;
-const READ_BLOCK_MS = 250;
-const IDLE_SLEEP_MS = 1_000;
-/** 空闲(没有在途作业)超过这么久就回收连接:每条连接独占一条阻塞读连接,不该被闲置会话长期占着。 */
-const IDLE_CLOSE_MS = 10 * 60_000;
 
 type SSEResponse = Response & { flush?: () => void };
 
@@ -48,7 +43,7 @@ export class JobStreamer implements OnApplicationShutdown {
   private readonly logger = Logger.child({ source: 'JobStreamer' });
   private readonly connections = new Set<JobConnection>();
   /** 空闲多久回收连接(测试可调小)。 */
-  idleCloseMs = IDLE_CLOSE_MS;
+  idleCloseMs: number = jobPolicy.idleCloseMs;
 
   constructor(
     @Inject(JOB_STREAM) private readonly stream: JobStreamStore,
@@ -125,7 +120,7 @@ class JobConnection {
     req.on('error', () => this.close());
     this.pingTimer = setInterval(
       () => this.writeRaw(': ping\n\n'),
-      HEARTBEAT_MS,
+      jobPolicy.keepaliveMs,
     );
     this.pingTimer.unref();
 
@@ -152,7 +147,7 @@ class JobConnection {
           const entries = await reader.read(
             this.jobId,
             this.cursor,
-            READ_BLOCK_MS,
+            jobPolicy.readBlockMs,
           );
           if (this.closed) break;
           if (entries.length > 0) {
@@ -164,7 +159,7 @@ class JobConnection {
             this.drainingFinished = false;
           }
         } else {
-          await this.sleep(IDLE_SLEEP_MS);
+          await this.sleep(jobPolicy.idleSleepMs);
           // 空闲回收:没有在途作业的连接不值得长期持有(客户端转轮询,有作业再挂流)。
           this.idleSince ??= Date.now();
           if (Date.now() - this.idleSince >= this.idleCloseMs) {

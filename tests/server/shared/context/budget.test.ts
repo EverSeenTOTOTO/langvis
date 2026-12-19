@@ -80,6 +80,13 @@ describe('contextBudget —— 从模型窗口推导', () => {
     expect(b.toolOutputTokens).toBe(1280);
     expect(b.keepTokens).toBe(8000);
   });
+
+  it('窗口为 0(注册表对缺 contextSize 的模型给的值)同样算未知：不能算出阈值 0 去 tick tick 压缩', () => {
+    const b = contextBudget(0);
+    expect(b.windowTokens).toBeUndefined();
+    expect(b.thresholdTokens).toBeUndefined();
+    expect(b.toolOutputTokens).toBe(1280);
+  });
 });
 
 describe('compactionBudgetTokens', () => {

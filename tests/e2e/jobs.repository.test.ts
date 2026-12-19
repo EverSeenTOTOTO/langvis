@@ -209,6 +209,24 @@ describe('JobRepository —— 不可逆状态机(真库)', () => {
     expect(row!.at.getTime()).toBeGreaterThanOrEqual(j.createdAt.getTime());
   });
 
+  it('findRecentByConversation:从第 N 条最新提问所在行起取;不足 N 轮即全量', async () => {
+    const appended = await events.append(
+      conversationId,
+      Array.from({ length: 60 }, (_, i) => ({
+        type: 'user_input' as const,
+        payload: { content: `q${i}`, files: null },
+      })),
+    );
+    const recent = await events.findRecentByConversation(conversationId, 50);
+    // 连同 beforeAll 的那条共 61 次提问:最近 50 轮从第 12 次提问(appended[10])所在行起
+    expect(recent.filter(r => r.type === 'user_input')).toHaveLength(50);
+    expect(recent[0]!.id).toBe(appended[10]!.id);
+    expect(recent.every(r => r.seq >= appended[10]!.seq)).toBe(true);
+
+    const all = await events.findRecentByConversation(conversationId, 1000);
+    expect(all.filter(r => r.type === 'user_input')).toHaveLength(61);
+  });
+
   it('同 turn 至多一个活跃作业:并发重试的后到者撞唯一索引', async () => {
     const first = makeJob();
     await jobs.insert(first);

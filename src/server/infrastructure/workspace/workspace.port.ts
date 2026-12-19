@@ -4,6 +4,8 @@ export interface WorkspacePort {
   environmentSnapshot(workDir: string): Promise<string>;
   getWorkDir(conversationId: string): Promise<string>;
   generateEphemeralPath(): string;
+  /** 归档目录:邮件归档会话的固定工作目录(一个目录就是一个集合),不存在则创建。 */
+  archiveDirectory(): Promise<string>;
   readFile(
     filename: string,
     workDir: string,

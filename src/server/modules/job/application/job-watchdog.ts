@@ -13,9 +13,7 @@ import { JOB_REPOSITORY } from '@/server/modules/conversation/conversation.di-to
 import { extractPartial } from './job-runner';
 import { jobMetrics } from './metrics';
 import Logger from '@/server/utils/logger';
-
-const WATCHDOG_MS = 5_000;
-const STREAM_TTL_SECONDS = 24 * 60 * 60;
+import { jobPolicy } from '../domain/job-policy';
 
 // 看门狗:租约过期的 running 作业原子收敛(worker 死亡/失联)。带取消标记 → cancelled,否则 interrupted。
 // 每个实例都在跑,收敛是带守卫的 UPDATE——谁先到谁处理,天然只发生一次。
@@ -33,7 +31,7 @@ export class JobWatchdog implements OnApplicationShutdown {
   ) {}
 
   start(): void {
-    this.timer = setInterval(() => void this.tick(), WATCHDOG_MS);
+    this.timer = setInterval(() => void this.tick(), jobPolicy.watchdogMs);
     this.timer.unref();
   }
 
@@ -68,7 +66,9 @@ export class JobWatchdog implements OnApplicationShutdown {
     await this.stream.append(job.id, [
       { ...terminal, runId: job.id, at: Date.now() },
     ]);
-    await this.stream.expire(job.id, STREAM_TTL_SECONDS).catch(() => {});
+    await this.stream
+      .expire(job.id, jobPolicy.streamTtlSeconds)
+      .catch(() => {});
     await this.channels
       .publishConversation(job.conversationId, {
         kind: 'job_ended',

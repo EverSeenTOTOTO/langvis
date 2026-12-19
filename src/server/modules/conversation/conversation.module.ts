@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ChatController } from './chat.controller';
 import { ConversationController } from './conversation.controller';
-import { ConversationGroupController } from './conversation-group.controller';
 import { ChatService } from './application/service/chat.service';
 import { ConversationService } from './application/service/conversation.service';
 import { ConversationRepository } from './infrastructure/persistence/conversation.repository';
@@ -17,11 +16,7 @@ import { CONVERSATION_SERVICE } from './contracts';
 // 会话 BC:只管事实(事件日志 + 作业记录),不依赖 agent/job。
 // 对外只导出端口 token——作业脊柱经 CONVERSATION_SERVICE 驱动 turn,经事件仓储读日志。
 @Module({
-  controllers: [
-    ChatController,
-    ConversationController,
-    ConversationGroupController,
-  ],
+  controllers: [ChatController, ConversationController],
   providers: [
     ConversationRepository,
     { provide: CONVERSATION_REPOSITORY, useExisting: ConversationRepository },

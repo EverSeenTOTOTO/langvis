@@ -8,11 +8,11 @@ import {
   PrimaryColumn,
 } from 'typeorm';
 import { generateId } from '@/shared/utils';
-import { ConversationGroupEntity } from './ConversationGroup';
 import { UserEntity } from './User';
 
 export { Conversation };
 
+// 会话没有分组:按用户与工作目录组织,同目录的会话靠 (userId, workspacePath) 列出。
 @Index('idx_conversations_user_workspace', ['userId', 'workspacePath'])
 @Entity('conversations')
 export class ConversationEntity implements Conversation {
@@ -32,12 +32,6 @@ export class ConversationEntity implements Conversation {
   @Column({ type: 'json', nullable: true })
   config!: Record<string, any> | null;
 
-  @Column({ type: 'varchar', length: 16 })
-  groupId!: string;
-
-  @Column({ type: 'int', default: 0 })
-  order!: number;
-
   @Column({ type: 'uuid' })
   userId!: string;
 
@@ -47,11 +41,6 @@ export class ConversationEntity implements Conversation {
   // 应用层给值(CLAUDE.md 的时间戳纪律):库默认 now() 是库时钟,与作业行里应用给的时间差一个时区
   @Column('timestamp')
   createdAt!: Date;
-
-  @ManyToOne(() => ConversationGroupEntity, group => group.conversations, {
-    onDelete: 'CASCADE',
-  })
-  group!: ConversationGroupEntity;
 
   @ManyToOne(() => UserEntity)
   user!: typeof UserEntity;

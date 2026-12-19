@@ -12,6 +12,9 @@ export interface AppendEventInput {
   payload: ConversationEventPayload;
 }
 
+/** 历史快照与轮次列表只覆盖最近这么多轮(基线 conversation §4.3):超长会话的读取量以此封顶。 */
+export const HISTORY_WINDOW_TURNS = 50;
+
 export interface ConversationEventRepositoryPort {
   /** 追加(会话级 advisory-lock 序号分配;批内递增)。 */
   append(
@@ -23,6 +26,12 @@ export interface ConversationEventRepositoryPort {
   acquireConversationLock(conversationId: string): Promise<void>;
 
   findByConversationId(conversationId: string): Promise<ConversationEvent[]>;
+
+  /** 最近 turns 轮(以用户提问计)起的行,seq 升序;不足 turns 轮即全量。 */
+  findRecentByConversation(
+    conversationId: string,
+    turns?: number,
+  ): Promise<ConversationEvent[]>;
 
   findByRunId(
     conversationId: string,

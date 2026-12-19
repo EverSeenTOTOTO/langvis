@@ -67,8 +67,10 @@ export function contextBudget(
   cfg?: ContextConfig | null,
 ): ContextBudget {
   const off = cfg === null;
-  const windowTokens = contextSize;
-  const w = contextSize ?? NOMINAL_WINDOW_TOKENS;
+  // 窗口未知(undefined / 0 / 非法值)→ 压缩关闭,其余按名义窗口推导;注册表对缺 contextSize 的模型给 0
+  const windowTokens =
+    contextSize !== undefined && contextSize > 0 ? contextSize : undefined;
+  const w = windowTokens ?? NOMINAL_WINDOW_TOKENS;
   const toolOutputTokens = clamp(
     Math.round(w * TOOL_OUTPUT_RATIO),
     600,

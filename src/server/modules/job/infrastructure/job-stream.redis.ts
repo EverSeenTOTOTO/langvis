@@ -8,9 +8,7 @@ import type {
   StreamEntry,
 } from '../domain/port/job-stream.port';
 import type { EnrichedEvent } from '@/shared/types/events';
-
-/** 近似长度上限:一个 turn 的事件量远低于此,仅防异常膨胀。 */
-const MAX_LEN = 20_000;
+import { jobPolicy } from '../domain/job-policy';
 const FIELD = 'e';
 
 const keyOf = (jobId: string) => `job:${jobId}:events`;
@@ -32,7 +30,7 @@ export class RedisJobStreamStore implements JobStreamStore {
         keyOf(jobId),
         'MAXLEN',
         '~',
-        MAX_LEN,
+        jobPolicy.streamMaxLen,
         '*',
         FIELD,
         JSON.stringify(event),

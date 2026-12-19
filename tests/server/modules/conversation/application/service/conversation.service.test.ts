@@ -23,8 +23,6 @@ const CONVERSATION = {
   id: cid,
   userId: 'user_1',
   name: 'c',
-  groupId: 'grp_1',
-  order: 0,
   createdAt: new Date(0),
   config: {},
 };
@@ -77,6 +75,7 @@ function setup(opts: { events?: unknown[]; active?: Job[] } = {}) {
       }));
     }),
     findByConversationId: vi.fn().mockResolvedValue(opts.events ?? []),
+    findRecentByConversation: vi.fn().mockResolvedValue(opts.events ?? []),
     statsForConversations: vi
       .fn()
       .mockResolvedValue(
@@ -144,21 +143,9 @@ describe('ConversationService —— CRUD / 快照', () => {
 
   it('create:未传 workspacePath → 生成临时路径', async () => {
     const { service, convRepo, workspace } = setup();
-    await service.create({
-      name: 'n',
-      userId: 'u1',
-      config: {},
-      groupId: 'grp_1',
-    });
+    await service.create({ name: 'n', userId: 'u1', config: {} });
     expect(workspace.generateEphemeralPath).toHaveBeenCalled();
-    expect(convRepo.create).toHaveBeenCalledWith(
-      'n',
-      'u1',
-      {},
-      'grp_1',
-      undefined,
-      '/tmp/eph_1',
-    );
+    expect(convRepo.create).toHaveBeenCalledWith('n', 'u1', {}, '/tmp/eph_1');
   });
 
   it('update:会话不存在 → NotFound;成功返回更新后的会话', async () => {
@@ -217,6 +204,24 @@ describe('ConversationService —— CRUD / 快照', () => {
     expect(chatService.requireConversation).toHaveBeenCalledWith(cid, 'user_2');
     expect(eventRepo.findByConversationId).not.toHaveBeenCalled();
     expect(jobRepo.findActiveByConversation).not.toHaveBeenCalled();
+  });
+
+  it('getMessages:只读最近 50 轮的窗口,不整段读日志', async () => {
+    const { service, eventRepo } = setup({
+      events: [
+        {
+          id: 'evt_1',
+          type: 'user_input',
+          seq: 1,
+          payload: { content: 'hi', files: null },
+          at: new Date(0),
+        },
+      ],
+    });
+    const bubbles = await service.getMessages(cid, 'user_1');
+    expect(eventRepo.findRecentByConversation).toHaveBeenCalledWith(cid);
+    expect(eventRepo.findByConversationId).not.toHaveBeenCalled();
+    expect(bubbles.map(b => b.id)).toEqual(['evt_1']);
   });
 
   it('getMessages:末条输出解 response_user 信封(含实体解码);空转 turn 显示终态原因', async () => {

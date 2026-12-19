@@ -115,7 +115,7 @@ flowchart LR
 | keywords              | simple-array not null | 逗号拼接存储；LIKE 匹配的对象之一                                           |
 | category              | varchar(50) not null  | `tech_blog` / `social_media` / `paper` / `documentation` / `news` / `other` |
 | sourceUrl             | varchar(2000) null    | 来源链接                                                                    |
-| sourceType            | varchar(20) null      | 类型只含 `web` / `file` / `text`；技能会写 `email`，见 §8                   |
+| sourceType            | varchar(20) null      | `web` / `file` / `text` / `email`；入库工具的 schema 按枚举校验             |
 | rawContent            | text not null         | 完整原文                                                                    |
 | metadata              | jsonb null            | 按分类的专属字段（`DocumentMetadata`）                                      |
 | createdAt / updatedAt | timestamp             | 应用层时间                                                                  |
@@ -247,7 +247,7 @@ sequenceDiagram
     A->>U: ask_user 全文 / 链接 / 取消
 ```
 
-**要点**：邮件状态在 HTTP 返回前就置为 `archived`（表示"已交给 agent"，spec §4.2）；正文由 `htmlToMarkdown` 转换，仅在此处清洗；会话归入 `Email Archive` 分组。
+**要点**：邮件状态在 HTTP 返回前就置为 `archived`（表示"已交给 agent"，spec §4.2）；正文由 `htmlToMarkdown` 转换，仅在此处清洗；会话落在归档目录（conversation 的 `archiveDirectory()`，`<工作区根>/email-archive`），在那个目录启动 CLI 就能列出全部归档会话。
 
 **异常**：`archiveFlow` 被 `void` 调用，失败只记日志，HTTP 已返回 200——用户在会话里看到失败；邮件 ID 不存在 → `EmailNotFoundError`。
 
@@ -268,7 +268,6 @@ sequenceDiagram
 
 ## 8. 风险与待确认
 
-- **`sourceType` 类型与技能不一致**：类型只含 `web` / `file` / `text`，技能按 spec 写 `email`。值能落库（varchar），但 TS 类型与前端 `SOURCE_TYPE_COLORS` 都不认识它，列表没有颜色标签。要么扩类型，要么改技能。
 - **无并发归档守卫**：见 §6。
 - **`sourceUrl` 上限 2000 字符**：带长 query 的 URL 入库时会报错。
 - **关键词 `LIKE '%x%'` 无索引**：个人规模无妨，库变大需 `pg_trgm` 或全文索引。

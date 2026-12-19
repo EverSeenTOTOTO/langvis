@@ -64,6 +64,7 @@ function makeCtx(runtimeConfig: Record<string, unknown> = {}): AgentRunContext {
     runId: 'run_1',
     workDir: '/tmp/workdir',
     conversationId: 'conv_1',
+    usagePool: { consumed: 0 },
     signal: new AbortController().signal,
     llm: makeMockLlm(),
     cache,

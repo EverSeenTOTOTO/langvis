@@ -56,8 +56,6 @@ export interface ConversationServicePort {
     name: string;
     userId: string;
     config?: Record<string, any> | null;
-    groupId?: string | null;
-    groupName?: string;
     workspacePath?: string | null;
   }): Promise<Conversation>;
 

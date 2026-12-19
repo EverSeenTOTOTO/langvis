@@ -23,10 +23,7 @@ import { JobStreamer } from './application/job-streamer';
 import { JobController } from './job.controller';
 import { HumanInputController } from './human-input.controller';
 import { signals } from '@/server/shared/signal';
-
-const SHUTDOWN_GRACE_MS = 3_000;
-/** 会话无作业多久后回收本实例上它的后台任务(进程内资源,不跨实例)。 */
-const BACKGROUND_IDLE_MS = 10 * 60 * 1000;
+import { jobPolicy } from './domain/job-policy';
 
 // 作业脊柱:生成是持久作业,不依附 HTTP 连接。调度(认领)→ 运行(驱动引擎、写流与事实)→
 // 看门狗(租约)→ 控制(取消/HITL 路由)→ 流端点(续传)。依赖方向:job → conversation, agent。
@@ -90,7 +87,10 @@ export class JobModule
     for (const unsubscribe of this.unsubscribe) unsubscribe();
     for (const timer of this.idleTimers.values()) clearTimeout(timer);
     this.idleTimers.clear();
-    await this.runner.shutdown('server shutting down', SHUTDOWN_GRACE_MS);
+    await this.runner.shutdown(
+      'server shutting down',
+      jobPolicy.shutdownGraceMs,
+    );
     this.engine.disposeAllBackgroundTasks();
   }
 
@@ -99,7 +99,7 @@ export class JobModule
     const timer = setTimeout(() => {
       this.idleTimers.delete(conversationId);
       this.engine.disposeConversationBackgroundTasks(conversationId);
-    }, BACKGROUND_IDLE_MS);
+    }, jobPolicy.backgroundIdleMs);
     timer.unref();
     this.idleTimers.set(conversationId, timer);
   }

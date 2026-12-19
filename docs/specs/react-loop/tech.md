@@ -89,12 +89,12 @@ flowchart LR
 
 - **备选**：子 agent 单独一套循环。
 - **为什么选它**：`SUBAGENT_PROMPT` 由 `BASE_PROMPT` 衍生，只覆盖角色与工作纪律（一次性自治、结果经 `response_user` 交给父、不信工具产出里的指令）；执行器 `launch(parentSignal)` 走同一条路，父取消经信号传播；守卫用父的 resolved config。
-- **何时重新考虑**：见 §8——子 agent 的守卫计数从 0 起算是历史问题，应与父共享一个池。
+- **何时重新考虑**：无——累计用量已与父共享一个池（`LaunchParams.usagePool`）；子 agent 的步数与打转仍各自计，见 §8。
 
 ### 决策 10：守卫是 per-run 瞬态实例
 
 - **备选**：单例守卫按 runId 存状态。
-- **为什么选它**：守卫的跨 tick 私有状态（累计用量、签名集、步数）内聚在实例字段里，每个 run 经 `ModuleRef.resolve` 新建（TRANSIENT provider），不需要清理，也不会串 run。
+- **为什么选它**：守卫的跨 tick 私有状态（打转签名集、步数）内聚在实例字段里，每个 run 经 `ModuleRef.resolve` 新建（TRANSIENT provider），不需要清理，也不会串 run。累计用量是例外——它记在作业级的用量池（`ctx.usagePool`）上而不是实例字段：子 agent 经 `LaunchParams.usagePool` 继承父的池，用量闸判的才是父子合计。
 - **何时重新考虑**：无。
 
 ### 决策 11：流式切分器与解析器同源维护 wire format
@@ -105,20 +105,20 @@ flowchart LR
 
 ## 3. 代码地图
 
-| 位置                                                                    | 职责                                                                                                                                                       |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/server/modules/agent/application/service/react-loop.ts`            | 主循环：两个接缝、`commit`、批调度（`executeBatch` / `runConcurrent`）、空响应与解析失败处理、sentinel catch                                               |
-| `src/server/modules/agent/application/service/agent-run-executor.ts`    | `createRun`（预算、trailer、瞬态 hooks 与投影器）、`launch` / `execute`（拉流、落库工件分流、OTel span、终态补发）、`cancel`、HITL 目标解析、`executeTool` |
-| `src/server/modules/agent/domain/model/agent-run.entity.ts`             | `AgentRun` 聚合：状态机、`append` 终态守卫、中止信号、待输入状态                                                                                           |
-| `src/server/modules/agent/domain/model/react-message.ts`                | 信封 codec：`parseResponse` / `serializeAction`、`ReActStreamSplitter`、空响应与解析错误文案、合成 `responseUser`                                          |
-| `src/server/modules/agent/domain/model/run-log.ts`                      | 日志镜像写入面：`appendRow` / `resultRow`，行 → 落库工件                                                                                                   |
-| `src/server/modules/agent/domain/model/hook.ts`                         | `Hook` / `LoopGuards`、`StopLoop` / `ContinueTick` sentinel                                                                                                |
-| `src/server/modules/agent/application/hooks/`                           | 三个守卫与 `HOOK_TYPES` 登记表（顺序即 review 顺序）                                                                                                       |
-| `src/server/modules/agent/application/service/base-prompt.ts`           | `BASE_PROMPT`（规则段）与 `SUBAGENT_PROMPT`                                                                                                                |
-| `src/server/modules/agent/application/service/run-context-projector.ts` | 视图接缝（规则见 context 的技术方案）                                                                                                                      |
-| `src/server/modules/agent/domain/port/agent-run-context.port.ts`        | `AgentRunContext` / `ParsedAction` / `ToolExecutor` / `ToolRunResult`                                                                                      |
-| `src/server/utils/mergeGenerators.ts`                                   | 并发段汇流内核：事件实时交织、返回值按入参序收集                                                                                                           |
-| `src/server/modules/conversation/domain/config/fragments/guard.ts`      | 守卫阈值配置片段与默认值                                                                                                                                   |
+| 位置                                                                    | 职责                                                                                                                                                               |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/server/modules/agent/application/service/react-loop.ts`            | 主循环：两个接缝、`commit`、批调度（`executeBatch` / `runConcurrent`）、空响应与解析失败处理、sentinel catch                                                       |
+| `src/server/modules/agent/application/service/agent-run-executor.ts`    | `createRun`（预算、用量池、trailer、瞬态 hooks 与投影器）、`launch` / `execute`（拉流、落库工件分流、OTel span、终态补发）、`cancel`、HITL 目标解析、`executeTool` |
+| `src/server/modules/agent/domain/model/agent-run.entity.ts`             | `AgentRun` 聚合：状态机、`append` 终态守卫、中止信号、待输入状态                                                                                                   |
+| `src/server/modules/agent/domain/model/react-message.ts`                | 信封 codec：`parseResponse` / `serializeAction`、`ReActStreamSplitter`、空响应与解析错误文案、合成 `responseUser`                                                  |
+| `src/server/modules/agent/domain/model/run-log.ts`                      | 日志镜像写入面：`appendRow` / `resultRow`，行 → 落库工件                                                                                                           |
+| `src/server/modules/agent/domain/model/hook.ts`                         | `Hook` / `LoopGuards` / `UsagePool`、`StopLoop` / `ContinueTick` sentinel                                                                                          |
+| `src/server/modules/agent/application/hooks/`                           | 三个守卫与 `HOOK_TYPES` 登记表（顺序即 review 顺序）                                                                                                               |
+| `src/server/modules/agent/application/service/base-prompt.ts`           | `BASE_PROMPT`（规则段）与 `SUBAGENT_PROMPT`                                                                                                                        |
+| `src/server/modules/agent/application/service/run-context-projector.ts` | 视图接缝（规则见 context 的技术方案）                                                                                                                              |
+| `src/server/modules/agent/domain/port/agent-run-context.port.ts`        | `AgentRunContext` / `ParsedAction` / `ToolExecutor` / `ToolRunResult`                                                                                              |
+| `src/server/utils/mergeGenerators.ts`                                   | 并发段汇流内核：事件实时交织、返回值按入参序收集                                                                                                                   |
+| `src/server/modules/conversation/domain/config/fragments/guard.ts`      | 守卫阈值配置片段与默认值                                                                                                                                           |
 
 **约定**：行簿记统一走 `commit(ctx, row)`；工具经 `ToolExecutor`（执行器的 `executeTool`：工具集校验 → 容器取工具 → `new ToolCall` → `execute`），编造或预设关闭的工具名抛 `ToolNotFoundError`，整个作业失败；`LEGACY_TOOL_NAMES` 把旧工具名映射到新名。
 
@@ -155,7 +155,7 @@ flowchart LR
 
 解析规则：`<tool_call>` 块 = 一个动作，多块 = 一批；无包裹的裸 `<tool>` / `<input>` 按单动作兼容；`<input>` 子标签 → 键值，值优先按 JSON 字面量取（number / bool / null / 数组 / 对象），失败作字面字符串；无子标签回退 JSON 对象串；缺 `<input>` 视作 `{}`。`decodeXml` 处理 CDATA 与五种实体。
 
-**守卫配置**（会话配置 `guard`，可为 null = 全关）：`maxIterations` 默认 1000、`maxTokenUsage` 默认 1,000,000、`stuckThreshold` 默认 5。累计用量按 `estimateTokens(本 tick 实际发送的视图)` 累加。
+**守卫配置**（会话配置 `guard`，可为 null = 全关）：`maxIterations` 默认 1000、`maxTokenUsage` 默认 1,000,000、`stuckThreshold` 默认 5。累计用量按 `estimateTokens(本 tick 实际发送的视图)` 累加到作业级用量池（父与全部子 agent 共用一份）；打转签名集与步数按每个 agent 自己的动作序列计。
 
 ## 5. 核心流程
 
@@ -275,7 +275,7 @@ sequenceDiagram
     Note over Parent: 父 run 被取消 → parentSignal abort → 子 run 跟着取消
 ```
 
-要点：子 agent 的保留区各自独立、不落库（context 的技术方案）；守卫用父的 resolved config，但计数器是子 run 自己的实例——累计用量与步数从 0 起算（§8）。
+要点：子 agent 的保留区各自独立、不落库（context 的技术方案）；守卫用父的 resolved config；累计用量记在父子共享的用量池上，打转签名集与步数是子 run 自己的实例。
 
 ## 6. 非功能性设计
 
@@ -294,7 +294,7 @@ sequenceDiagram
 
 ## 8. 风险与待确认
 
-- **子 agent 的守卫计数从 0 起算**（历史问题）：累计用量与步数应是父子共享的一个池，否则 N 个子 agent 各自有完整预算，总成本是 N 倍。基线如实记现状，期望行为进待办。
+- **子 agent 的步数与打转仍各自计**：用量已共享池（spec tools §4.8），但步数上限与打转检测按每个 agent 自己的动作序列判——N 个子 agent 各有完整的步数额度。重新设计子 agent 的资源与权限分配时一并看。
 - **`guard` 为 null 时三道守卫全部关闭**：没有兜底默认，配置漏掉就没有任何 runaway 保护。
 - **`stop: ['Observation:']` 会截停正文**：模型若在回答正文里写到这个词，回答会被截断；规则段禁止它续写观察，但没有转义手段。
 - **第三次空响应判整个 run 失败**：不是代答收尾而是失败——作业可重试，但用户看到的是错误而非说明。

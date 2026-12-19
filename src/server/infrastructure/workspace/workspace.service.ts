@@ -66,6 +66,12 @@ export class WorkspaceService {
     return path.join(this.rootDir, generateId('ws'));
   }
 
+  async archiveDirectory(): Promise<string> {
+    const dir = path.join(this.rootDir, 'email-archive');
+    await fs.mkdir(dir, { recursive: true });
+    return dir;
+  }
+
   async readFile(
     filename: string,
     workDir: string,

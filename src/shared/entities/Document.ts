@@ -9,7 +9,7 @@ export type DocumentCategory =
   | 'news'
   | 'other';
 
-export type DocumentSourceType = 'web' | 'file' | 'text';
+export type DocumentSourceType = 'web' | 'file' | 'text' | 'email';
 
 export interface DocumentMetadata {
   // tech_blog

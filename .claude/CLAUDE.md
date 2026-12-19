@@ -36,7 +36,6 @@ The user's shell aliases `rm`/`mv`/`cp`/`ln` with `-i` (interactive confirm) via
   - `conv_` - conversation
   - `evt_` - conversation event (a turn's anchor is its `user_input` event id)
   - `job_` - generation job
-  - `convgrp_` - conversation group
   - `req_` - request
   - `tc_` - tool call
 - **Prefer application-layer timestamps over database-generated ones** (e.g., avoid `@CreateDateColumn`). Use `new Date()` in service layer to ensure consistent timezone handling across all timestamp fields.

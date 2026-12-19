@@ -77,6 +77,11 @@ export type RunEvent =
       afterTokens: number;
     };
 
+/** 落库工件:引擎追加进日志镜像后由作业运行器持久化,不进内存事件流、不下发——执行器与运行器共用这一份名单。 */
+export const PERSISTED_EVENT_TYPES: ReadonlySet<RunEvent['type']> = new Set<
+  RunEvent['type']
+>(['round', 'observation', 'resource', 'compact']);
+
 // ─── 应用层富化 ───
 
 // RunEvent + 执行元数据。 AgentRun 在推送时注入 runId / at。

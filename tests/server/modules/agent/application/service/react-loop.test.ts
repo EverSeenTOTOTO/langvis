@@ -348,6 +348,7 @@ function buildCtx(opts: BuildCtxOptions): BuiltCtx {
     workDir: '/tmp/workdir',
     conversationId: 'conv_1',
     signal: opts.controller?.signal ?? run.signal,
+    usagePool: { consumed: 0 },
     llm,
     cache: makeMockCache(),
     auth: noopAuth(),

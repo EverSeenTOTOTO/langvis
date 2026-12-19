@@ -39,15 +39,8 @@ import {
 import type { AuthorizationPort } from '@/server/modules/agent/domain/port/authorization.port';
 import { Inject } from '@nestjs/common';
 import type { EnrichedEvent, RunEvent } from '@/shared/types/events';
+import { PERSISTED_EVENT_TYPES } from '@/shared/types/events';
 import { classifyError } from '@/server/modules/agent/domain/errors/error-code';
-
-/** 落库工件(round/observation/resource/compact):不进 AgentRun 的内存事件流——由作业运行器直接消费并写事件日志。 */
-const PERSISTED_EVENT_TYPES = new Set([
-  'round',
-  'observation',
-  'resource',
-  'compact',
-]);
 
 export class AgentRunExecutor {
   private readonly logger = Logger.child({ source: 'AgentRunExecutor' });
@@ -106,6 +99,8 @@ export class AgentRunExecutor {
       workDir: params.workDir,
       conversationId: params.conversationId,
       signal: run.signal,
+      // 用量池:子 agent 经启动参数继承父的,顶层 run 在这里新建
+      usagePool: params.usagePool ?? { consumed: 0 },
       llm: this.llm,
       cache: this.cache,
       auth: this.auth,

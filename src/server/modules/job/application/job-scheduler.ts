@@ -11,17 +11,14 @@ import { JOB_REPOSITORY } from '@/server/modules/conversation/conversation.di-to
 import { jobMetrics } from './metrics';
 import { JobRunner } from './job-runner';
 import Logger from '@/server/utils/logger';
-
-const SWEEP_MS = 1_000;
-const LEASE_MS = 10_000;
-const CLAIM_BATCH = 8;
+import { jobPolicy } from '../domain/job-policy';
 
 // 调度器:认领 pending 作业。收到"新作业入队"信号立即尝试,周期清扫兜底
 // (别的实例入队的、或入队方在认领前挂掉的)。认领是带守卫的原子更新——多实例并发安全。
 @Injectable()
 export class JobScheduler implements OnApplicationShutdown {
   private readonly logger = Logger.child({ source: 'JobScheduler' });
-  private maxConcurrent = Number(process.env.LANGVIS_MAX_CONCURRENT_JOBS ?? 4);
+  private maxConcurrent = jobPolicy.maxConcurrent;
   private sweeping = false;
   private dirty = false;
   private stopped = false;
@@ -40,7 +37,7 @@ export class JobScheduler implements OnApplicationShutdown {
   }
 
   start(): void {
-    this.timer = setInterval(() => this.kick(), SWEEP_MS);
+    this.timer = setInterval(() => this.kick(), jobPolicy.sweepMs);
     this.timer.unref();
   }
 
@@ -68,7 +65,7 @@ export class JobScheduler implements OnApplicationShutdown {
   private async sweep(): Promise<void> {
     const capacity = this.maxConcurrent - this.runner.load;
     const candidates = await this.jobRepo.findClaimable(
-      Math.max(capacity, 0) + CLAIM_BATCH,
+      Math.max(capacity, 0) + jobPolicy.claimBatch,
     );
     jobMetrics.setQueueDepth(candidates.length);
     let claimedCount = 0;
@@ -78,7 +75,7 @@ export class JobScheduler implements OnApplicationShutdown {
       const claimed = await this.conversation.claimJob(
         candidate,
         this.instanceId,
-        new Date(Date.now() + LEASE_MS),
+        new Date(Date.now() + jobPolicy.leaseMs),
       );
       if (!claimed) continue;
       claimedCount++;

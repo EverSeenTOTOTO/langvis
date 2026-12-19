@@ -28,21 +28,12 @@ import {
 } from '@/server/modules/conversation/conversation.di-tokens';
 import { jobMetrics } from './metrics';
 import Logger from '@/server/utils/logger';
-
-const HEARTBEAT_MS = 3_000;
-const LEASE_MS = 10_000;
-/** 终态后流的保留窗口:窗口内断线重连仍可续传到终态;过期后客户端走快照。 */
-const STREAM_TTL_SECONDS = 24 * 60 * 60;
+import { PERSISTED_EVENT_TYPES } from '@/shared/types/events';
+import { jobPolicy } from '../domain/job-policy';
 
 /** 上游基础设施类错误码:连接中断/超时/限流——归 interrupted(可重试),其余归 failed。 */
 const INFRA_ERROR_CODES = new Set(['provider', 'timeout', 'rate_limited']);
-/** 落库工件:引擎已把它追加进日志镜像,这里照常持久化(不进流)。 */
-const PERSISTED_EVENT_TYPES = new Set([
-  'round',
-  'observation',
-  'resource',
-  'compact',
-]);
+// 落库工件(PERSISTED_EVENT_TYPES):引擎已把它追加进日志镜像,这里照常持久化(不进流)。
 
 interface TerminalOutcome {
   status: JobTerminalStatus;
@@ -58,8 +49,8 @@ export class JobRunner {
   /** 本实例正在跑的作业(关停时逐个收尾)。 */
   private readonly running = new Map<string, Promise<void>>();
   /** 租约节律(测试可调小):每 heartbeatMs 续租到 now+leaseMs。 */
-  heartbeatMs = HEARTBEAT_MS;
-  leaseMs = LEASE_MS;
+  heartbeatMs: number = jobPolicy.heartbeatMs;
+  leaseMs: number = jobPolicy.leaseMs;
   /** 作业启动/结束回调(后台任务空闲计时器复位与重新武装)。 */
   onJobStarted: ((conversationId: string) => void) | undefined;
   onJobEnded: ((conversationId: string) => void) | undefined;
@@ -329,7 +320,7 @@ export class JobRunner {
       { ...terminalEvent, runId: job.id, at: Date.now() },
     ]);
     await this.stream
-      .expire(job.id, STREAM_TTL_SECONDS)
+      .expire(job.id, jobPolicy.streamTtlSeconds)
       .catch(err =>
         this.logger.warn(`Job ${job.id} stream expire failed: ${err}`),
       );

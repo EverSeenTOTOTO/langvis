@@ -4,7 +4,7 @@ import type { RunEvent } from '@/shared/types/events';
 import type { LlmPort } from '@/server/shared/llm.port';
 import type { CachePort } from './cache.port';
 import type { AuthorizationPort } from './authorization.port';
-import type { LoopGuards } from '../model/hook';
+import type { LoopGuards, UsagePool } from '../model/hook';
 import type { ToolOutputPipeline } from '../model/tool-output-pipeline';
 import type { ToolSet } from '../model/tool-set.vo';
 import type { LlmMessage } from '@/shared/types/entities';
@@ -71,6 +71,8 @@ export interface LaunchParams {
   toolSet: ToolSet;
   /** 父 run 的取消信号（子 agent 用）；父 abort 时传播并 cancel 本 run。 */
   parentSignal?: AbortSignal;
+  /** 用量池(子 agent 用):不传则本 run 新建一个——子 agent 传父的,消耗才计入父的预算。 */
+  usagePool?: UsagePool;
 }
 
 export interface AgentRunContext {
@@ -81,6 +83,8 @@ export interface AgentRunContext {
   /** 会话句柄。授权 grant 键控见 workDir 与 AuthorizationPort。 */
   readonly conversationId: string;
   readonly signal: AbortSignal;
+  /** 作业级用量池:守卫的用量闸按它判;子 agent 与父共用同一个对象。 */
+  readonly usagePool: UsagePool;
   readonly llm: LlmPort;
   readonly cache: CachePort;
   /** 横切授权能力（Action×Resource，workDir 持久 + HITL）。 */

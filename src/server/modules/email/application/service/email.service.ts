@@ -15,6 +15,10 @@ import type { ArchiveEmailResult } from '../../contracts';
 import { EmailNotFoundError } from '../../domain/errors';
 import type { ModelRegistryPort } from '@/server/infrastructure/model-registry/model-registry.port';
 import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry/model-registry.port';
+import {
+  WORKSPACE_PORT,
+  type WorkspacePort,
+} from '@/server/infrastructure/workspace/workspace.port';
 import type {
   CreateEmailData,
   EmailListParams,
@@ -49,6 +53,8 @@ export class EmailService {
     private readonly conversation: ConversationServicePort,
     @Inject(MODEL_REGISTRY_PORT)
     private readonly modelRegistry: ModelRegistryPort,
+    @Inject(WORKSPACE_PORT)
+    private readonly workspace: WorkspacePort,
   ) {}
 
   async list(params: EmailListParams): Promise<EmailListResponse> {
@@ -137,12 +143,12 @@ export class EmailService {
     await this.markArchived(emailId);
 
     const defaultModel = this.modelRegistry.getDefaultModel('chat');
+    // 归档会话统一落在归档目录:一个目录就是一个集合,在那里启动就能列出全部归档会话(基线 conversation §3)
     const conversation = await this.conversation.create({
       name: `归档邮件: ${email.subject}`,
       userId,
       config: { model: { modelId: defaultModel?.id } },
-      groupId: null,
-      groupName: 'Email Archive',
+      workspacePath: await this.workspace.archiveDirectory(),
     });
 
     const input: ArchivePromptInput = {
