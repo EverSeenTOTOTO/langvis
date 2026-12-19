@@ -1,7 +1,7 @@
 // RunEvent 领域事实、EnrichedEvent 富化元数据、StreamFrame 传输帧。
 
 import type { JobStatus } from './job';
-import type { ToolFailureCategory } from './observability';
+import type { ToolFailureCategory, UsageTotals } from './observability';
 import type { ToolDigest } from './conversation-event';
 
 // ─── 领域事件 ───
@@ -112,9 +112,14 @@ export type StreamFrame =
       runId: string;
       events: EnrichedEvent[];
     }
-  // 上下文用量控制帧：conversation_usage 是会话层基线（全员可见，conv 自算直发）；
+  // 上下文用量控制帧：conversation_usage 是会话层基线（全员可见，conv 自算直发），runUsage 是最近作业运行的用量（含子运行）；
   // loop_usage 是 per-run 事实（见 RunEvent），conv 桥接时翻译为此控制帧下发（不带 at/messageId）。
-  | { type: 'conversation_usage'; used: number; total: number }
+  | {
+      type: 'conversation_usage';
+      used: number;
+      total: number;
+      runUsage?: UsageTotals;
+    }
   | { type: 'loop_usage'; runId: string; used: number; total: number }
   // 作业生命周期帧:挂载时报告活跃/刚结束的作业,新作业开始时通知(客户端据此开新的在途条目)。
   | {

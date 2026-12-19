@@ -42,6 +42,7 @@ export class SettingsController {
     return {
       themeMode: settings.themeMode,
       locale: settings.locale,
+      observabilityEnabled: settings.observabilityEnabled,
       translations: translations.translations,
     };
   }

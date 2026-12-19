@@ -7,6 +7,8 @@ export interface SettingsRepositoryPort {
 
   updateByUserId(
     userId: string,
-    data: Partial<Pick<Settings, 'themeMode' | 'locale'>>,
+    data: Partial<
+      Pick<Settings, 'themeMode' | 'locale' | 'observabilityEnabled'>
+    >,
   ): Promise<void>;
 }

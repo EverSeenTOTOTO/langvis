@@ -97,11 +97,15 @@ export class JobController {
     const userId = requireUserId(req);
     await this.conversation.requireConversation(conversationId, userId);
     const reason = dto.reason || 'Cancelled by user';
-    const { running } = await this.conversation.cancelActive(
+    const { cancelled, running } = await this.conversation.cancelActive(
       conversationId,
       reason,
     );
     for (const job of running) this.control.requestCancel(job, reason);
+    const hit = running[0] ?? cancelled[0];
+    if (TraceContext.get() && hit) {
+      TraceContext.update({ turnId: hit.turnId, jobId: hit.id });
+    }
     return { success: true };
   }
 
@@ -114,6 +118,9 @@ export class JobController {
   ) {
     const userId = requireUserId(req);
     const job = await this.conversation.retry(conversationId, userId, turnId);
+    if (TraceContext.get()) {
+      TraceContext.update({ conversationId, turnId, jobId: job.id });
+    }
     return { success: true, jobId: job.id, attempt: job.attempt };
   }
 

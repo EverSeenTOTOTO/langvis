@@ -12,5 +12,6 @@ import { SettingsController } from './settings.controller';
     LocaleService,
     { provide: SETTINGS_REPOSITORY, useClass: SettingsRepository },
   ],
+  exports: [SETTINGS_REPOSITORY],
 })
 export class SettingsModule {}

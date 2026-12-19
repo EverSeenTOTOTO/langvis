@@ -17,6 +17,8 @@ export interface ModelDefinition {
   multimodal?: boolean;
   endpoint?: string;
   primary?: boolean;
+  /** 流式调用是否带 stream_options.include_usage 取服务商用量；缺省开，服务商不认时在注册表关掉。 */
+  streamUsage?: boolean;
   defaults?: ModelDefaults;
 }
 

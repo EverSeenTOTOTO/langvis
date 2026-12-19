@@ -4,6 +4,7 @@ import type {
   RunModelCall,
   RunRecord,
   RunStep,
+  UsageTotals,
 } from '@/shared/types/observability';
 import type { RunToolCall } from '@/shared/entities/RunToolCall';
 
@@ -30,4 +31,7 @@ export interface RunRecordRepositoryPort {
 
   /** 停在 running 超过阈值的老记录——记录丢失的唯一痕迹，进健康快照。 */
   countRunningOrphans(olderThan: Date): Promise<number>;
+
+  /** 会话最近一个作业运行及其子运行的用量合计（终态后的 conversation_usage 帧）。 */
+  latestJobRunUsage(conversationId: string): Promise<UsageTotals | null>;
 }

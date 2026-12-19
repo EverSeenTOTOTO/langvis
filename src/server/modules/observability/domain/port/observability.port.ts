@@ -2,7 +2,7 @@ import {
   noopTelemetry,
   type RunTelemetry,
 } from '@/server/shared/run-telemetry';
-import type { RunStatus } from '@/shared/types/observability';
+import type { RunStatus, UsageTotals } from '@/shared/types/observability';
 
 /** 运行开始时执行器知道的事实；归属（用户、来源、目录类型）由记录器按会话补齐。 */
 export interface RunStartInfo {
@@ -39,6 +39,8 @@ export interface ObservabilityPort {
   deleteByRootJob(rootJobId: string): Promise<void>;
   /** 运行器量的落库 / 推送耗时：记到该运行当前步所在的段上。 */
   io(runId: string, kind: 'persist' | 'push', ms: number): void;
+  /** 会话最近一个作业运行的用量（含子运行）：终态后的 conversation_usage 帧用。 */
+  runUsageFor(conversationId: string): Promise<UsageTotals | null>;
 }
 
 export const nullObservability: ObservabilityPort = {
@@ -47,4 +49,5 @@ export const nullObservability: ObservabilityPort = {
   closeInterrupted: async () => undefined,
   deleteByRootJob: async () => undefined,
   io: () => undefined,
+  runUsageFor: async () => null,
 };

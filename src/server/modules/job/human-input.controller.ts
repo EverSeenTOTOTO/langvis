@@ -11,6 +11,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { TraceContext } from '@/server/utils/trace-context';
 import { DtoValidationPipe } from '@/server/pipes/dto-validation.pipe';
 import { SubmitHumanInputRequestDto } from '@/shared/dto/controller';
 import {
@@ -56,6 +57,7 @@ export class HumanInputController {
   ) {
     const userId = requireUserId(req);
     if (!(await this.conversation.ownsJob(runId, userId))) throw notFound();
+    if (TraceContext.get()) TraceContext.update({ jobId: runId });
     const result = await this.control.submitInput(
       runId,
       dto.data ?? {},
@@ -80,6 +82,7 @@ export class HumanInputController {
   ) {
     const userId = requireUserId(req);
     if (!(await this.conversation.ownsJob(runId, userId))) throw notFound();
+    if (TraceContext.get()) TraceContext.update({ jobId: runId });
     const status = await this.control.inputStatus(runId, requestId);
     if (!status) return { exists: false };
     return status;

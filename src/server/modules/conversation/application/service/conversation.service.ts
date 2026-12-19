@@ -411,7 +411,14 @@ export class ConversationService implements ConversationServicePort {
     if (!total) return null;
     const events = await this.eventRepo.findByConversationId(conversationId);
     const { used } = contextUsage(events, total);
-    return { type: 'conversation_usage', used, total };
+    // 本轮用量与运行记录同源：取记录里的数，终端不再自己估算。
+    const runUsage = await this.observability.runUsageFor(conversationId);
+    return {
+      type: 'conversation_usage',
+      used,
+      total,
+      ...(runUsage && { runUsage }),
+    };
   }
 
   resolveRuntimeConfig(conversationId: string) {

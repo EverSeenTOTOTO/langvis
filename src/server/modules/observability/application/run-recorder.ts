@@ -7,21 +7,30 @@ import { signals } from '@/server/shared/signal';
 import { TraceContext } from '@/server/utils/trace-context';
 import { SERVICE_VERSION } from '@/server/utils/version';
 import {
+  noopTelemetry,
   type RunTelemetry,
   type StepMeta,
   type TelemetryMark,
 } from '@/server/shared/run-telemetry';
+import {
+  loadObservabilityFlag,
+  setObservabilityFlagLoader,
+} from '@/server/shared/observability-flag';
+import { SETTINGS_REPOSITORY } from '@/server/modules/settings/settings.di-tokens';
+import type { SettingsRepositoryPort } from '@/server/modules/settings/domain/port/settings.repository.port';
 import { INFRA_ERROR_CODES, type EnrichedEvent } from '@/shared/types/events';
 import { ToolIds } from '@/shared/constants';
 import type {
   GuardGate,
   RunCompaction,
+  RunModelCall,
   RunRecord,
   RunStep,
   RunToolCall,
   SlowQuery,
   ToolFailureCategory,
   UsageSource,
+  UsageTotals,
   WorkdirType,
 } from '@/shared/types/observability';
 import { CONVERSATION_REPOSITORY } from '@/server/modules/conversation/conversation.di-tokens';
@@ -109,7 +118,15 @@ export class RunRecorder implements ObservabilityPort, OnModuleDestroy {
     private readonly repo: RunRecordRepositoryPort,
     @Inject(CONVERSATION_REPOSITORY)
     private readonly convRepo: ConversationRepositoryPort,
+    @Inject(SETTINGS_REPOSITORY)
+    private readonly settingsRepo: SettingsRepositoryPort,
   ) {
+    // 全局开关在用户设置里：这里装上读取方式，同步读的信号处理器共用这一份缓存。
+    setObservabilityFlagLoader(
+      async userId =>
+        (await this.settingsRepo.findByUserId(userId).catch(() => null))
+          ?.observabilityEnabled ?? true,
+    );
     this.unsubscribes.push(
       signals.on('hitl.submitted', ({ runId, userId }) => {
         const state = this.runs.get(runId);
@@ -142,6 +159,9 @@ export class RunRecorder implements ObservabilityPort, OnModuleDestroy {
     const parent = info.parentRunId
       ? this.runs.get(info.parentRunId)
       : undefined;
+    const userId = conversation?.userId ?? TraceContext.get()?.userId ?? '';
+    // 开关关着：不建状态、不落行，循环拿到的是 no-op（在途运行不受影响，它们开始时就绑定了句柄）。
+    if (!(await loadObservabilityFlag(userId))) return noopTelemetry;
     const now = new Date();
     const state: RunState = {
       info,
@@ -154,7 +174,7 @@ export class RunRecorder implements ObservabilityPort, OnModuleDestroy {
         jobId: info.parentRunId ? null : info.runId,
         parentRunId: info.parentRunId,
         traceId: info.traceId,
-        userId: conversation?.userId ?? TraceContext.get()?.userId ?? '',
+        userId,
         source: conversation?.source ?? 'cli',
         preset: info.preset,
         workdirType: classifyWorkdir(
@@ -282,6 +302,32 @@ export class RunRecorder implements ObservabilityPort, OnModuleDestroy {
     await this.repo
       .deleteByRootJob(rootJobId)
       .catch(err => this.onLoss(rootJobId, err));
+  }
+
+  /** 最近一个作业运行（含它的子运行）的用量：终态后的 conversation_usage 帧带给终端。 */
+  async runUsageFor(conversationId: string): Promise<UsageTotals | null> {
+    return this.repo.latestJobRunUsage(conversationId).catch(() => null);
+  }
+
+  /** 模型调用的归属：当前步与当前在途的工具调用（工具内发起的调用挂在它上面）。 */
+  attributionFor(runId: string): {
+    stepSeq: number | null;
+    toolCallId: string | null;
+  } {
+    const state = this.runs.get(runId);
+    if (!state) return { stepSeq: null, toolCallId: null };
+    const open = [...state.openToolCalls.keys()];
+    return {
+      stepSeq: state.step?.seq ?? null,
+      toolCallId: open.at(-1) ?? null,
+    };
+  }
+
+  /** 模型调用行随运行的写链落库（运行行先于它），运行之外的调用由调用方直接写。 */
+  recordModelCall(runId: string, row: RunModelCall): void {
+    const state = this.runs.get(runId);
+    if (!state) return;
+    this.enqueue(state, () => this.repo.insertModelCalls([row]));
   }
 
   /** UsageRecorder 写模型调用行时同步累计运行用量（同一个缓冲，随步刷新）。 */

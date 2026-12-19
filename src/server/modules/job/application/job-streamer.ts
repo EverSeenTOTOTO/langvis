@@ -19,6 +19,7 @@ import {
 } from '@/server/modules/conversation/contracts';
 import { JOB_REPOSITORY } from '@/server/modules/conversation/conversation.di-tokens';
 import Logger from '@/server/utils/logger';
+import { TraceContext } from '@/server/utils/trace-context';
 import { jobPolicy } from '../domain/job-policy';
 
 /** 游标已被流裁剪甩在头之前——中间条目不可回放。'0' = 从头回放,永远有效。 */
@@ -187,6 +188,7 @@ class JobConnection {
       });
       this.jobId = active.jobId;
       this.turnId = active.turnId;
+      this.bindTrace(active.jobId, active.turnId);
       if (
         active.status === 'running' &&
         since?.jobId === active.jobId &&
@@ -214,6 +216,7 @@ class JobConnection {
       ) {
         this.turnId = job.turnId;
         this.jobId = job.id;
+        this.bindTrace(job.id, job.turnId);
         this.cursor = since.seq;
         this.drainingFinished = true;
         return;
@@ -222,6 +225,11 @@ class JobConnection {
     if (since?.jobId && since.seq) {
       this.write({ type: 'resync', reason: 'job stream expired' });
     }
+  }
+
+  /** 挂流时把归属写回请求上下文：这条流连接属于哪一轮、哪个作业（请求结束落 request_traces）。 */
+  private bindTrace(jobId: string, turnId: string): void {
+    if (TraceContext.get()) TraceContext.update({ jobId, turnId });
   }
 
   private onNotice(notice: ConversationNotice): void {
