@@ -159,7 +159,33 @@ flowchart LR
 
 ## 5. 核心流程
 
-### L1 一个 tick——放行、守卫拦下、回答退出三条出路
+### 5.1 主循环——一个 tick 的全部分支
+
+```mermaid
+flowchart TD
+    START([run 启动]) --> TICK
+    TICK[tick 开头：throwIfAborted] --> PROJ[project：本 tick 视图]
+    PROJ -- 溢出：commit 解释，StopLoop --> FINAL
+    PROJ --> CHAT[chat 流式：text_chunk / thought]
+    CHAT --> ROUND[commit 原话]
+    ROUND -- 空响应：提示，最多两次 --> TICK
+    ROUND -- 连续第三次空 --> FAIL[throw No response]
+    ROUND --> PARSE[parseResponse]
+    PARSE -- 失败：回灌错误，不进守卫 --> TICK
+    PARSE --> GUARD[守卫 review]
+    GUARD -- ContinueTick --> TICK
+    GUARD -- StopLoop：代答 --> FINAL
+    GUARD --> ACT{动作}
+    ACT -- response_user 送达 --> FINAL
+    ACT -- 其余：执行，回灌结果 --> TICK
+    CHAT -. abort .-> CANCEL([cancelled])
+    FINAL([循环返回，执行器补发 final])
+    FAIL --> FAILED([run.fail])
+```
+
+读法：回到 `TICK` 的只有四条路——空响应提示、解析失败回灌、守卫 `ContinueTick`、正常回灌结果。进 `final` 的出口有三个（回答送达、守卫代答、溢出解释），作业记为完成；`No response from model` 与其他异常走 `run.fail`，作业按错误分类记失败或中断；任意时刻的 abort 走 `cancelled`。终态事件都由执行器补发、必为流上最后一条。守卫内部与批调度的细节见 5.2。
+
+### 5.2 一个 tick——放行、守卫拦下、回答退出三条出路
 
 ```mermaid
 sequenceDiagram
@@ -202,7 +228,7 @@ sequenceDiagram
 
 要点：空响应与解析失败在 `parse` 前后就处理——空响应 `commit` 一条提示 `continue`，解析失败 `commit` 一条错误 `continue`，两者都不进守卫。工具抛错不终止本轮：`ToolCall` 记为 failed，流出 `tool_error`，`resultRow` 照常回灌。多动作批按发射序过批：连续读工具经 `mergeGenerators` 并发、事件实时交织，写工具独自执行；结果按发射序回灌（配对不变式）。
 
-### L2 拉模型与终态——取消从外面来
+### 5.3 拉模型与终态——取消从外面来
 
 ```mermaid
 sequenceDiagram
@@ -229,7 +255,7 @@ sequenceDiagram
 
 要点：`cancel` 对已终止的 run 返回 null——静默丢弃，兼容外部取消与循环自然结束的竞态；本实例不持有该 run 时 `cancel` 返回 false，取消经控制通道路由到持有者（见 jobs）。运行器靠"终态事件是最后一条"收敛作业。
 
-### L3 子 agent——同一循环，父信号传播
+### 5.4 子 agent——同一循环，父信号传播
 
 ```mermaid
 sequenceDiagram
