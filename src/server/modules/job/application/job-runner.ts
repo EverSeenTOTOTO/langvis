@@ -38,6 +38,7 @@ import {
   type ObservabilityPort,
 } from '@/server/modules/observability/domain/port/observability.port';
 import { forkTraceStore, TraceContext } from '@/server/utils/trace-context';
+import { signals } from '@/server/shared/signal';
 import { Optional } from '@nestjs/common';
 
 // 落库工件(PERSISTED_EVENT_TYPES):引擎已把它追加进日志镜像,这里照常持久化(不进流)。
@@ -322,6 +323,7 @@ export class JobRunner {
   ): Promise<void> {
     const conversationId = job.conversationId;
     void startedAt;
+    signals.emit('job.ended', { jobId: job.id, status: outcome.status });
 
     const ok = await this.conversation.finalizeTurn({
       job,

@@ -66,6 +66,10 @@ export class JobController {
       },
       clientRequestId: dto.clientRequestId ?? undefined,
     });
+    // 请求结束时落 request_traces：这一请求属于哪一轮、哪个作业。
+    if (TraceContext.get()) {
+      TraceContext.update({ turnId: result.turnId, jobId: result.jobId });
+    }
     // 排在别的作业后面 → 通知观众"已排队"(自己是队首则马上开跑,无需提示)。
     if (!result.deduped) {
       const active =

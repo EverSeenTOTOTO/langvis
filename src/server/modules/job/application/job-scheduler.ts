@@ -8,7 +8,7 @@ import {
   type JobRepositoryPort,
 } from '@/server/modules/conversation/contracts';
 import { JOB_REPOSITORY } from '@/server/modules/conversation/conversation.di-tokens';
-import { jobHealth } from '../domain/job-health';
+import { jobHealth } from '@/server/shared/job-health';
 import { JobRunner } from './job-runner';
 import Logger from '@/server/utils/logger';
 import { jobPolicy } from '../domain/job-policy';

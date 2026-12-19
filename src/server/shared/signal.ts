@@ -27,6 +27,8 @@ export interface SignalMap {
   };
   /** 看门狗收回租约：运行记录要收尾，健康快照记时间。 */
   'job.reclaimed': { jobId: string; status: string };
+  /** 作业到达终态（运行器发）：健康快照按状态计数。 */
+  'job.ended': { jobId: string; status: string };
 }
 
 // 轻量类型化信号:同进程、即发即忘(不替代跨实例通道,后者走 Redis)。

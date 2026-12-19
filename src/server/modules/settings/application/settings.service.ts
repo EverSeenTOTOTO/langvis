@@ -32,6 +32,8 @@ export class SettingsService {
       Pick<Settings, 'themeMode' | 'locale' | 'observabilityEnabled'>
     >,
   ): Promise<Settings> {
+    // 先确保有行再更新：新用户没有设置行时 update 影响 0 行，改动静默丢失。
+    await this.getOrCreateSettings(userId);
     await this.repo.updateByUserId(userId, data);
     // 各处按用户缓存的设置（可观测性开关）随之失效，改了立刻对新运行生效。
     signals.emit('settings.updated', { userId });

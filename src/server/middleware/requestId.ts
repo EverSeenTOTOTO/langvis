@@ -37,7 +37,8 @@ async function applyRequestContext(
   res: Response,
   authService: AuthPort,
 ): Promise<void> {
-  const traceId = traceIdOf(req);
+  // 只算一次：run() 已经定下追踪标识，这里沿用——再算一次会生成另一个 id，日志与响应头就对不上。
+  const traceId = req.id ?? traceIdOf(req);
   req.id = traceId;
 
   const loggerMeta: Record<string, string> = { traceId };
@@ -55,7 +56,8 @@ async function applyRequestContext(
 export const ssrRequestContext =
   (authService: AuthPort) =>
   async (req: Request, res: Response, next: NextFunction) => {
-    await TraceContext.run({ traceId: traceIdOf(req) }, async () => {
+    req.id = traceIdOf(req);
+    await TraceContext.run({ traceId: req.id }, async () => {
       await applyRequestContext(req, res, authService);
       next();
     });
@@ -134,7 +136,8 @@ export class RequestIdMiddleware implements NestMiddleware {
   constructor(@Inject(AUTH_PORT) private readonly authService: AuthPort) {}
 
   async use(req: Request, res: Response, next: NextFunction): Promise<void> {
-    await TraceContext.run({ traceId: traceIdOf(req) }, async () => {
+    req.id = traceIdOf(req);
+    await TraceContext.run({ traceId: req.id }, async () => {
       await applyRequestContext(req, res, this.authService);
       accessLog(req, res, next);
     });
