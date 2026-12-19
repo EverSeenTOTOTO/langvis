@@ -56,7 +56,13 @@ const mountSsr = async (app: Express, authService: AuthPort) => {
   if (!isProd) {
     const vite = await createViteServer({
       configFile: configFile,
-      server: { middlewareMode: true },
+      // vite 的静态服务以项目根为根，dev 下会把 upload/ 直出——文件区不设免登录的读取面，deny 掉（列表覆盖默认值，默认项照抄）。
+      server: {
+        middlewareMode: true,
+        fs: {
+          deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/upload/**'],
+        },
+      },
       appType: 'custom',
     });
     app.use(vite.middlewares);

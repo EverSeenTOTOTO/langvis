@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { promises as fs } from 'fs';
 import path from 'path';
 import {
@@ -52,6 +52,13 @@ describe('FileService', () => {
   it('should return null stats for non-existing file', async () => {
     const stats = await fileService.getFileStats('non-existing.txt');
     expect(stats).toBeNull();
+  });
+
+  it('should return null stats for a directory', async () => {
+    await fs.mkdir(path.join(uploadDir, 'stats-dir-test'), { recursive: true });
+    const stats = await fileService.getFileStats('stats-dir-test');
+    expect(stats).toBeNull();
+    await fs.rm(path.join(uploadDir, 'stats-dir-test'), { recursive: true });
   });
 
   it('should get correct file path', () => {
@@ -149,69 +156,6 @@ describe('FileService - Extended', () => {
       const err = await fileService.saveFile(mockFile).catch(e => e);
       expect(err).toBeInstanceOf(FileValidationError);
       expect((err as Error).message).toContain('not allowed');
-    });
-  });
-
-  describe('listFiles', () => {
-    beforeEach(async () => {
-      // Create some test files
-      const files = [
-        { name: `list-test-1-${Date.now()}.txt`, content: 'content 1' },
-        { name: `list-test-2-${Date.now()}.txt`, content: 'content 2' },
-      ];
-      for (const f of files) {
-        await fs.writeFile(path.join(uploadDir, f.name), f.content);
-        testFiles.push(f.name);
-      }
-    });
-
-    it('should list files with pagination', async () => {
-      const result = await fileService.listFiles({ page: 1, pageSize: 10 });
-
-      expect(result.items.length).toBeGreaterThanOrEqual(2);
-      expect(result.total).toBeGreaterThanOrEqual(2);
-
-      const fileItem = result.items.find(i => !i.isDir);
-      expect(fileItem).toBeDefined();
-      expect(fileItem!.filename).toBeDefined();
-      expect(fileItem!.size).toBeGreaterThan(0);
-      expect(fileItem!.mimeType).toBeDefined();
-      expect(fileItem!.createdAt).toBeInstanceOf(Date);
-      expect(fileItem!.url).toContain('/api/files/download/');
-    });
-
-    it('should paginate correctly', async () => {
-      const result1 = await fileService.listFiles({ page: 1, pageSize: 1 });
-      const result2 = await fileService.listFiles({ page: 2, pageSize: 1 });
-
-      expect(result1.items.length).toBe(1);
-      expect(result2.items.length).toBeLessThanOrEqual(1);
-      if (result2.items.length > 0) {
-        expect(result1.items[0].filename).not.toBe(result2.items[0].filename);
-      }
-    });
-  });
-
-  describe('deleteFile', () => {
-    it('should delete existing file', async () => {
-      // Create a file to delete
-      const filename = `delete-test-${Date.now()}.txt`;
-      await fs.writeFile(path.join(uploadDir, filename), 'to delete');
-
-      await fileService.deleteFile(filename);
-
-      // Verify file is gone
-      const exists = await fs
-        .access(path.join(uploadDir, filename))
-        .then(() => true)
-        .catch(() => false);
-      expect(exists).toBe(false);
-    });
-
-    it('should throw for non-existing file', async () => {
-      await expect(
-        fileService.deleteFile('non-existing-file.txt'),
-      ).rejects.toThrow();
     });
   });
 });

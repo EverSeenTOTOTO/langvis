@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import * as fs from 'fs/promises';
+import { join } from 'path';
 import { LlmProvider } from '@/server/infrastructure/llm/llm.provider';
 import { ModelRegistryService } from '@/server/infrastructure/model-registry/model-registry.service';
 import type { ProviderDefinition } from '@/shared/types/provider';
@@ -88,6 +90,42 @@ describe('LlmProvider.stt', () => {
       Authorization: 'Bearer test-key',
     });
     expect(init.body).toBeInstanceOf(FormData);
+  });
+
+  it('reads the audio from under upload/ only — traversal is rejected before any I/O', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+
+    await expect(
+      llmService.stt(
+        undefined,
+        { filePath: '../../.env', mimeType: 'audio/mp3' },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow('Invalid filename');
+
+    expect(vi.mocked(fs.readFile)).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('resolves a legitimate filePath against upload/', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve(sampleApiResponse),
+      }),
+    );
+
+    await llmService.stt(
+      undefined,
+      { filePath: 'stt/test.mp3', mimeType: 'audio/mp3' },
+      new AbortController().signal,
+    );
+
+    expect(vi.mocked(fs.readFile)).toHaveBeenCalledWith(
+      join(process.cwd(), 'upload', 'stt', 'test.mp3'),
+    );
   });
 
   it('should return transcribed text from API response', async () => {

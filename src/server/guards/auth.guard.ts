@@ -13,7 +13,7 @@ import type { AuthPort } from '@/server/modules/user/domain/port/auth.port';
 import { TraceContext } from '@/server/utils/trace-context';
 
 export const IS_PUBLIC_KEY = 'isPublic';
-/** 标记免鉴权端点（inbound webhook、公开媒体流）。 */
+/** 标记免鉴权端点（目前只有收信脚本的 inbound webhook）。 */
 export const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
 
 declare global {

@@ -8,6 +8,7 @@ import type {
 import logger from '@/server/utils/logger';
 import { ModelRegistryService } from '@/server/infrastructure/model-registry/model-registry.service';
 import { stripThinking } from '@/server/modules/agent/domain/model/llm-text';
+import { resolveSafePath } from '@/server/utils/pathSafety';
 import type { ModelDefinition, ModelType } from '@/shared/types/provider';
 import type {
   LlmPort,
@@ -158,6 +159,8 @@ function reportRetry(
 
 export class LlmProvider implements LlmPort {
   private clientCache = new Map<string, OpenAI>();
+  /** 语音文件的存放目录（与 FileService 同一个 upload/），写入靠 tts，读取靠 stt。 */
+  private readonly uploadDir = nodePath.join(process.cwd(), 'upload');
 
   constructor(
     @Inject(ModelRegistryService)
@@ -465,7 +468,7 @@ export class LlmProvider implements LlmPort {
       throw new Error('No audio data received from TTS API');
     }
 
-    const ttsDir = nodePath.join(process.cwd(), 'upload', 'tts');
+    const ttsDir = nodePath.join(this.uploadDir, 'tts');
     await fs.mkdir(ttsDir, { recursive: true });
 
     const audioBuffer = Buffer.from(data.data, 'base64');
@@ -491,8 +494,9 @@ export class LlmProvider implements LlmPort {
     const endpoint = model?.endpoint ?? '/audio/transcriptions';
     const url = `${provider.baseUrl}${endpoint}`;
 
+    // filePath 来自调用方（HTTP 入参或模型给出的工具入参），必须钉在 upload/ 内。
     const fileBuffer = await fs.readFile(
-      nodePath.join(process.cwd(), 'upload', params.filePath),
+      resolveSafePath(params.filePath, this.uploadDir),
     );
     const filename = nodePath.basename(params.filePath);
     const file = new File([new Uint8Array(fileBuffer)], filename, {

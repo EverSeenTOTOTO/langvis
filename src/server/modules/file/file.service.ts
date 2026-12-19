@@ -1,6 +1,5 @@
 /// <reference types="multer" />
 import { createReadStream, promises as fs } from 'fs';
-import mime from 'mime-types';
 import path from 'path';
 import { resolveSafePath } from '@/server/utils/pathSafety';
 import { DEFAULT_UPLOAD_CONFIG } from '@/shared/constants';
@@ -72,6 +71,8 @@ export class FileService {
     try {
       const filePath = this.validatePath(filename);
       const stats = await fs.stat(filePath);
+      // 目录不是可读取的文件：与不存在同样回 null（调用方映射 404），否则流会在响应头发出后才报 EISDIR。
+      if (!stats.isFile()) return null;
       return {
         size: stats.size,
         mtime: stats.mtime,
@@ -148,90 +149,5 @@ export class FileService {
       size: file.size,
       mimeType: file.mimetype,
     };
-  }
-
-  async listFiles(options: {
-    page: number;
-    pageSize: number;
-    dir?: string;
-  }): Promise<{
-    items: Array<{
-      filename: string;
-      size: number;
-      mimeType: string;
-      createdAt: Date;
-      url: string;
-      isDir?: boolean;
-    }>;
-    total: number;
-  }> {
-    const page = options.page || 1;
-    const pageSize = options.pageSize || 20;
-    const targetDir = options.dir
-      ? path.join(this.uploadDir, options.dir)
-      : this.uploadDir;
-
-    const resolvedDir = path.resolve(targetDir);
-    const resolvedUploadDir = path.resolve(this.uploadDir);
-
-    if (!resolvedDir.startsWith(resolvedUploadDir)) {
-      throw new Error(`Invalid directory path: ${targetDir}`);
-    }
-
-    const entries = await fs.readdir(resolvedDir, { withFileTypes: true });
-    const visibleEntries = entries.filter(e => !e.name.startsWith('.'));
-
-    const dirs = visibleEntries
-      .filter(e => e.isDirectory())
-      .map(e => ({
-        filename: e.name,
-        size: 0,
-        mimeType: '',
-        createdAt: new Date(0),
-        url: '',
-        isDir: true,
-      }));
-
-    const files = await Promise.all(
-      visibleEntries
-        .filter(e => e.isFile())
-        .map(async e => {
-          const fullPath = path.join(resolvedDir, e.name);
-          const stats = await fs.stat(fullPath);
-          const relativePath = options.dir
-            ? `${options.dir}/${e.name}`
-            : e.name;
-          return {
-            filename: e.name,
-            size: stats.size,
-            mimeType: mime.lookup(e.name) || 'application/octet-stream',
-            createdAt: stats.mtime,
-            url: `/api/files/download/${relativePath}`,
-          };
-        }),
-    );
-
-    files.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-    dirs.sort((a, b) => a.filename.localeCompare(b.filename));
-
-    const items = [...dirs, ...files];
-
-    const start = (page - 1) * pageSize;
-    const paged = items.slice(start, start + pageSize);
-
-    return {
-      items: paged,
-      total: items.length,
-    };
-  }
-
-  async deleteFile(filename: string): Promise<void> {
-    const filePath = this.validatePath(filename);
-    const stats = await fs.stat(filePath);
-    if (stats.isDirectory()) {
-      await fs.rm(filePath, { recursive: true });
-    } else {
-      await fs.unlink(filePath);
-    }
   }
 }

@@ -1,4 +1,5 @@
 import { FileController } from '@/server/modules/file/file.controller';
+import { IS_PUBLIC_KEY } from '@/server/guards/auth.guard';
 import { FileService } from '@/server/modules/file/file.service';
 import type { Request, Response } from 'express';
 import { promises as fs } from 'fs';
@@ -297,6 +298,20 @@ describe('FileController Security Tests', () => {
       expect(validPath).toContain('upload');
       expect(validPath).toContain('test-file.txt');
       expect(validPath).not.toContain('..');
+    });
+  });
+
+  describe('鉴权契约', () => {
+    it('读取接口（download / play）不标 @Public——文件区没有免登录的读取面', () => {
+      expect(
+        Reflect.getMetadata(
+          IS_PUBLIC_KEY,
+          FileController.prototype.downloadFile,
+        ),
+      ).toBeUndefined();
+      expect(
+        Reflect.getMetadata(IS_PUBLIC_KEY, FileController.prototype.playFile),
+      ).toBeUndefined();
     });
   });
 });

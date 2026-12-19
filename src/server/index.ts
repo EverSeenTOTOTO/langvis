@@ -53,7 +53,7 @@ export const createServer = async (): Promise<BootedApp> => {
   return { app, nestApp };
 };
 
-/** 静态资源：/assets immutable 长缓存（产物带内容 hash），dist 协商缓存，/upload 直取。 */
+/** 静态资源：/assets immutable 长缓存（产物带内容 hash），dist 协商缓存。文件区（upload/）不在这里直出——读取一律走 /api/files/* 的登录态。 */
 const mountStatic = (app: Express) => {
   const dist = path.join(process.cwd(), 'dist');
   app.use(
@@ -65,7 +65,6 @@ const mountStatic = (app: Express) => {
     }),
   );
   app.use(express.static(dist, { index: false }));
-  app.use('/upload', express.static(path.join(process.cwd(), 'upload')));
 };
 
 /** 请求体/cookie 解析 + compression（SSE 心跳的 res.flush() 依赖它）。 */

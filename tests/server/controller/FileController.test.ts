@@ -178,7 +178,7 @@ describe('FileController - Streaming', () => {
       );
       expect(res.setHeader).toHaveBeenCalledWith(
         'Cache-Control',
-        'public, max-age=31536000',
+        'private, max-age=31536000',
       );
     });
 
@@ -311,76 +311,5 @@ describe('FileController - Upload', () => {
     await expect(
       controller.uploadFile(mockFile, { agent: 'MockAgent' }),
     ).resolves.toEqual(expect.objectContaining({ filename: 'image.png' }));
-  });
-});
-
-describe('FileController - List and Delete', () => {
-  let controller: FileController;
-  let mockFileService: Partial<FileService>;
-
-  beforeEach(() => {
-    mockFileService = {
-      listFiles: vi.fn(),
-      deleteFile: vi.fn(),
-    };
-    controller = new FileController(mockFileService as never);
-  });
-
-  describe('listFiles', () => {
-    it('should list files with default pagination', async () => {
-      (mockFileService.listFiles as any).mockResolvedValue({
-        items: [
-          {
-            filename: 'file1.txt',
-            size: 100,
-            mimeType: 'text/plain',
-            createdAt: new Date(),
-            url: '/api/files/download/file1.txt',
-          },
-        ],
-        total: 1,
-      });
-
-      await controller.listFiles({});
-
-      expect(mockFileService.listFiles).toHaveBeenCalledWith({
-        page: 1,
-        pageSize: 20,
-      });
-    });
-
-    it('should list files with custom pagination', async () => {
-      (mockFileService.listFiles as any).mockResolvedValue({
-        items: [],
-        total: 0,
-      });
-
-      await controller.listFiles({ page: 2, pageSize: 10 });
-
-      expect(mockFileService.listFiles).toHaveBeenCalledWith({
-        page: 2,
-        pageSize: 10,
-      });
-    });
-  });
-
-  describe('deleteFile', () => {
-    it('should delete file successfully', async () => {
-      await expect(controller.deleteFile('test.txt')).resolves.toEqual({
-        success: true,
-      });
-
-      expect(mockFileService.deleteFile).toHaveBeenCalledWith('test.txt');
-    });
-
-    it('should handle delete error', async () => {
-      (mockFileService.deleteFile as any).mockRejectedValue(
-        new Error('File not found'),
-      );
-
-      await expect(
-        controller.deleteFile('nonexistent.txt'),
-      ).rejects.toMatchObject({ status: 500 });
-    });
   });
 });

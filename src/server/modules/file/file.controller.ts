@@ -1,19 +1,14 @@
 import { DtoValidationPipe } from '@/server/pipes/dto-validation.pipe';
-import {
-  UploadFileFormRequestDto,
-  ListFilesRequestDto,
-} from '@/shared/dto/controller';
+import { UploadFileFormRequestDto } from '@/shared/dto/controller';
 /// <reference types="multer" />
 import {
   Body,
   Controller,
-  Delete,
   Get,
   HttpException,
   Inject,
   Param,
   Post,
-  Query,
   Req,
   Res,
   UploadedFile,
@@ -26,8 +21,8 @@ import path from 'node:path';
 import { FileService, FileValidationError } from './file.service';
 import { DEFAULT_UPLOAD_CONFIG } from '@/shared/constants';
 import Logger from '@/server/utils/logger';
-import { Public } from '@/server/guards/auth.guard';
 
+/** 文件区的 HTTP 面：全部要求登录（全局 AuthGuard），没有公开读取——语音回复的取用也走登录态。 */
 @Controller('files')
 export class FileController {
   private readonly logger = Logger.child({ source: 'FileController' });
@@ -51,7 +46,6 @@ export class FileController {
   }
 
   // 流式下载自持 res（Range/206/pipe），返回值语义不适用。
-  @Public()
   @Get('download/{*splat}')
   async downloadFile(
     @Param('splat') filename: string,
@@ -128,7 +122,6 @@ export class FileController {
     }
   }
 
-  @Public()
   @Get('play/{*splat}')
   async playFile(
     @Param('splat') filename: string,
@@ -163,7 +156,8 @@ export class FileController {
       const { size } = fileStats;
       const rangeExtensions = this.getRangeExtensions();
 
-      res.setHeader('Cache-Control', 'public, max-age=31536000');
+      // private：响应要登录才可读，不允许共享缓存（反向代理缓存）替别的请求方复用。
+      res.setHeader('Cache-Control', 'private, max-age=31536000');
       res.setHeader('ETag', `"${fileStats.mtime.getTime()}-${fileStats.size}"`);
       res.setHeader('Last-Modified', fileStats.mtime.toUTCString());
 
@@ -270,47 +264,6 @@ export class FileController {
       }
       this.logger.error('Error in uploadFile:', error);
       throw new HttpException({ error: 'Failed to save file' }, 500);
-    }
-  }
-
-  @Get('list')
-  async listFiles(
-    @Query(new DtoValidationPipe(ListFilesRequestDto))
-    query: {
-      page?: number;
-      pageSize?: number;
-      dir?: string;
-    },
-  ) {
-    try {
-      const result = await this.fileService.listFiles({
-        page: query.page || 1,
-        pageSize: query.pageSize || 20,
-        dir: query.dir,
-      });
-      return {
-        ...result,
-        page: query.page || 1,
-        pageSize: query.pageSize || 20,
-      };
-    } catch (error) {
-      this.logger.error('Error in listFiles:', error);
-      throw new HttpException({ error: 'Failed to list files' }, 500);
-    }
-  }
-
-  @Delete(':filename')
-  async deleteFile(@Param('filename') filename: string) {
-    if (!filename) {
-      throw new HttpException({ error: 'Filename is required' }, 400);
-    }
-
-    try {
-      await this.fileService.deleteFile(filename);
-      return { success: true };
-    } catch (error) {
-      this.logger.error('Error in deleteFile:', error);
-      throw new HttpException({ error: 'Failed to delete file' }, 500);
     }
   }
 }

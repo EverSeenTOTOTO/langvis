@@ -37,7 +37,8 @@ export function resolveSafePath(filename: string, baseDir: string): string {
   const resolved = path.resolve(filePath);
   const resolvedBase = path.resolve(baseDir);
 
-  if (!resolved.startsWith(resolvedBase)) {
+  // 带分隔符比较：裸前缀会让同父目录下 upload-xxx 这样的兄弟目录通过；基目录本身也不是文件。
+  if (!resolved.startsWith(resolvedBase + path.sep)) {
     throw new Error(`Path escapes base directory: ${filename}`);
   }
 
