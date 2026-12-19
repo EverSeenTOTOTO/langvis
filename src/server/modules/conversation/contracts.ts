@@ -67,6 +67,9 @@ export interface ConversationServicePort {
     userId: string,
   ): Promise<Conversation>;
 
+  /** 作业归属校验:作业的归属跟着会话走;作业不存在或会话非本人 → false。 */
+  ownsJob(jobId: string, userId: string): Promise<boolean>;
+
   /** 入队:建一条 pending 作业(消息随作业排队)。幂等键命中返回既有作业。 */
   startTurn(params: StartTurnParams): Promise<StartTurnResult>;
 

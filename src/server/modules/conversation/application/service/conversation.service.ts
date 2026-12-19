@@ -118,6 +118,13 @@ export class ConversationService implements ConversationServicePort {
     return this.chatService.requireConversation(conversationId, userId);
   }
 
+  async ownsJob(jobId: string, userId: string): Promise<boolean> {
+    const job = await this.jobRepo.findById(jobId);
+    return job
+      ? (await this.convRepo.findById(job.conversationId, userId)) !== null
+      : false;
+  }
+
   async update(params: {
     conversationId: string;
     userId: string;
@@ -162,8 +169,9 @@ export class ConversationService implements ConversationServicePort {
     }));
   }
 
-  /** 消息快照 = 历史(事件日志)+ 排队中的轮次(作业表);在途 turn 只出 user 气泡,assistant 侧走流。 */
-  async getMessages(conversationId: string): Promise<Bubble[]> {
+  /** 消息快照 = 历史(事件日志)+ 排队中的轮次(作业表);在途 turn 只出 user 气泡,assistant 侧走流。只对会话本人开放。 */
+  async getMessages(conversationId: string, userId: string): Promise<Bubble[]> {
+    await this.requireConversation(conversationId, userId);
     const [events, active] = await Promise.all([
       this.eventRepo.findByConversationId(conversationId),
       this.jobRepo.findActiveByConversation(conversationId),

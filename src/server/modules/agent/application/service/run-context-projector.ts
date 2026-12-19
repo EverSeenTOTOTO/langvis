@@ -6,16 +6,18 @@ import type {
 } from '@/shared/types/conversation-event';
 import type { RunEvent } from '@/shared/types/events';
 import {
-  SNAPSHOT_PROMPT,
   coveredBefore,
   projectContext,
   renderRow,
   resourcePlacement,
+  snapshotPrompt,
 } from '@/server/shared/context';
-import type {
-  ContextConfig,
-  ResourcePlacement,
-  ResourceView,
+import {
+  compactionBudgetTokens,
+  contextBudget,
+  type ContextBudget,
+  type ResourcePlacement,
+  type ResourceView,
 } from '@/server/shared/context';
 import {
   buildLedger,
@@ -45,25 +47,10 @@ import Logger from '@/server/utils/logger';
 export const overflowMessage = (reason: string) =>
   `This reply couldn't be produced: ${reason}. Start a new session, lower the conversation compaction threshold, or use a larger-context model.`;
 
-/** 保留窗口：压缩后尽量逐字留下的近期范围（占窗口的比例），切点落在轮次边界。 */
-const KEEP_RATIO = 0.25;
-/** 单次压缩调用的输入预算：压缩模型窗口的这一比例——留 prompt 与快照输出的开销。 */
-const COMPACT_BUDGET_RATIO = 0.75;
-/** 压缩失败后的冷却：日志再长这么多行才重试，免得每个 tick 都去撞同一面墙。 */
-const COMPACT_RETRY_ROWS = 8;
-const DEFAULT_THRESHOLD = 0.8;
-
-/** 保留区预算：窗口的一成，夹在 2k–12k 之间；没有窗口信息时按 4k。 */
-const keptBudget = (total: number | undefined): number =>
-  total ? Math.max(2000, Math.min(Math.floor(total * 0.1), 12000)) : 4000;
-
 // 视图接缝的实现（per-run 瞬态）：每个 tick 调模型之前把日志镜像投影成 LLM 视图；
 // 视图超过 contextSize×threshold 就先压缩——往镜像追加一条 summary 行（规则见 docs/context-compaction.md）。
 export class RunContextProjector implements RunProjector {
   private readonly logger = Logger.child({ source: 'RunContextProjector' });
-  /** 上次投影的 tokens/日志长度——超阈值的增量估算用；首次投影前 tokens 为 null（从前缀起算）。 */
-  private lastTokens: number | null = null;
-  private lastLen = 0;
   /** 本 tick 已折叠：待视图算出后补 afterTokens 再发遥测。 */
   private pendingCompaction: {
     beforeTokens: number;
@@ -71,8 +58,8 @@ export class RunContextProjector implements RunProjector {
   } | null = null;
   /** 用量遥测节律：首个 tick 不报（单次调用即终态的 run 没有 loop_usage），其后每 tick 一次。 */
   private ticked = false;
-  /** 上次压缩失败时的日志长度（冷却位）；null = 不在冷却。 */
-  private failedAtLen: number | null = null;
+  /** 上次压缩失败时的日志长度与视图 tokens（冷却位）；null = 不在冷却。 */
+  private failedAt: { len: number; tokens: number } | null = null;
   /** 句柄 → 正文；每个 run 只解析一次（技能文件的改动在下一个作业生效）。 */
   private readonly resolved = new Map<string, string | null>();
 
@@ -86,22 +73,23 @@ export class RunContextProjector implements RunProjector {
   ) {}
 
   async project(ctx: AgentRunContext): Promise<RunView> {
-    const total = this.modelRegistry.resolveContextSize(
-      ctx.config.runtimeConfig,
-    );
+    // 预算由执行器按模型窗口算好挂在 ctx 上；单测直接构造 ctx 时在这里现算。
+    const budget =
+      ctx.budget ??
+      contextBudget(
+        this.modelRegistry.resolveContextSize(ctx.config.runtimeConfig),
+        ctx.config.runtimeConfig.context,
+      );
+    const total = budget.windowTokens;
     const events: RunEvent[] = [];
     await this.warmResources(ctx.log);
+    let messages = this.view(ctx, budget);
+    let tokens = estimateTokens(messages);
     // 压缩检查点 = 每次调模型之前：超阈值先折叠，视图反映折叠后的样子。
-    await this.compactIfOver(ctx, total, events);
-
-    const messages = projectContext(ctx.log, {
-      prefix: ctx.prefix,
-      trailer: ctx.trailer,
-      resources: this.resources(total),
-    });
-    const tokens = estimateTokens(messages);
-    this.lastTokens = tokens;
-    this.lastLen = ctx.log.length;
+    if (await this.compactIfOver(ctx, budget, tokens, events)) {
+      messages = this.view(ctx, budget);
+      tokens = estimateTokens(messages);
+    }
 
     // 遥测由知情人塑形、loop 直发：压缩 → 用量；折叠后仍装不下 → 超窗文案。
     if (this.pendingCompaction) {
@@ -127,56 +115,57 @@ export class RunContextProjector implements RunProjector {
       events.push({ type: 'text_chunk', content: text });
       overflow = { seedFills: inFlightRows === 0, text };
     }
-    if (this.ticked) events.push({ type: 'loop_usage', used: tokens, total });
+    if (this.ticked)
+      events.push({ type: 'loop_usage', used: tokens, total: total! });
     this.ticked = true;
 
     return { messages, tokens, total, overflow, events };
   }
 
-  /** 超阈值判定用增量估算（上次投影 + 其后追加的行）；压缩本身可能调 LLM，只在必要时发生。 */
+  private view(ctx: AgentRunContext, budget: ContextBudget): LlmMessage[] {
+    return projectContext(ctx.log, {
+      prefix: ctx.prefix,
+      trailer: ctx.trailer,
+      resources: this.resources(budget),
+    });
+  }
+
+  /** 阈值量的是完整视图：前缀、保留区与末尾的环境块同样占窗口。压缩要调 LLM，只在越线时发生。 */
   private async compactIfOver(
     ctx: AgentRunContext,
-    total: number | undefined,
+    budget: ContextBudget,
+    tokens: number,
     events: RunEvent[],
-  ): Promise<void> {
-    const cfg = ctx.config.runtimeConfig.context;
-    if (!total || !cfg || ctx.signal.aborted) return;
+  ): Promise<boolean> {
+    const threshold = budget.thresholdTokens;
+    if (threshold === undefined || ctx.signal.aborted) return false;
+    // 冷却：失败后日志再长 cooldownRows 行、或视图再长 cooldownTokens token，先到为准才重试
     if (
-      this.failedAtLen !== null &&
-      ctx.log.length < this.failedAtLen + COMPACT_RETRY_ROWS
+      this.failedAt &&
+      ctx.log.length < this.failedAt.len + budget.cooldownRows &&
+      tokens < this.failedAt.tokens + budget.cooldownTokens
     ) {
-      return;
+      return false;
     }
-    const appended = ctx.log
-      .slice(this.lastLen)
-      .map(e => renderRow(e, this.resolve))
-      .filter((m): m is LlmMessage => m !== null);
-    // 阈值量的是完整视图：前缀与视图末尾的环境块同样占窗口，首次投影没有上次读数，从它们起算
-    const base =
-      this.lastTokens ??
-      estimateTokens([...ctx.prefix, ...(ctx.trailer ?? [])]);
-    const est = base + estimateTokens(appended);
-    if (est > total * (cfg.threshold ?? DEFAULT_THRESHOLD)) {
-      await this.compactNow(ctx, total, cfg, est, events);
-    }
+    if (tokens <= threshold) return false;
+    return this.compactNow(ctx, budget, tokens, events);
   }
 
   /** 压缩一次：选切点 → 归档 → 快照 → 追加 summary 行。任何一步失败都不落行，视图不变。 */
   private async compactNow(
     ctx: AgentRunContext,
-    total: number,
-    cfg: ContextConfig,
+    budget: ContextBudget,
     beforeTokens: number,
     events: RunEvent[],
-  ): Promise<void> {
-    const chosen = this.chooseCut(ctx, total);
+  ): Promise<boolean> {
+    const chosen = this.chooseCut(ctx, budget);
     // 没有可折的内容：同样进入冷却，免得每 tick 白算一遍
     if (!chosen) {
-      this.failedAtLen = ctx.log.length;
-      return;
+      this.coolDown(ctx, beforeTokens);
+      return false;
     }
     const { cut, scope } = chosen;
-    const resources = this.resources(total);
+    const resources = this.resources(budget);
 
     // 被覆盖的视图部分 = cut 之前的行按模型所见渲染；已加载的资源不进归档（可重新加载）
     const covered = projectContext(
@@ -185,10 +174,11 @@ export class RunContextProjector implements RunProjector {
     );
     const archivePath = await this.archive(ctx, covered);
 
-    const modelId = cfg.modelId ?? ctx.config.runtimeConfig.model?.modelId;
-    const budgetTokens = Math.floor(
-      (this.modelRegistry.resolveContextSize({ model: { modelId } }) ?? total) *
-        COMPACT_BUDGET_RATIO,
+    const cfg = ctx.config.runtimeConfig.context;
+    const modelId = cfg?.modelId ?? ctx.config.runtimeConfig.model?.modelId;
+    const budgetTokens = compactionBudgetTokens(
+      budget,
+      this.modelRegistry.resolveContextSize({ model: { modelId } }),
     );
     let snapshot: string;
     try {
@@ -196,27 +186,27 @@ export class RunContextProjector implements RunProjector {
         messages: covered,
         budgetTokens,
         signal: ctx.signal,
-        prompt: SNAPSHOT_PROMPT,
+        prompt: snapshotPrompt(budget.snapshotTokens),
         modelId,
         llm: this.llm,
       });
     } catch (err) {
       if (ctx.signal.aborted) {
         this.logger.debug(`compact aborted (run ${ctx.runId})`);
-        return;
+        return false;
       }
       this.logger.warn(
         `compact failed (run ${ctx.runId}): ${(err as Error)?.message ?? err}`,
       );
-      this.failedAtLen = ctx.log.length;
-      return;
+      this.coolDown(ctx, beforeTokens);
+      return false;
     }
     if (!snapshot) {
       this.logger.warn(
         `compact returned empty (run ${ctx.runId}), view unchanged`,
       );
-      this.failedAtLen = ctx.log.length;
-      return;
+      this.coolDown(ctx, beforeTokens);
+      return false;
     }
 
     // 痕迹由代码写：被覆盖区间里的加载记录与工具执行，不交给自然语言快照
@@ -226,9 +216,9 @@ export class RunContextProjector implements RunProjector {
       cut,
     );
     const content = buildSummaryContent({
-      asks: verbatimAsks(ctx.log, cut),
+      asks: verbatimAsks(ctx.log, cut, budget),
       resources: await this.resourceTrace(ctx.log, cut, placement),
-      ledger: buildLedger(ctx.log, cut),
+      ledger: buildLedger(ctx.log, cut, budget.ledger),
       snapshot,
       archivePath,
     });
@@ -247,23 +237,29 @@ export class RunContextProjector implements RunProjector {
       ),
     );
     this.pendingCompaction = { beforeTokens, scope };
+    this.failedAt = null;
     this.logger.info(
       `compacted (run ${ctx.runId}, ${scope}): cut at seq ${cut}, view was ≈${beforeTokens} tokens`,
     );
+    return true;
   }
 
-  // 选切点:保留窗口(contextSize×KEEP_RATIO)内尽量多留完整轮次;
+  private coolDown(ctx: AgentRunContext, tokens: number): void {
+    this.failedAt = { len: ctx.log.length, tokens };
+  }
+
+  // 选切点:保留窗口(budget.keepTokens)内尽量多留完整轮次;
   // 在途轮次自己就超窗时切在它内部——从末尾往回留到窗口为止。没有可折内容 → null。
   private chooseCut(
     ctx: AgentRunContext,
-    total: number,
+    budget: ContextBudget,
   ): { cut: number; scope: 'conversation' | 'turn' } | null {
     const log = ctx.log;
     const lastAnchor = log.findLastIndex(e => e.type === 'user_input');
     // 在途轮次起点(没有提问行 → 整个日志视作一轮,如子 agent;在途轮次尚无产出时 head == length)
     const head = lastAnchor + 1;
 
-    const keepTokens = total * KEEP_RATIO;
+    const keepTokens = budget.keepTokens;
     const sizes = log.map(e => {
       const m = renderRow(e, this.resolve);
       return m ? estimateTokens([m]) : 0;
@@ -322,8 +318,8 @@ export class RunContextProjector implements RunProjector {
 
   // ── 已加载资源 ──────────────────────────────────────────────────────────
 
-  private resources(total: number | undefined): ResourceView {
-    return { resolve: this.resolve, budgetTokens: keptBudget(total) };
+  private resources(budget: ContextBudget): ResourceView {
+    return { resolve: this.resolve, budgetTokens: budget.keptTokens };
   }
 
   private resolve = (handle: string): string | undefined => {

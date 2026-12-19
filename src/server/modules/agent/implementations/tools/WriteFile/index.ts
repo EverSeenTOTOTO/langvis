@@ -14,7 +14,7 @@ import { WORKSPACE_PORT } from '@/server/infrastructure/workspace/workspace.port
 import type { WorkspacePort } from '@/server/infrastructure/workspace/workspace.port';
 import type { WriteFileInput, WriteFileOutput } from './config';
 
-// 建文件或整体覆盖。授权门与 file_edit 同一把：edit-path 按路径记 grant，同路径第二次写不再问。
+// 建文件或整体覆盖。授权门与 edit_file 同一把：edit-path 按路径记 grant，同路径第二次写不再问。
 @tool(ToolIds.WRITE_FILE)
 export default class WriteFileTool extends Tool<WriteFileOutput> {
   readonly id!: string;

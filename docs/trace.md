@@ -33,6 +33,9 @@
 2. `auth.ts` 补充 `{ userId }`
 3. `ChatController` 补充 `{ conversationId, traceId }` 后 freeze
 
+第 1 步必须先于任何会话查询：`AuthService` 把会话查询结果记在当前请求的 TraceContext 上（`authMemo`），
+同一份 cookie 一个请求只打一次库。请求上下文中间件为日志取 sessionId 时查的那一次，也因此被后面的 AuthGuard 复用。
+
 ### Freeze 机制
 
 在 `conversationId` 和 `traceId` 设置完成后调用 `freeze()`，后续 `update()` 调用将抛出错误，防止深层调用意外修改上下文。

@@ -137,6 +137,7 @@ function makeExecutor(upstream: 'ok' | 'fail' | 'hang' = 'ok') {
     agentServiceStub,
     moduleRef as never,
     { collectConversationFeed: () => null } as never,
+    { resolveContextSize: () => undefined } as never,
   );
 }
 

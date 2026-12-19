@@ -107,11 +107,12 @@ compact 行在提问原文之外,由代码写出两段(不交给自然语言快�
 - **控制**:`response_user { message, voice? }`(给出 `voice` 即合成语音)、`ask_user`、`load`、`call_subagents`。
 - **核心**:`bash { command, timeout?, background? }`、`tasks { action: list|wait|kill, taskId?, tail? }`(后台任务控制面,
   从 bash 迁出)、`read_file { path, startLine?, endLine? }`(带行号,单次至多 2000 行)、`write_file { path, content }`、
-  `file_edit`、`web_fetch`、`links_extract`。
+  `edit_file`、`web_fetch`、`links_extract`。
 - **documents**:`pdf_extract`、`document_store`、`document_search`、`document_metadata_extract`。
-- **voice**:`text_to_speech`、`speech_to_text`;`response_user` 可用的 voice / emotion 取值以组说明的形式随语音组出现。
+- **voice**:`text_to_speech`、`speech_to_text`。语音组可见时固定段只带一句指引:要语音回复就给 `response_user` 传 `voice: { voice, emotion }`,
+  音色与情绪的取值靠 `load tool=text_to_speech` 展开——25 个音色 id 不常驻前缀。
 - **internal**:`content_chunk`、`embedding_generate`。
-- 授权:`read_file` 限定在工作区内,不需要授权;`write_file` / `file_edit` 走 `edit-path`(按路径记 grant)。
+- 授权:`read_file` 限定在工作区内,不需要授权;`write_file` / `edit_file` 走 `edit-path`(按路径记 grant)。
 
 ## 子 agent 与 HITL
 
@@ -125,7 +126,7 @@ compact 行在提问原文之外,由代码写出两段(不交给自然语言快�
 
 `ToolOutputPipeline`(每个 run 一个实例,`ToolCall` 委托它):
 
-1. **observe**(structure + cap):产出转文本、untrusted 包装;超过 `toolOutputCap` 全文落盘、只留桩。
+1. **observe**(structure + cap):产出转文本、untrusted 包装;超过写入上限(随模型窗口推导,`context.toolOutputCap` 可按字符覆盖)全文落盘、只留桩。
 2. **digest**:结构化摘要;失败统一带 `failed: true`。
 3. **report**:每次调用一个 `tool.call` span(并发批里的调用同样有)与时长指标。
 
@@ -141,3 +142,6 @@ compact 行在提问原文之外,由代码写出两段(不交给自然语言快�
 - 上报路由:`CallSubagents/index.test.ts`、`agent-run-executor.launch.test.ts`、`job-control.test.ts`、
   `HumanInputController.test.ts`;CLI fork 的 `agent-protocol.test.ts`。
 - 全链路(真 PG + Redis + 假上游):`tests/e2e/context.test.ts`。
+
+时序图见 [sequences/tool-execution.md](sequences/tool-execution.md)(解析与守卫、执行、产出限流、回灌、批调度)
+与 [sequences/human-input.md](sequences/human-input.md)(授权门、提交、作答之后、子 agent 越级上报)。

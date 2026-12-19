@@ -2,6 +2,9 @@ import { ModuleRef } from '@nestjs/core';
 import { AgentRun } from '@/server/modules/agent/domain/model/agent-run.entity';
 import { ToolCall } from '@/server/modules/agent/domain/model/tool-call.entity';
 import { ToolOutputPipeline } from '@/server/modules/agent/domain/model/tool-output-pipeline';
+import { contextBudget } from '@/server/shared/context/budget';
+import { MODEL_REGISTRY_PORT } from '@/server/infrastructure/model-registry/model-registry.port';
+import type { ModelRegistryPort } from '@/server/infrastructure/model-registry/model-registry.port';
 import type { Hook } from '@/server/modules/agent/domain/model/hook';
 import type {
   AgentRunContext,
@@ -15,8 +18,9 @@ import type { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import type { ToolSet } from '@/server/modules/agent/domain/model/tool-set.vo';
 import { LLM_PORT, type LlmPort } from '@/server/shared/llm.port';
 import { generateId } from '@/shared/utils';
+import { LEGACY_TOOL_NAMES } from '@/shared/constants';
 import { TraceContext } from '@/server/utils/trace-context';
-import { HookPlan } from '@/server/modules/agent/domain/model/hook';
+import { LoopGuards } from '@/server/modules/agent/domain/model/hook';
 import { HOOK_TYPES } from '@/server/modules/agent/application/hooks/registry';
 import { RunContextProjector } from './run-context-projector';
 import { AgentService } from './agent.service';
@@ -58,6 +62,8 @@ export class AgentRunExecutor {
     @Inject(ModuleRef) private readonly moduleRef: ModuleRef,
     @Inject(BackgroundTaskRegistry)
     private readonly backgroundTasks: BackgroundTaskRegistry,
+    @Inject(MODEL_REGISTRY_PORT)
+    private readonly modelRegistry: ModelRegistryPort,
   ) {}
 
   async createRun(params: LaunchParams): Promise<{
@@ -73,6 +79,11 @@ export class AgentRunExecutor {
     );
 
     const config = this.agentService.buildResolvedRunConfig(runtimeConfig);
+    // 预算每个 run 算一次：压缩、写入限流、summary 各段的上限都从它取。
+    const budget = contextBudget(
+      this.modelRegistry.resolveContextSize(runtimeConfig),
+      runtimeConfig.context,
+    );
 
     const run = new AgentRun(params.runId, config);
 
@@ -102,12 +113,10 @@ export class AgentRunExecutor {
       log: [...params.events],
       trailer: trailer.length > 0 ? trailer : undefined,
       // per-run 瞬态：TRANSIENT providers 经 ModuleRef.resolve 每次 promise 新建
-      hooks: new HookPlan(await this.resolveHooks()),
+      hooks: new LoopGuards(await this.resolveHooks()),
       projector: await this.moduleRef.resolve(RunContextProjector),
-      pipeline: new ToolOutputPipeline(
-        this.cache,
-        runtimeConfig.context?.toolOutputCap,
-      ),
+      pipeline: new ToolOutputPipeline(this.cache, budget),
+      budget,
       toolSet: params.toolSet,
       projected: [],
     };
@@ -250,10 +259,11 @@ export class AgentRunExecutor {
     args: Record<string, unknown>,
     toolSet: ToolSet,
   ): AsyncGenerator<RunEvent, ToolRunResult, void> {
-    if (!toolSet.has(toolName)) throw new ToolNotFoundError(toolName);
+    const name = LEGACY_TOOL_NAMES[toolName] ?? toolName;
+    if (!toolSet.has(name)) throw new ToolNotFoundError(name);
     let tool: Tool;
     try {
-      tool = this.moduleRef.get<Tool>(toolName, { strict: false });
+      tool = this.moduleRef.get<Tool>(name, { strict: false });
     } catch {
       throw new ToolNotFoundError(toolName);
     }

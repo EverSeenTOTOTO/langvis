@@ -1,4 +1,3 @@
-import { Role } from '@/shared/types/entities';
 import { Conversation } from '@/shared/types/entities';
 import { BaseDto, dto } from '../base';
 
@@ -152,31 +151,6 @@ export class DeleteConversationRequestDto
 
 export interface DeleteConversationResponse {
   success: boolean;
-}
-
-export interface AddMessageToConversationRequest {
-  id: string;
-  role: Role;
-  content: string;
-}
-
-@dto<AddMessageToConversationRequest>({
-  type: 'object',
-  properties: {
-    id: { type: 'string' },
-    role: { type: 'string', enum: Object.values(Role) as Role[] },
-    content: { type: 'string', minLength: 1 },
-  },
-  required: ['id', 'role', 'content'],
-  additionalProperties: false,
-})
-export class AddMessageToConversationRequestDto
-  extends BaseDto
-  implements AddMessageToConversationRequest
-{
-  id!: string;
-  role!: Role;
-  content!: string;
 }
 
 export interface GetMessagesByConversationIdRequest {

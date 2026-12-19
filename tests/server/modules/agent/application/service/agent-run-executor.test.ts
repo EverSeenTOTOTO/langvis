@@ -15,6 +15,7 @@ function makeExecutor(feed: string | null = null): AgentRunExecutor {
     } as never,
     { resolve: async () => ({ review: async function* () {} }) } as never,
     { collectConversationFeed: () => feed } as never,
+    { resolveContextSize: () => undefined } as never,
   );
 }
 

@@ -163,10 +163,10 @@ describe('RunContextProjector —— 视图接缝', () => {
 
   it('历史太大(首个 tick 即越线):切在轮次边界、追加 summary 行、提问原文逐字保留、归档落盘', async () => {
     const { p, offload, chatContent } = makeProjector({
-      contextSize: 1000,
+      contextSize: 2200,
       snapshot: 'STATE',
     });
-    const ctx = makeCtx([...history(20), user('q-inflight')], {
+    const ctx = makeCtx([...history(60), user('q-inflight')], {
       threshold: 0.8,
     });
 
@@ -203,9 +203,43 @@ describe('RunContextProjector —— 视图接缝', () => {
       expect(texts[0]).toContain(ask);
     }
     expect(texts).not.toContain('<tool_call>t1</tool_call>');
-    expect(texts).toContain('<tool_call>t20</tool_call>');
+    expect(texts).toContain('<tool_call>t60</tool_call>');
     expect(texts.at(-1)).toBe('q-inflight');
-    expect(view.tokens).toBeLessThan(1000);
+    expect(view.tokens).toBeLessThan(2200);
+  });
+
+  it('阈值量的是视图而不是日志行:旧轮次只剩问答的历史,行数再多也不触发', async () => {
+    // 20 轮的日志行约 950 字符(超 800 阈值);视图里只有最近两轮带工具行
+    const { p } = makeProjector({ contextSize: 1000 });
+    const ctx = makeCtx([...history(20), user('q-inflight')], {
+      threshold: 0.8,
+    });
+
+    const view = await p.project(ctx);
+
+    expect(view.tokens).toBeLessThan(800);
+    expect(view.events).toEqual([]);
+    expect(ctx.log.at(-1)!.type).toBe('user_input');
+  });
+
+  it('上个作业压缩过的会话:新作业首个 tick 按视图量,不重复压缩', async () => {
+    // 未压缩的日志远超阈值;summary 之后的真实视图只有两百出头
+    const log = [...history(20)];
+    log.push(
+      row('compact', {
+        content: 'SUMMARY',
+        cut: log[14 * 4]!.seq,
+        archivePath: undefined,
+      }),
+    );
+    log.push(user('q-inflight'));
+    const { p } = makeProjector({ contextSize: 1000 });
+
+    const view = await p.project(makeCtx(log, { threshold: 0.8 }));
+
+    expect(view.tokens).toBeLessThan(800);
+    expect(view.events).toEqual([]);
+    expect(log.filter(e => e.type === 'compact')).toHaveLength(1);
   });
 
   it('本轮太长(轮内越线):切在在途轮次内部,近尾行保留、提问不重复渲染', async () => {
@@ -228,31 +262,26 @@ describe('RunContextProjector —— 视图接缝', () => {
 
   it('阈值量的是完整视图:首个 tick 连前缀一起算(只看日志行的话还在阈下)', async () => {
     // 阈值 480:日志行共 479(阈下),加上 3 字符的前缀即 482(越线)
-    const ended = row('turn_ended', {
-      status: 'completed',
-      attempt: 1,
-      jobId: 'j1',
-    });
-    const log = [
+    const buildLog = () => [
       user('q1'),
       out('y'.repeat(471)),
-      ended,
+      row('turn_ended', { status: 'completed', attempt: 1, jobId: 'j1' }),
       user('q2'),
       out('a2'),
-      ended,
+      row('turn_ended', { status: 'completed', attempt: 1, jobId: 'j2' }),
       user('q3'),
     ];
-    const { p } = makeProjector({ contextSize: 450 });
-    const view = await p.project(makeCtx(log, { threshold: 0.8 }));
+    const { p } = makeProjector({ contextSize: 600 });
+    const view = await p.project(makeCtx(buildLog(), { threshold: 0.8 }));
     expect(view.events.map(e => e.type)).toEqual([
       'context_compacted',
       'compact',
     ]);
 
-    // 对照:没有前缀时同样的日志行不触发
-    const { p: bare } = makeProjector({ contextSize: 450 });
+    // 对照:没有前缀时同样的日志行不触发(另起一份日志,不带上一段压出来的 summary 行)
+    const { p: bare } = makeProjector({ contextSize: 600 });
     expect(
-      (await bare.project(makeCtx(log, { threshold: 0.8 }, []))).events,
+      (await bare.project(makeCtx(buildLog(), { threshold: 0.8 }, []))).events,
     ).toEqual([]);
   });
 
@@ -273,7 +302,7 @@ describe('RunContextProjector —— 视图接缝', () => {
 
   it('已加载的资源不因压缩丢失:全文进保留区;summary 留下资源清单与执行账本,正文不重复进快照', async () => {
     const { p, chatContent } = makeProjector({
-      contextSize: 1000,
+      contextSize: 2200,
       snapshot: 'STATE',
       skillService: skillServiceOf({ pdf: 'SKILL BODY' }, [
         {
@@ -290,7 +319,7 @@ describe('RunContextProjector —— 视图接缝', () => {
         out('<tool_call>load</tool_call>'),
         loaded('skill:pdf'),
         row('turn_ended', { status: 'completed', attempt: 1, jobId: 'j0' }),
-        ...history(18),
+        ...history(60),
         user('q-inflight'),
       ],
       { threshold: 0.8 },
@@ -308,7 +337,7 @@ describe('RunContextProjector —— 视图接缝', () => {
     const zoneAt = texts.indexOf('Loaded skill:pdf\n\nSKILL BODY');
     expect(zoneAt).toBeGreaterThan(0);
     expect(texts.slice(1, zoneAt).some(t => /^q-t\d+$/.test(t))).toBe(true);
-    expect(texts.slice(zoneAt + 1)).toContain('<tool_call>t18</tool_call>');
+    expect(texts.slice(zoneAt + 1)).toContain('<tool_call>t60</tool_call>');
     // 快照的输入是被覆盖的历史,不含资源正文(它可重新加载,不必再压一遍)
     const snapshotInput = chatContent.mock.calls[0]![1].messages.map(
       m => m.content,
@@ -363,12 +392,12 @@ describe('RunContextProjector —— 视图接缝', () => {
 });
 
 describe('RunContextProjector —— 失败、冷却与溢出', () => {
-  it('快照调用失败:不落行、视图不变;冷却若干行内不重试,过了再试', async () => {
+  it('快照调用失败:不落行、视图不变;视图没变就冷却,再长过窗口的 5% 才重试', async () => {
     const { p, chatContent } = makeProjector({
       contextSize: 600,
       fail: true,
     });
-    const ctx = makeCtx([...history(14), user('q-inflight')], {
+    const ctx = makeCtx([...history(16), user('q-inflight')], {
       threshold: 0.8,
     });
 
@@ -378,7 +407,25 @@ describe('RunContextProjector —— 失败、冷却与溢出', () => {
     expect(view.messages.some(m => m.content === 'q-t1')).toBe(true);
 
     await p.project(ctx);
-    ctx.log.push(...steps(3, 'x')); // +6 行
+    expect(chatContent).toHaveBeenCalledTimes(1); // 视图没变:冷却中
+
+    ctx.log.push(...steps(3, 'x')); // +6 行,约 130 token,超过 600×5%
+    await p.project(ctx);
+    expect(chatContent).toHaveBeenCalledTimes(2); // 重试
+  });
+
+  it('视图增长不足 5% 时,日志长满 8 行才重试', async () => {
+    const { p, chatContent } = makeProjector({
+      contextSize: 4000,
+      fail: true,
+    });
+    const ctx = makeCtx([...history(120), user('q-inflight')], {
+      threshold: 0.8,
+    });
+    await p.project(ctx);
+    expect(chatContent).toHaveBeenCalledTimes(1);
+
+    ctx.log.push(...steps(3, 'x')); // +6 行,约 130 token,不到 4000×5%
     await p.project(ctx);
     expect(chatContent).toHaveBeenCalledTimes(1); // 冷却中(不足 8 行)
 
@@ -389,7 +436,7 @@ describe('RunContextProjector —— 失败、冷却与溢出', () => {
 
   it('快照为空:同样不落行', async () => {
     const { p } = makeProjector({ contextSize: 600, snapshot: '  ' });
-    const ctx = makeCtx([...history(14), user('q-inflight')], {
+    const ctx = makeCtx([...history(16), user('q-inflight')], {
       threshold: 0.8,
     });
     const view = await p.project(ctx);

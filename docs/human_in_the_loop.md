@@ -8,6 +8,7 @@
 1. `ask_user` 在 run 聚合上登记待输入状态(`run.beginAwaitInput`),流出
    `tool_progress { callId, data: { status: 'awaiting_input', message, schema } }`,然后阻塞在 `run.waitForInput`。
 2. 客户端把它渲染成表单;提交时 `POST /api/human-input/:jobId`,body 带 `{ data, action, requestId? }`。
+   服务端先校验归属(`ConversationService.ownsJob`:作业的归属跟着会话走),再进控制面。
 3. `JobControl.submitInput` 路由到持有该作业的实例(本实例直达;否则经控制通道请求/应答,超时 3s),
    再由 `AgentEngine.submitInput` 找到目标 run,同步 resolve 等待者——没有轮询。
 4. 工具拿到 `{ submitted: true, data }` 继续;超时或取消则 `{ submitted: false }`,授权门据此按拒绝处理。
@@ -32,6 +33,7 @@
 
 - 终态前 `awaiting_input` 必须先于阻塞流出;作业流按引擎顺序落盘,续传不丢不重。
 - 重复提交 → `already_submitted`(400);作业不在跑、租约过期或无人应答 → `not_found`(404)。
+- 作业不是本人的,与作业不存在回同一个 404(响应体一致),提交与查询都一样——不泄漏别人的作业是否存在。
 - 取消必须真的走取消:客户端放弃表单时发 `action: 'cancel'`,服务端把它当"用户拒绝",
   而不是一份空答案。
 - 审批的 grant 只落 `edit-path`(路径键可复用),真相源是 `<workDir>/.langvis/grants.json`,跨 run、跨子 agent 继承。
@@ -41,3 +43,5 @@
 `AskUser` 与授权门:`authorization.provider.test.ts`、`Bash/index.test.ts`。上报路由:`CallSubagents/index.test.ts`、
 `agent-run-executor.launch.test.ts`、`job-control.test.ts`、`HumanInputController.test.ts`。
 CLI fork:`packages/core-shell/src/langvis/agent-protocol.test.ts`(提交与取消都带 `requestId`)。
+
+时序图见 [sequences/human-input.md](sequences/human-input.md):授权门、提交、作答之后、子 agent 越级上报各一张。

@@ -1,57 +1,64 @@
+import { Role } from '@/shared/types/entities';
 import type {
   ConversationEvent,
   UserInputPayload,
 } from '@/shared/types/conversation-event';
+import type { ContextBudget } from '@/server/shared/context/budget';
+import { estimateTokens } from '@/server/utils/estimateTokens';
 
-// summary 行的内容拼装（纯函数）：确定性的部分由代码写——用户提问原文 + 归档指引；
-// 状态快照由模型写（compact()）。提问原文每次从完整日志重新抽取，反复压缩也不会走样。
+// summary 行的内容拼装（纯函数）：提问原文与归档指引由代码写（原文每次从完整日志重抽，反复压缩也不走样），快照由模型写。
+// 各项上限随模型窗口推导（contextBudget），这里只按预算截断。
 
-/** 单条提问的保留上限（字符）：超出保首尾。 */
-export const ASK_CAP_CHARS = 2000;
-/** 提问原文整段上限（字符）：超出保首尾、中间省略并注明。 */
-export const ASKS_TOTAL_CAP_CHARS = 16_000;
-const ASK_HEAD_CHARS = 1500;
+type AskBudget = Pick<ContextBudget, 'askTokens' | 'asksTotalTokens'>;
 
-function clip(text: string, cap: number): string {
-  if (text.length <= cap) return text;
-  const tail = cap - ASK_HEAD_CHARS;
-  return `${text.slice(0, ASK_HEAD_CHARS)}\n…(truncated)…\n${text.slice(-tail)}`;
-}
+const tokensOf = (text: string) =>
+  estimateTokens([{ role: Role.USER, content: text }]);
 
-/** seq < beforeSeq 的全部用户提问（逐字、按时间序）。 */
+/** seq < beforeSeq 的全部用户提问（逐字、按时间序）；单条与整段都按预算截首尾。 */
 export function verbatimAsks(
   events: readonly ConversationEvent[],
   beforeSeq: number,
+  budget: AskBudget,
 ): string[] {
   const asks: string[] = [];
   for (const e of events) {
     if (e.seq >= beforeSeq) break;
     if (e.type !== 'user_input') continue;
-    asks.push(clip((e.payload as UserInputPayload).content, ASK_CAP_CHARS));
+    asks.push(clip((e.payload as UserInputPayload).content, budget.askTokens));
   }
-  return fitTotal(asks);
+  return fitTotal(asks, budget.asksTotalTokens);
+}
+
+/** 单条超预算：保前四分之三与尾四分之一，中间省略。 */
+function clip(text: string, capTokens: number): string {
+  const total = tokensOf(text);
+  if (total <= capTokens) return text;
+  const charsPerToken = text.length / total;
+  const head = Math.round(capTokens * 0.75 * charsPerToken);
+  const tail = Math.round(capTokens * 0.25 * charsPerToken);
+  return `${text.slice(0, head)}\n…(truncated)…\n${text.slice(text.length - tail)}`;
 }
 
 /** 整段封顶：放不下就保首尾，中间换成一行省略说明。 */
-function fitTotal(asks: string[]): string[] {
-  const total = asks.reduce((n, a) => n + a.length, 0);
-  if (total <= ASKS_TOTAL_CAP_CHARS) return asks;
+function fitTotal(asks: string[], capTokens: number): string[] {
+  const tokens = asks.map(tokensOf);
+  const total = tokens.reduce((n, t) => n + t, 0);
+  if (total <= capTokens) return asks;
 
-  const half = ASKS_TOTAL_CAP_CHARS / 2;
+  const half = capTokens / 2;
   const head: string[] = [];
   let used = 0;
-  for (const ask of asks) {
-    if (used + ask.length > half) break;
-    head.push(ask);
-    used += ask.length;
+  for (let i = 0; i < asks.length; i++) {
+    if (used + tokens[i]! > half) break;
+    head.push(asks[i]!);
+    used += tokens[i]!;
   }
   const tail: string[] = [];
   used = 0;
   for (let i = asks.length - 1; i >= head.length; i--) {
-    const ask = asks[i]!;
-    if (used + ask.length > half) break;
-    tail.unshift(ask);
-    used += ask.length;
+    if (used + tokens[i]! > half) break;
+    tail.unshift(asks[i]!);
+    used += tokens[i]!;
   }
   const omitted = asks.length - head.length - tail.length;
   return [

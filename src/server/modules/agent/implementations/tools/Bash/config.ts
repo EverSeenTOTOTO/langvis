@@ -28,12 +28,11 @@ export const config = {
   kind: 'write',
   group: 'core',
   description: [
-    'Execute a shell command in the workspace directory. Read-only commands confined to the workspace run without confirmation; anything else (writes, execution, out-of-workspace paths, shell metacharacters) requires user approval.',
-    'Efficiency: prefer quiet flags (`npm install --silent`, `curl -s`) and disable pagers (`git --no-pager`, `PAGER=cat`) — interactive pagers hang the non-interactive shell and noisy output wastes context.',
-    'Non-interactive shell: commands that wait for input (e.g. `vim`, `ssh`, prompts) will hang until timeout. Pass `-y`/`--yes`/`--force` flags where available; avoid interactive TUIs entirely.',
-    'Timeout kills the process — a timedOut result means "too slow", not "failed": for long tasks (servers, watchers, builds) use background:true and drain or stop them with the tasks tool instead.',
-    'Large output is saved to a file and replaced in your context by a preview plus its path: search it with rg -n "<keyword>" -C3 <file> or read a line range with sed -n (never cat the whole file). Prefer narrow commands up front (`sed -n` ranges, `rg -m` caps, quiet flags).',
-    'Prefer dedicated tools over shell when they fit: reading and editing files goes through read_file / file_edit / write_file; prefer `rg` instead of `grep`, `fd` instead of `find`.',
+    'Run a shell command in the workspace. Read-only commands confined to the workspace run without confirmation; anything else (writes, execution, out-of-workspace paths, shell metacharacters) needs user approval.',
+    'The shell is non-interactive: waiting for input (`vim`, `ssh`, prompts) hangs until timeout — pass `-y`/`--yes` where available and avoid TUIs. Use quiet flags and disable pagers (`git --no-pager`, `PAGER=cat`, `curl -s`); noisy output wastes context.',
+    '`timeout` kills the process: a timedOut result means "too slow", not "failed" — run long tasks (servers, watchers, builds) with `background: true` and drain or stop them with the `tasks` tool.',
+    'Oversized output is saved to a file and replaced by a preview plus its path: search it with `rg -n "<keyword>" -C3 <file>` or read a range with `sed -n` — never cat the whole file. Prefer narrow commands up front (`sed -n` ranges, `rg -m` caps).',
+    'Use the dedicated tools for files (`read_file`, `edit_file`, `write_file`) and prefer `rg`/`fd` over `grep`/`find`.',
   ].join('\n'),
   untrustedOutput: true,
   inputSchema: {

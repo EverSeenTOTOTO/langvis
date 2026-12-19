@@ -12,10 +12,10 @@ import {
 } from '@/server/modules/agent/domain/port/authorization.port';
 import type { WorkspacePort } from '@/server/infrastructure/workspace/workspace.port';
 import { WORKSPACE_PORT } from '@/server/infrastructure/workspace/workspace.port';
-import type { FileEditInput, FileEditOutput } from './config';
+import type { EditFileInput, EditFileOutput } from './config';
 
-@tool(ToolIds.FILE_EDIT)
-export default class FileEditTool extends Tool<FileEditOutput> {
+@tool(ToolIds.EDIT_FILE)
+export default class EditFileTool extends Tool<EditFileOutput> {
   readonly id!: string;
   readonly config!: ToolConfig;
   protected readonly logger!: Logger;
@@ -34,11 +34,11 @@ export default class FileEditTool extends Tool<FileEditOutput> {
 
   async *call(
     ctx: ToolCallContext,
-  ): AsyncGenerator<RunEvent, FileEditOutput, void> {
+  ): AsyncGenerator<RunEvent, EditFileOutput, void> {
     ctx.signal.throwIfAborted();
 
     const { path, old_string, new_string } =
-      ctx.input as unknown as FileEditInput;
+      ctx.input as unknown as EditFileInput;
 
     const workDir = ctx.workDir;
 

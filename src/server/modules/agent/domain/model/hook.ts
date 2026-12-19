@@ -44,7 +44,8 @@ export interface Hook {
   review: (ctx: HookContext) => AsyncGenerator<RunEvent, void>;
 }
 
-export class HookPlan {
+/** 一组守卫，按登记顺序逐个 review。 */
+export class LoopGuards {
   constructor(private readonly hooks: readonly Hook[] = []) {}
 
   async *review(ctx: HookContext): AsyncGenerator<RunEvent, void> {

@@ -1,12 +1,5 @@
 import { Inject, type OnApplicationBootstrap } from '@nestjs/common';
 import { Role, type LlmMessage } from '@/shared/types/entities';
-import {
-  TTS_EMOTIONS,
-  TTS_VOICES,
-  groupMode,
-  resolveToolPreset,
-  type ToolPreset,
-} from '@/shared/constants';
 import type { ConversationConfig } from '@/server/modules/conversation/contracts';
 import { Prompt } from '@/server/shared/prompt';
 import type { Tool } from '../../domain/model/tool.base';
@@ -16,6 +9,11 @@ import type {
   AgentPromptPort,
   PrefixOptions,
 } from '../../domain/port/agent-prompt.port';
+import {
+  groupMode,
+  resolveToolPreset,
+  type ToolPreset,
+} from '@/shared/constants';
 import { BASE_PROMPT } from './base-prompt';
 import { ToolService } from './tool.service';
 import { SkillService } from './skill.service';
@@ -179,12 +177,12 @@ export class AgentService implements OnApplicationBootstrap, AgentPromptPort {
   }
 }
 
-// 组的补充说明，随该组的呈现方式出现：语音组列出 response_user 可用的 voice / emotion 取值。
+// 组的补充说明，随该组的呈现方式出现：语音组给一句指引，取值靠 load 展开。
 function groupNotes(preset: ToolPreset): string[] {
   const notes: string[] = [];
   if (groupMode(preset, 'voice') !== 'off') {
     notes.push(
-      `Voice reply: call \`response_user\` with \`voice: { voice, emotion }\`. Voices: ${[...TTS_VOICES].join(', ')}. Emotions: ${[...TTS_EMOTIONS].join(', ')}.`,
+      'Voice reply: `response_user` also accepts `voice: { voice, emotion }` to synthesize the reply — load `tool=text_to_speech` for the available voice and emotion ids.',
     );
   }
   return notes;

@@ -107,17 +107,20 @@ pending ──▶ running ──▶ completed | failed | interrupted | cancelled
 
 ## 故障测试映射
 
-| 场景                        | 测试                                                                       |
-| --------------------------- | -------------------------------------------------------------------------- |
-| 生成中途 `kill -9`          | `tests/multi/job-spine.test.ts`(幸存实例看门狗收敛,半截保留,`/retry` 可用) |
-| 断网后重连,不丢不重         | `tests/e2e/jobs.flow.test.ts`(带 `sinceSeq` 重连,事件并集无重无漏)         |
-| 重连到另一实例              | `tests/multi/job-spine.test.ts`(A 跑作业,B 挂流/取消)                      |
-| 连发多条 / 重复发送         | `tests/e2e/jobs.flow.test.ts`(FIFO 排队;同 `clientRequestId` 只一条)       |
-| 上游挂死(不重发)/ 半截 JSON | `tests/e2e/jobs.upstream-faults.test.ts`(→ interrupted,进程不崩)           |
-| 首片前上游 5xx              | `tests/e2e/jobs.upstream-faults.test.ts`(透明重试,`upstream_retry` 进流)   |
-| 主动取消                    | `tests/e2e/jobs.flow.test.ts`(→ cancelled,重复取消幂等)                    |
-| 越权续传                    | `tests/e2e/jobs.flow.test.ts`(他人会话一律 404)                            |
-| 状态机 / 认领 / 看门狗守卫  | `tests/e2e/jobs.repository.test.ts`(真库)                                  |
-| 流端点连接语义              | `tests/server/modules/job/application/job-streamer.test.ts`                |
+| 场景                        | 测试                                                                                                            |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| 生成中途 `kill -9`          | `tests/multi/job-spine.test.ts`(幸存实例看门狗收敛,半截保留,`/retry` 可用)                                      |
+| 断网后重连,不丢不重         | `tests/e2e/jobs.flow.test.ts`(带 `sinceSeq` 重连,事件并集无重无漏)                                              |
+| 重连到另一实例              | `tests/multi/job-spine.test.ts`(A 跑作业,B 挂流/取消)                                                           |
+| 连发多条 / 重复发送         | `tests/e2e/jobs.flow.test.ts`(FIFO 排队;同 `clientRequestId` 只一条)                                            |
+| 上游挂死(不重发)/ 半截 JSON | `tests/e2e/jobs.upstream-faults.test.ts`(→ interrupted,进程不崩)                                                |
+| 首片前上游 5xx              | `tests/e2e/jobs.upstream-faults.test.ts`(透明重试,`upstream_retry` 进流)                                        |
+| 主动取消                    | `tests/e2e/jobs.flow.test.ts`(→ cancelled,重复取消幂等)                                                         |
+| 越权(续传 / 查询 / 读历史)  | `tests/e2e/jobs.flow.test.ts`(他人会话一律 404)                                                                 |
+| 越权读历史 / 替别人答表单   | `tests/server/controller/{ConversationController,HumanInputController}.test.ts`、`conversation.service.test.ts` |
+| 状态机 / 认领 / 看门狗守卫  | `tests/e2e/jobs.repository.test.ts`(真库)                                                                       |
+| 流端点连接语义              | `tests/server/modules/job/application/job-streamer.test.ts`                                                     |
 
 `make test-e2e` / `make test-multi` 需要 PG + Redis;多实例用例会拉起真实的 server 子进程。
+
+链路的时序图见 [sequences/](sequences/README.md):冷启动、重连、取消的各个时间点。

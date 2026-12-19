@@ -24,20 +24,9 @@ export const config: ToolConfig<
   name: 'ResponseUser Tool',
   kind: 'write',
   group: 'control',
-  description: `Deliver the final answer or result to the user. This is the ONLY way to reply to the user and ends the agent run.
+  description: `Deliver the final answer to the user — the only way to reply, and it ends the run. Not to be confused with \`ask_user\`, which requests input FROM the user.
 
-**When to use:**
-- You have the answer to the user's question (after reasoning and/or tool usage).
-- A task is complete and you are reporting the outcome.
-- No further tool calls are needed.
-
-**Do NOT confuse with \`ask_user\`:**
-- \`response_user\` — you GIVE the answer/result to the user (one-way, terminates the run).
-- \`ask_user\` — you REQUEST input/confirmation FROM the user (two-way, pauses for a reply).
-
-**Voice reply (optional):** attach \`voice: { voice, emotion }\` to also synthesize the reply to speech (rendered as an audio player below the reply). Only when a voice reply is explicitly requested; the available voice and emotion ids are listed in the reference message.
-
-Always prefer \`response_user\` once you can answer; only use \`ask_user\` when you genuinely need information from the user to proceed.
+Optional \`voice: { voice, emotion }\` also synthesizes the reply to speech (an audio player appears below the reply) — only when a voice reply is explicitly requested; the voice note in the reference message says where the ids are.
 `,
   inputSchema: {
     type: 'object',

@@ -40,8 +40,8 @@ describe('buildLedger', () => {
   it('文件:同一路径累计次数;账本里只列路径,不带上次操作的输出', () => {
     const ledger = buildLedger(
       [
-        result('file_edit', { path: 'a.ts', op: 'edit' }),
-        result('file_edit', { path: 'a.ts', op: 'edit' }),
+        result('edit_file', { path: 'a.ts', op: 'edit' }),
+        result('edit_file', { path: 'a.ts', op: 'edit' }),
         result('write_file', { path: 'b.ts', op: 'create' }),
       ],
       99,

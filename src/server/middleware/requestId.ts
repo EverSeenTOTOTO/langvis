@@ -23,14 +23,20 @@ declare global {
   }
 }
 
-/** 请求上下文装配：req.id / req.log / X-Request-Id 头（API 与 SSR 共用）。 */
+/** 请求 id：沿用入站的 x-request-id，没有就生成。 */
+const requestIdOf = (req: Request): string => {
+  const existing = req.id ?? req.headers['x-request-id'];
+  return existing ? (existing as string) : generateId('req');
+};
+
+// 请求上下文装配：req.id / req.log / X-Request-Id 头（API 与 SSR 共用）。
+// 要在 TraceContext 之内调用：这里为日志查的那次会话才能进每请求记忆化，后面的 AuthGuard 不必再查一次库。
 async function applyRequestContext(
   req: Request,
   res: Response,
   authService: AuthPort,
-): Promise<string> {
-  const existingID = req.id ?? req.headers['x-request-id'];
-  const requestId = existingID ? (existingID as string) : generateId('req');
+): Promise<void> {
+  const requestId = requestIdOf(req);
   req.id = requestId;
 
   const loggerMeta: Record<string, string> = { requestId };
@@ -42,17 +48,18 @@ async function applyRequestContext(
   }
   req.log = Logger.child(loggerMeta);
   res.setHeader('X-Request-Id', requestId);
-  return requestId;
 }
 
 /** SSR 侧请求上下文中间件（post-init 路由不经 Nest middleware，单独套用）。 */
 export const ssrRequestContext =
   (authService: AuthPort) =>
   async (req: Request, res: Response, next: NextFunction) => {
-    const requestId = await applyRequestContext(req, res, authService);
     // server span / http 指标 / 日志 trace 关联均由 tracing.ts 的官方插桩接管
     //（HttpInstrumentation 的 span 在此处已 active，TraceContext 顺流而下）。
-    TraceContext.run({ requestId }, next);
+    await TraceContext.run({ requestId: requestIdOf(req) }, async () => {
+      await applyRequestContext(req, res, authService);
+      next();
+    });
   };
 
 /** /api 访问日志：进出各一条（prod header 白名单，不落凭据）。 */
@@ -94,7 +101,9 @@ export class RequestIdMiddleware implements NestMiddleware {
   constructor(@Inject(AUTH_PORT) private readonly authService: AuthPort) {}
 
   async use(req: Request, res: Response, next: NextFunction): Promise<void> {
-    const requestId = await applyRequestContext(req, res, this.authService);
-    TraceContext.run({ requestId }, () => accessLog(req, res, next));
+    await TraceContext.run({ requestId: requestIdOf(req) }, async () => {
+      await applyRequestContext(req, res, this.authService);
+      accessLog(req, res, next);
+    });
   }
 }

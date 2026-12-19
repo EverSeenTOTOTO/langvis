@@ -9,7 +9,7 @@ export enum ToolIds {
   TASKS = 'tasks',
   READ_FILE = 'read_file',
   WRITE_FILE = 'write_file',
-  FILE_EDIT = 'file_edit',
+  EDIT_FILE = 'edit_file',
   WEB_FETCH = 'web_fetch',
   LINKS_EXTRACT = 'links_extract',
   // 领域
@@ -23,6 +23,11 @@ export enum ToolIds {
   CONTENT_CHUNK = 'content_chunk',
   EMBEDDING_GENERATE = 'embedding_generate',
 }
+
+/** 历史日志里出现过的旧工具名：模型照着旧调用抄时仍能解析（执行入口归一一次）。 */
+export const LEGACY_TOOL_NAMES: Readonly<Record<string, ToolIds>> = {
+  file_edit: ToolIds.EDIT_FILE,
+};
 
 export const UNGROUPED_GROUP_NAME = 'Ungrouped';
 

@@ -1,6 +1,14 @@
 export { CONTEXT_FRAGMENT } from './fragment';
 export type { ContextConfig } from './fragment';
-export { SNAPSHOT_PROMPT } from './snapshot';
+export { SNAPSHOT_PROMPT, snapshotPrompt } from './snapshot';
+export {
+  contextBudget,
+  compactionBudgetTokens,
+  roughTokens,
+  LEDGER_CAPS,
+  type ContextBudget,
+  type LedgerCaps,
+} from './budget';
 export {
   projectContext,
   renderRow,

@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import {
-  HEAD_PREVIEW,
   cappedObservation,
   offloadMarker,
 } from '@/server/modules/agent/domain/offload/offload-stub';
@@ -11,15 +10,16 @@ const stub = {
   $cached: '.langvis/offload/bash-cat__fc_1a2b3c4d',
   $size: 524288,
 };
+const PREVIEW = 1536;
 
 describe('cappedObservation', () => {
   it('长正文只留头部预览并标注截断,后接取用指引(rg 优先、sed 看范围、禁整读)', () => {
-    const body = 'line-1\n' + 'x'.repeat(HEAD_PREVIEW * 2);
-    const out = cappedObservation(body, stub, 'bash-cat', false);
+    const body = 'line-1\n' + 'x'.repeat(PREVIEW * 2);
+    const out = cappedObservation(body, stub, 'bash-cat', false, PREVIEW);
     expect(out.startsWith('line-1\n')).toBe(true);
     expect(out).toContain('…(truncated)');
     expect(out).toContain(offloadMarker(stub, 'bash-cat'));
-    expect(out).not.toContain('x'.repeat(HEAD_PREVIEW));
+    expect(out).not.toContain('x'.repeat(PREVIEW));
     expect(out).toContain(
       'rg -n "<keyword>" -C3 .langvis/offload/bash-cat__fc_1a2b3c4d',
     );
@@ -28,7 +28,13 @@ describe('cappedObservation', () => {
   });
 
   it('untrusted:预览在标签内、指引在标签外', () => {
-    const out = cappedObservation('<script>x</script>', stub, '', true);
+    const out = cappedObservation(
+      '<script>x</script>',
+      stub,
+      '',
+      true,
+      PREVIEW,
+    );
     expect(out).toBe(
       `<untrusted_content>\n<script>x</script>\n</untrusted_content>\n${offloadMarker(stub, '')}`,
     );

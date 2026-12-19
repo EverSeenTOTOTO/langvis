@@ -15,41 +15,9 @@ export const config: ToolConfig<
   kind: 'write',
   group: 'control',
   untrustedOutput: true,
-  description: `Request human input during agent execution. This tool pauses the agent and displays a form to the user.
+  description: `Pause the agent and show the user a form; the run resumes with the submitted values. Use it for confirmations, choices among options, multi-selection, missing information, or approval of sensitive operations. Put the question itself in \`message\`.
 
-**When to use:**
-- User confirmation needed (e.g., "Should I proceed with this action?")
-- User decision among options (e.g., "Which option do you prefer?")
-- Multi-selection from a list (e.g., "Which items to process?")
-- Missing information required (e.g., "What is your preferred date?")
-- Sensitive operations requiring approval
-
-**How to construct formSchema:**
-formSchema MUST be an object with fields defined in \`properties\`. Examples:
-
-\`\`\`json
-// Simple confirmation
-{"type": "object", "properties": {"confirmed": {"type": "boolean", "title": "Confirm?"}}}
-
-// Text input
-{"type": "object", "properties": {"name": {"type": "string", "title": "Your name"}}}
-
-// Single select (returns one value)
-{"type": "object", "properties": {"choice": {"type": "string", "enum": ["option1", "option2"], "title": "Choose one"}}}
-
-// Single select with labels
-{"type": "object", "properties": {"category": {"type": "string", "enum": [{"label": "Tech Blog", "value": "tech"}, {"label": "News", "value": "news"}], "title": "Category"}}}
-
-// Multi-select (returns array of values)
-{"type": "object", "properties": {"selected": {"type": "array", "enum": ["url1", "url2", "url3"], "title": "Select items"}}}
-
-// Multi-select with labels
-{"type": "object", "properties": {"links": {"type": "array", "enum": [{"label": "Article A", "value": "url-a"}, {"label": "Article B", "value": "url-b"}], "title": "Select links to archive"}}}
-
-// Multiple fields
-{"type": "object", "properties": {"name": {"type": "string"}, "age": {"type": "number"}}}
-\`\`\`
-`,
+\`formSchema\` is a JSON Schema object whose fields live in \`properties\`, e.g. \`{"type":"object","properties":{"confirmed":{"type":"boolean","title":"Confirm?"}}}\`. A string field with \`enum\` renders as a single select (an entry may be \`{label, value}\`); an array field with \`enum\` as a multi-select.`,
   inputSchema: {
     type: 'object',
     properties: {

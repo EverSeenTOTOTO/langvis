@@ -11,12 +11,16 @@ import {
   StopLoop,
   type HookContext,
 } from '@/server/modules/agent/domain/model/hook';
-import { HookPlan, type Hook } from '@/server/modules/agent/domain/model/hook';
+import {
+  LoopGuards,
+  type Hook,
+} from '@/server/modules/agent/domain/model/hook';
 import { CumulativeBudgetHook } from '@/server/modules/agent/application/hooks/cumulative-budget-hook';
 import { StuckHook } from '@/server/modules/agent/application/hooks/stuck-hook';
 import { MaxIterationsHook } from '@/server/modules/agent/application/hooks/max-iterations-hook';
 import { RunContextProjector } from '@/server/modules/agent/application/service/run-context-projector';
 import { ToolOutputPipeline } from '@/server/modules/agent/domain/model/tool-output-pipeline';
+import { contextBudget } from '@/server/shared/context/budget';
 import { ToolSet } from '@/server/modules/agent/domain/model/tool-set.vo';
 import { ToolNotFoundError } from '@/server/modules/agent/domain/errors';
 import { ModelRegistryService } from '@/server/infrastructure/model-registry/model-registry.service';
@@ -285,7 +289,7 @@ interface BuildCtxOptions {
   handler: ToolHandler;
   seed?: LlmMessage[];
   controller?: AbortController;
-  hooks?: HookPlan;
+  hooks?: LoopGuards;
   projector?: RunContextProjector;
   toolSet?: ToolSet;
 }
@@ -350,9 +354,12 @@ function buildCtx(opts: BuildCtxOptions): BuiltCtx {
     prefix: seed,
     log: [],
     projected: [],
-    hooks: opts.hooks ?? new HookPlan(buildHooks()),
+    hooks: opts.hooks ?? new LoopGuards(buildHooks()),
     projector: opts.projector ?? buildProjector(),
-    pipeline: new ToolOutputPipeline(makeMockCache(), undefined),
+    pipeline: new ToolOutputPipeline(
+      makeMockCache(),
+      contextBudget(32_000, null),
+    ),
     toolSet: opts.toolSet,
   };
   return { ctx, run, calls, runTool: fakeExecuteTool(opts.handler) };
@@ -1079,7 +1086,7 @@ describe('runReactLoop', () => {
       const { ctx, runTool } = buildCtx({
         responses: [call('t1'), 'not xml at all', responseUser('done')],
         handler: okHandler,
-        hooks: new HookPlan([spyHook]),
+        hooks: new LoopGuards([spyHook]),
       });
 
       await collect(runReactLoop(ctx, runTool));
@@ -1092,7 +1099,7 @@ describe('runReactLoop', () => {
       const { ctx, calls, runTool } = buildCtx({
         responses: [call('t1'), call('t2'), responseUser('never')],
         handler: okHandler,
-        hooks: new HookPlan([
+        hooks: new LoopGuards([
           {
             id: 'effect-hook',
             review: async function* () {

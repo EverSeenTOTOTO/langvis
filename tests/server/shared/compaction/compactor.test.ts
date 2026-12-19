@@ -1,11 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import { compact } from '@/server/shared/compaction/compactor';
 import {
-  ASK_CAP_CHARS,
-  ASKS_TOTAL_CAP_CHARS,
   buildSummaryContent,
   verbatimAsks,
 } from '@/server/shared/compaction/summary';
+import { estimateTokens } from '@/server/utils/estimateTokens';
+import { Role } from '@/shared/types/entities';
 import type { ConversationEvent } from '@/shared/types/conversation-event';
 import type { LlmMessage } from '@/shared/types/entities';
 import { Prompt } from '@/server/shared/prompt';
@@ -113,19 +113,25 @@ describe('summary 行内容', () => {
     payload: { content: 'x' },
   });
 
-  it('提问逐字、按时间序,只取 seq < beforeSeq 的;单条超限保首尾', () => {
+  const tokensOf = (text: string) =>
+    estimateTokens([{ role: Role.USER, content: text }]);
+
+  it('提问逐字、按时间序,只取 seq < beforeSeq 的;单条超预算保首尾', () => {
     const events = [
       ask('first'),
       other(),
-      ask('y'.repeat(ASK_CAP_CHARS + 500)),
+      ask('y'.repeat(2500)),
       ask('last'),
       ask('after'), // seq 5:不在折叠范围内
     ];
-    const asks = verbatimAsks(events, 5);
+    const asks = verbatimAsks(events, 5, {
+      askTokens: 100,
+      asksTotalTokens: 10_000,
+    });
     expect(asks).toHaveLength(3);
     expect(asks[0]).toBe('first');
     expect(asks[1]).toContain('…(truncated)…');
-    expect(asks[1]!.length).toBeLessThanOrEqual(ASK_CAP_CHARS + 20);
+    expect(tokensOf(asks[1]!)).toBeLessThanOrEqual(130);
     expect(asks[2]).toBe('last');
   });
 
@@ -133,9 +139,12 @@ describe('summary 行内容', () => {
     const events = Array.from({ length: 20 }, (_, i) =>
       ask(`${i}`.padStart(4, 'q').repeat(900)),
     );
-    const asks = verbatimAsks(events, Infinity);
-    const total = asks.reduce((n, a) => n + a.length, 0);
-    expect(total).toBeLessThanOrEqual(ASKS_TOTAL_CAP_CHARS + 200);
+    const asks = verbatimAsks(events, Infinity, {
+      askTokens: 2000,
+      asksTotalTokens: 6000,
+    });
+    const total = asks.reduce((n, a) => n + tokensOf(a), 0);
+    expect(total).toBeLessThanOrEqual(6600);
     expect(asks[0]!.startsWith('qqq0qqq0')).toBe(true);
     expect(asks.at(-1)).toContain('qq19');
     expect(asks.some(a => a.includes('omitted here'))).toBe(true);

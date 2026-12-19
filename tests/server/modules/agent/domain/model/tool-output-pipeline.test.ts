@@ -9,6 +9,7 @@ import {
 import type { RunEvent } from '@/shared/types/events';
 import type { CachePort } from '@/server/modules/agent/domain/port/cache.port';
 import type { Tool } from '@/server/modules/agent/domain/model/tool.base';
+import { contextBudget } from '@/server/shared/context/budget';
 
 // 工具产出管线:observe(structure + cap)决定模型看到什么,digest 产出账本原料,report 给每次调用一个 span。
 
@@ -28,6 +29,9 @@ afterAll(async () => {
   await provider.forceFlush();
   await provider.shutdown();
 });
+
+/** 不限流：context 配成 null。 */
+const uncapped = () => contextBudget(32_000, null);
 
 const cache = () =>
   ({
@@ -55,7 +59,7 @@ async function drain<T>(gen: AsyncGenerator<RunEvent, T, void>) {
 
 describe('ToolOutputPipeline.observe', () => {
   it('字符串原样、对象转 JSON;untrusted 工具包一层标签', async () => {
-    const pipeline = new ToolOutputPipeline(cache(), undefined);
+    const pipeline = new ToolOutputPipeline(cache(), uncapped());
     expect(
       await pipeline.observe({
         tool: 'bash',
@@ -87,7 +91,10 @@ describe('ToolOutputPipeline.observe', () => {
 
   it('超过上限 → 全文落盘,模型只看到预览与指引;等于上限或没设上限则不桩', async () => {
     const store = cache();
-    const pipeline = new ToolOutputPipeline(store, 10);
+    const pipeline = new ToolOutputPipeline(store, {
+      ...uncapped(),
+      toolOutputCapChars: 10,
+    });
     const body = 'y'.repeat(5000);
     const observation = await pipeline.observe({
       tool: 'bash',
@@ -102,7 +109,10 @@ describe('ToolOutputPipeline.observe', () => {
     );
     expect(observation.length).toBeLessThan(2500);
 
-    const untouched = new ToolOutputPipeline(store, 10);
+    const untouched = new ToolOutputPipeline(store, {
+      ...uncapped(),
+      toolOutputCapChars: 10,
+    });
     expect(
       await untouched.observe({
         tool: 'bash',
@@ -113,7 +123,7 @@ describe('ToolOutputPipeline.observe', () => {
       }),
     ).toBe('x'.repeat(10));
     expect(
-      await new ToolOutputPipeline(store, undefined).observe({
+      await new ToolOutputPipeline(store, uncapped()).observe({
         tool: 'bash',
         input: {},
         output: body,
@@ -125,12 +135,52 @@ describe('ToolOutputPipeline.observe', () => {
   });
 });
 
+describe('ToolOutputPipeline.observe —— 没配字符上限时按粗估 token 判定', () => {
+  it('同样 2000 字符:中文约 2200 token 超过 8k 窗口的 600 上限被落盘,英文约 500 token 原样放过', async () => {
+    const store = cache();
+    const pipeline = new ToolOutputPipeline(store, contextBudget(8192));
+    const observe = (output: string) =>
+      pipeline.observe({
+        tool: 'bash',
+        input: {},
+        output,
+        untrusted: false,
+        workDir: '/tmp/w',
+      });
+
+    expect(await observe('a'.repeat(2000))).toBe('a'.repeat(2000));
+
+    const stub = await observe('中'.repeat(2000));
+    expect(store.offload).toHaveBeenCalledTimes(1);
+    expect(stub).toContain('[offloaded to file');
+    // 预览长度来自预算:8k 窗口下是 450 字符,加落盘指引
+    expect(stub.length).toBeLessThan(450 + 400);
+    expect(stub).not.toContain('中'.repeat(451));
+  });
+
+  it('1M 窗口:同样的中文产出远低于上限,不落盘', async () => {
+    const store = cache();
+    const pipeline = new ToolOutputPipeline(store, contextBudget(1_000_000));
+    const body = '中'.repeat(2000);
+    expect(
+      await pipeline.observe({
+        tool: 'bash',
+        input: {},
+        output: body,
+        untrusted: false,
+        workDir: '/tmp/w',
+      }),
+    ).toBe(body);
+    expect(store.offload).not.toHaveBeenCalled();
+  });
+});
+
 describe('ToolOutputPipeline.digest', () => {
   const tool = (digest?: Tool['digest']) =>
     ({ id: 'bash', config: {}, digest }) as unknown as Tool;
 
   it('成功取工具自述;失败带 failed: true;工具没实现则没有摘要', () => {
-    const pipeline = new ToolOutputPipeline(cache(), undefined);
+    const pipeline = new ToolOutputPipeline(cache(), uncapped());
     const digestOf = vi.fn((_input, output?: unknown) => ({
       exitCode: (output as { exitCode: number } | undefined)?.exitCode,
     }));
@@ -159,7 +209,7 @@ describe('ToolOutputPipeline.digest', () => {
 describe('ToolOutputPipeline.report', () => {
   it('每次调用一个 tool.call span(带工具名与终态);工具自己的事件原样透出', async () => {
     exporter.reset();
-    const pipeline = new ToolOutputPipeline(cache(), undefined);
+    const pipeline = new ToolOutputPipeline(cache(), uncapped());
     const progress: RunEvent = {
       type: 'tool_progress',
       callId: 'tc_1',
@@ -183,7 +233,7 @@ describe('ToolOutputPipeline.report', () => {
 
   it('工具抛错:异常上抛、span 记为出错,状态保持 failed', async () => {
     exporter.reset();
-    const pipeline = new ToolOutputPipeline(cache(), undefined);
+    const pipeline = new ToolOutputPipeline(cache(), uncapped());
     const failing = (async function* (): AsyncGenerator<RunEvent, never, void> {
       throw new Error('tool exploded');
     })();

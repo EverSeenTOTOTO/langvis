@@ -5,19 +5,23 @@ import {
   type ConversationConfig,
 } from '@/server/modules/conversation/contracts';
 
-// 写入时限流的配置默认值:新会话与只带旧键的存量配置都要拿到上限;显式 null = 关闭。
+// 上下文管理的配置默认值:对象层 default 让压缩与写入限流默认开;属性不给默认值——留空就按模型窗口推导。
+// 显式 null = 全部关闭。
 
-describe('context.toolOutputCap 的默认值', () => {
-  it('配置里没提 context → 默认 8000', () => {
+describe('context 配置:留空即按模型窗口推导', () => {
+  it('配置里没提 context → 空对象(压缩与限流都开),阈值与上限都不写死', () => {
     const config = parse(configSchema, {}) as ConversationConfig;
-    expect(config.context?.toolOutputCap).toBe(8000);
+    expect(config.context).toEqual({});
   });
 
-  it('存量配置只带旧键 → 补默认值;显式 null 保持 null(关闭)', () => {
-    const legacy = parse(configSchema, {
-      context: { runFold: { threshold: 0.95 } },
+  it('显式给了的值原样保留:阈值比例、字符上限;显式 null 保持 null(关闭)', () => {
+    const explicit = parse(configSchema, {
+      context: { threshold: 0.9, toolOutputCap: 20000 },
     }) as ConversationConfig;
-    expect(legacy.context?.toolOutputCap).toBe(8000);
+    expect(explicit.context).toEqual({
+      threshold: 0.9,
+      toolOutputCap: 20000,
+    });
 
     const off = parse(configSchema, { context: null }) as ConversationConfig;
     expect(off.context).toBeNull();

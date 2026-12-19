@@ -464,7 +464,7 @@ describe('作业脊柱 —— 全链路', () => {
     expect(await messages(cookie, conversationId)).toEqual([]);
   }, 60_000);
 
-  it('越权:他人会话的续传/查询/发消息一律 404', async () => {
+  it('越权:他人会话的续传/查询/历史/发消息一律 404', async () => {
     const owner = await fixture();
     const intruder = await signUpAndConversation();
 
@@ -472,6 +472,10 @@ describe('作业脊柱 —— 全链路', () => {
       .get(`/api/chat/session/${owner.conversationId}`)
       .set('cookie', intruder.cookie);
     expect(res.status).toBe(404);
+    const history = await request(app)
+      .get(`/api/conversation/${owner.conversationId}/messages`)
+      .set('cookie', intruder.cookie);
+    expect(history.status).toBe(404);
     const startRes = await request(app)
       .post(`/api/chat/start/${owner.conversationId}`)
       .set('content-type', 'application/json')

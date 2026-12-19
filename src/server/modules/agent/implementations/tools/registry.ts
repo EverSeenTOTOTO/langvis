@@ -16,8 +16,8 @@ import Documentstore from './DocumentStore';
 import { config as DocumentstoreConfig } from './DocumentStore/config';
 import Embeddinggenerate from './EmbeddingGenerate';
 import { config as EmbeddinggenerateConfig } from './EmbeddingGenerate/config';
-import Fileedit from './FileEdit';
-import { config as FileeditConfig } from './FileEdit/config';
+import Editfile from './EditFile';
+import { config as EditfileConfig } from './EditFile/config';
 import Readfile from './ReadFile';
 import { config as ReadfileConfig } from './ReadFile/config';
 import Linksextract from './LinksExtract';
@@ -49,7 +49,7 @@ export const TOOL_REGISTRY = [
   { clazz: Tasks, config: TasksConfig },
   { clazz: Readfile, config: ReadfileConfig },
   { clazz: Writefile, config: WritefileConfig },
-  { clazz: Fileedit, config: FileeditConfig },
+  { clazz: Editfile, config: EditfileConfig },
   { clazz: Webfetch, config: WebfetchConfig },
   { clazz: Linksextract, config: LinksextractConfig },
   { clazz: Pdfextract, config: PdfextractConfig },

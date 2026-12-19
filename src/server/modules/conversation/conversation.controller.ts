@@ -3,7 +3,6 @@ import {
   CreateConversationRequestDto,
   GetConversationsByWorkspaceRequestDto,
   UpdateConversationRequestDto,
-  AddMessageToConversationRequestDto,
 } from '@/shared/dto/controller';
 import {
   Body,
@@ -19,7 +18,6 @@ import {
   Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { Role } from '@/shared/types/entities';
 import {
   CONVERSATION_REPOSITORY,
   CONVERSATION_EVENT_REPOSITORY,
@@ -129,23 +127,6 @@ export class ConversationController {
     return { success: true };
   }
 
-  @Post(':id/messages')
-  async addMessageToConversation(
-    @Param('id') id: string,
-    @Body(new DtoValidationPipe(AddMessageToConversationRequestDto))
-    dto: { role: Role; content: string },
-  ) {
-    if (dto.role === Role.SYSTEM)
-      throw new HttpException({ error: 'system role not allowed' }, 400);
-    const rows = await this.eventRepo.append(id, [
-      {
-        type: dto.role === Role.USER ? 'user_input' : 'assistant_output',
-        payload: { content: dto.content },
-      },
-    ]);
-    return rows;
-  }
-
   // rewind：截断该 user 消息起的会话（纯对话回退，不动文件——文件交给 git）。
   // 与 turn 建立在同一把会话锁上串行化;有作业在跑 → 409（ExceptionBase 状态码经全局 filter 映射）。
   @Post(':id/rewind/:messageId')
@@ -164,8 +145,11 @@ export class ConversationController {
   }
 
   @Get(':id/messages')
-  async getMessagesByConversationId(@Param('id') id: string) {
-    return this.conversationService.getMessages(id);
+  async getMessagesByConversationId(
+    @Param('id') id: string,
+    @Req() req: Request,
+  ) {
+    return this.conversationService.getMessages(id, requireUserId(req));
   }
 
   /** rewind 点列表：全部 user 消息（turn 锚点），新到旧。 */

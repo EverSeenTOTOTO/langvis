@@ -40,21 +40,18 @@ export const config: ToolConfig<WebFetchInput, WebFetchOutput> = {
     properties: {
       url: {
         type: 'string',
-        description:
-          'The URL of the web page to fetch. Must be a valid HTTP/HTTPS URL.',
+        description: 'HTTP/HTTPS URL of the page.',
       },
       timeout: {
         type: 'number',
         default: 30000,
-        description:
-          'Request timeout in milliseconds. Default is 30000 (30 seconds).',
+        description: 'Request timeout in ms. Default 30000.',
         nullable: true,
       },
       retry: {
         type: 'number',
         default: 0,
-        description:
-          'Number of retry attempts on failure. Default is 0 (no retry).',
+        description: 'Retry attempts on failure. Default 0.',
         nullable: true,
       },
       render: {
@@ -62,7 +59,7 @@ export const config: ToolConfig<WebFetchInput, WebFetchOutput> = {
         enum: ['auto', 'static', 'browser'],
         default: 'auto',
         description:
-          'Page rendering strategy. "auto" (default): fetch first, fallback to headless browser if content is sparse. "static": fetch only, fast but may miss JS-rendered content. "browser": use headless browser directly, reliable but slower.',
+          '"auto" (default): fetch first, headless browser if the content is sparse. "static": fetch only — fast, may miss JS-rendered content. "browser": headless browser — reliable, slower.',
         nullable: true,
       },
       response_format: {
@@ -70,7 +67,7 @@ export const config: ToolConfig<WebFetchInput, WebFetchOutput> = {
         enum: ['concise', 'detailed'],
         default: 'concise',
         description:
-          'Output format. "concise" returns only title+content. "detailed" includes all metadata.',
+          '"concise" (default): title + content. "detailed": all metadata.',
         nullable: true,
       },
     },

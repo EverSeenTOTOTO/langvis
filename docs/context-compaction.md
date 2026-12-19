@@ -23,10 +23,11 @@
 | summary 行 / 压缩 | 往日志**追加**一条 `compact` 行;它的 `cut` 表示"我之前的行都被我覆盖"       | `compact { content, cut?, archivePath? }`                                      |
 | cut               | 最新 summary 行声明的渲染起点:只渲染 `seq ≥ cut` 的行                       | `CompactPayload.cut`                                                           |
 | 快照              | 压缩时让模型写的结构化摘要(七字段)                                          | `SNAPSHOT_PROMPT` 的输出,是 summary 内容的一部分                               |
-| 保留窗口          | 压缩时尽量逐字留下的近期范围                                                | `contextSize × KEEP_RATIO`                                                     |
+| 保留窗口          | 压缩时尽量逐字留下的近期范围                                                | `budget.keepTokens`(窗口的 25%)                                                |
+| 预算              | 各项上限的总入口,全部从模型窗口推导,用户不配                                | `contextBudget`(`shared/context/budget.ts`),每个 run 算一次挂在 `ctx.budget`   |
 | 归档              | 被覆盖区域的原文写成的文件,供模型 `rg` 回查                                 | `<workDir>/.langvis/offload/compact__fc_<id>`                                  |
-| 阈值              | 视图 tokens 超过 `contextSize × threshold` 就压缩                           | `context.threshold`,默认 0.8                                                   |
-| 桩                | 工具结果超限时上下文里留下的那一小段(预览 + 路径 + 指引)                    | `ToolCall.observationFor`                                                      |
+| 阈值              | 视图 tokens 超过它就压缩:窗口的八成,且给一步产出留 2k 余量                  | `budget.thresholdTokens`;`context.threshold` 给了比例就直接乘                  |
+| 桩                | 工具结果超限时上下文里留下的那一小段(预览 + 路径 + 指引)                    | `cappedObservation`,预览长度 `budget.stubPreviewChars`                         |
 | 保留区            | 视图里固定展示已加载资源全文的一段:按句柄、有预算、不因轮次变老或压缩而丢失 | `projectContext` 的保留区段                                                    |
 | 加载记录          | 模型调 `load` 取回一份资源后落在日志里的那行,只记句柄                       | `resource { handle }`                                                          |
 | 接缝              | 主循环留给外部机制的调用点;只有视图与守卫两个                               | `ctx.projector.project`、`ctx.hooks.review`                                    |
@@ -61,22 +62,23 @@
 
 **每次调模型之前**检查:`tokens(视图,含前缀) > contextSize × threshold` → 压缩一次:
 
-1. **选切点**:保留窗口 = `contextSize × 25%`。从最新往回按**完整轮次**累加,装得下的都留,
+1. **选切点**:保留窗口 = 窗口的 25%。从最新往回按**完整轮次**累加,装得下的都留,
    `cut` = 最老一个被保留轮次的提问行。在途轮次自己就超过窗口 → 切在它内部,从末尾往回留到窗口为止。
 2. **归档**:被覆盖的视图部分原文写成文件(与写入时限流同一落盘通道;长行折行,便于 `rg -C`)。
-3. **快照**:一次 LLM 调用(`SNAPSHOT_PROMPT`,七字段 XML)。只有输入超过压缩模型窗口的 75% 才对半递归——
+3. **快照**:一次 LLM 调用(`snapshotPrompt`,七字段 XML,长度上限随窗口)。只有输入超过压缩模型窗口的 75% 才对半递归——
    前半的快照作为 `[previous snapshot]` 带进后半。
-4. **追加 summary 行**:内容 = 被覆盖的**全部提问原文** + 快照 + 归档指引。它是落库工件,随流不下发,
+4. **追加 summary 行**:内容 = 被覆盖的**全部提问原文**(逐字,单条与整段都按预算截首尾) + 快照 + 归档指引。它是落库工件,随流不下发,
    遥测 `context_compacted { scope, beforeTokens, afterTokens }` 在流上可见。
 5. **重新投影**:仍超窗(`tokens > contextSize`)→ overflow,向用户解释并停止。
 
-LLM 报错或空结果:不落行、视图不变,日志再长 8 行后才重试。取消导致的终止是正常路径,不算失败。
+LLM 报错或空结果:不落行、视图不变;冷却到日志再长 8 行、或视图再长窗口的 5%(先到为准)才重试。取消导致的终止是正常路径,不算失败。
 `context: null` = 压缩与写入限流全部关闭。
 
 ## 规则 3:写入时限流
 
-工具结果(序列化后)超过 `context.toolOutputCap`(默认 8000 字符)→ **全文落盘**,回灌给模型的只剩桩:
-头部预览 1536 字符 + 路径 + 取用指引(`rg -n "<keyword>" -C3 <file>` / `sed -n`,不要整读)。
+工具结果(序列化后)超过写入上限 → **全文落盘**,回灌给模型的只剩桩:头部预览 + 路径 + 取用指引(`rg -n "<keyword>" -C3 <file>` / `sed -n`,不要整读)。
+上限随模型窗口推导:窗口的约 4%,夹在 600–12k token,按粗估 token 判(中日韩约一字一 token,其余约四字一 token——同一个
+字符数在不同语言下差好几倍,不能按字符一刀切);`context.toolOutputCap` 给了字符上限时改按字符判。预览长度是上限对应的约四分之三字符,夹在 200–6000。
 `untrusted` 工具的标签保持平衡(预览在内、指引在外)。
 流上的 `tool_result` 事件仍带全文(前端展示的真相);日志里的 `tool_result` 行是桩,并带 `tool` 名与结构化摘要。
 
@@ -117,41 +119,67 @@ for (;;) {
 5. **压缩留痕**:compact 行里由代码写出已加载资源清单与执行账本(结构化,不交给自然语言快照);
    保留区里的资源不进归档、不重复进快照输入。
 
+## 预算
+
+各项上限全部从模型窗口推导,用户不配置。入口是 `contextBudget(contextSize, cfg)`(`shared/context/budget.ts`),每个 run 算一次。比例是定值,绝对值随窗口伸缩并夹在合理区间——
+同一个「8000 字符」在 1M 窗口里微不足道,在 8k 窗口里就是整个窗口,所以这里没有写死的绝对值。
+
+| 量                   | 公式(token)                                     | 8k         | 32k         | 1M           |
+| -------------------- | ----------------------------------------------- | ---------- | ----------- | ------------ |
+| 阈值                 | min(窗口×0.8, 窗口−2000),不低于一半             | 6192       | 26214       | 800k         |
+| 保留窗口             | 窗口×0.25                                       | 2048       | 8192        | 250k         |
+| 保留区               | 窗口×0.1,夹 300–12k                             | 819        | 3277        | 12k          |
+| 工具产出上限         | 窗口×0.04,夹 600–12k                            | 600        | 1311        | 12k          |
+| 桩预览(字符)         | 上限×0.75,夹 200–6000                           | 450        | 983         | 6000         |
+| 提问原文 单条 / 整段 | 窗口×0.01 夹 200–2k / 窗口×0.05 夹 500–8k       | 200 / 500  | 328 / 1638  | 2k / 8k      |
+| 快照长度             | 窗口×0.04,夹 300–2k,写进 prompt                 | 328        | 1311        | 2k           |
+| 执行账本             | 40 路径 / 15 失败命令 / 12 工具;窗口 < 64k 减半 | 20 / 7 / 6 | 20 / 7 / 6  | 40 / 15 / 12 |
+| 冷却                 | 8 行,或窗口×0.05 的视图增长                     | 8 行 / 410 | 8 行 / 1638 | 8 行 / 50k   |
+| 压缩调用预算         | 压缩模型窗口×0.75(未知按会话模型)               | 6144       | 24576       | 750k         |
+
+窗口未知时压缩关闭,其余按名义窗口 32k 推导。token 用 `estimateTokens`(cl100k)估,对非 OpenAI 模型是代理;
+工具产出那一条例外,用 `roughTokens` 粗估——产出可能上百 KB,不值得每个都跑分词器。
+
 ## 配置
 
-`ContextConfig`(`shared/context/fragment.ts`):
+`ContextConfig`(`shared/context/fragment.ts`)只有可选项,全部留空即按窗口推导:
 
-| 键              | 默认     | 含义                                              |
-| --------------- | -------- | ------------------------------------------------- |
-| `threshold`     | 0.8      | 视图 tokens 超过 `contextSize × threshold` 即压缩 |
-| `toolOutputCap` | 8000     | 单条工具结果进入上下文的上限(字符)                |
-| `modelId`       | 会话模型 | 压缩模型                                          |
-| `context: null` | —        | 压缩与写入限流全部关闭                            |
+| 键              | 含义                                         |
+| --------------- | -------------------------------------------- |
+| `threshold`     | 压缩触发比例;给了就直接乘窗口,不再留 2k 余量 |
+| `toolOutputCap` | 单条工具结果的上限(字符);给了就按字符判      |
+| `modelId`       | 压缩模型,缺省用会话模型                      |
+| `context: null` | 压缩与写入限流全部关闭                       |
 
 ## 代码地图
 
-| 文件                                                                                      | 职责                                   |
-| ----------------------------------------------------------------------------------------- | -------------------------------------- |
-| `server/shared/context/view.ts`                                                           | 视图函数、`coveredBefore`              |
-| `server/infrastructure/workspace/root-listing.ts`、`workspace.service.ts`                 | 会话环境:日期/平台/git 概要/根目录一览 |
-| `server/shared/context/usage.ts`                                                          | 状态条用量                             |
-| `server/shared/context/snapshot.ts`                                                       | 快照 prompt                            |
-| `server/shared/compaction/compactor.ts`                                                   | 压缩原语(预算内单次,超预算对半递归)    |
-| `server/shared/compaction/summary.ts`                                                     | summary 内容拼装(提问原文逐字 + 封顶)  |
-| `server/modules/agent/application/service/run-context-projector.ts`                       | 视图接缝:投影 + 压缩时机 + 遥测        |
-| `server/modules/agent/application/service/react-loop.ts`                                  | 主循环、`commit`                       |
-| `server/modules/agent/domain/model/run-log.ts`                                            | 日志镜像的写入面                       |
-| `server/modules/agent/domain/model/tool-call.entity.ts`、`domain/offload/offload-stub.ts` | 写入限时流                             |
-| `server/modules/agent/domain/model/hook.ts`                                               | 守卫接缝                               |
+| 文件                                                                                      | 职责                                        |
+| ----------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `server/shared/context/view.ts`                                                           | 视图函数、`coveredBefore`                   |
+| `server/infrastructure/workspace/root-listing.ts`、`workspace.service.ts`                 | 会话环境:日期/平台/git 概要/根目录一览      |
+| `server/shared/context/usage.ts`                                                          | 状态条用量                                  |
+| `server/shared/context/budget.ts`                                                         | 预算入口:全部上限从窗口推导                 |
+| `server/shared/context/snapshot.ts`                                                       | 快照 prompt(带长度上限)                     |
+| `server/shared/compaction/compactor.ts`                                                   | 压缩原语(预算内单次,超预算对半递归)         |
+| `server/shared/compaction/summary.ts`                                                     | summary 内容拼装(提问原文逐字 + 按预算封顶) |
+| `server/modules/agent/application/service/run-context-projector.ts`                       | 视图接缝:投影 + 压缩时机 + 遥测             |
+| `server/modules/agent/application/service/react-loop.ts`                                  | 主循环、`commit`                            |
+| `server/modules/agent/domain/model/run-log.ts`                                            | 日志镜像的写入面                            |
+| `server/modules/agent/domain/model/tool-call.entity.ts`、`domain/offload/offload-stub.ts` | 写入限时流                                  |
+| `server/modules/agent/domain/model/hook.ts`                                               | 守卫接缝                                    |
 
 CLI 端收到 `context_compacted` 后显示一行 INFO(`🗜 上下文已压缩 42k→9k`),历史区不受影响。
 
 ## 测试地图
 
+- 预算:`tests/server/shared/context/budget.test.ts`(8k / 32k / 1M 三档的取值、配置覆盖、压缩调用预算、粗估 token);
+  `tests/server/shared/context/fragment.test.ts`(留空即推导、显式值原样保留)。
 - 视图:`tests/server/shared/context/view.test.ts`(形状、轮次规则、cut、保留区、trailer、旧行兼容、只追加)。
 - 压缩:`tests/server/shared/compaction/compactor.test.ts`(单次、对半递归、收敛);
-  `run-context-projector.test.ts`(切点、逐字保留、归档、冷却、溢出、首 tick 含前缀、视图只追加)。
-- 写入限时流:`tests/server/modules/agent/domain/offload/offload-stub.test.ts`。
+  `run-context-projector.test.ts`(切点、逐字保留、归档、冷却、溢出、首 tick 含前缀且量的是视图而非日志行、视图只追加)。
+- 写入限时流:`tests/server/modules/agent/domain/model/tool-output-pipeline.test.ts`(按粗估 token 判、随窗口伸缩)、`domain/offload/offload-stub.test.ts`。
 - 全链路(真 PG + Redis + 假上游):`tests/e2e/context.test.ts`——工具产出超限落盘留桩;
   阈下不压缩;压缩途中取消不落行;越过阈值后一次快照调用、流上先报 `context_compacted`、气泡完整;
   跨轮、跨步请求的开头只追加,会话环境始终在末尾。
+
+时序图见 [sequences/compaction.md](sequences/compaction.md)。

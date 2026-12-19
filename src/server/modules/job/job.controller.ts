@@ -17,7 +17,6 @@ import {
   StartChatRequestDto,
   type StartChatRequest,
 } from '@/shared/dto/controller';
-import { AUTH_PORT, type AuthPort } from '@/server/modules/user/user.di-tokens';
 import {
   CONVERSATION_SERVICE,
   type ConversationServicePort,
@@ -26,7 +25,6 @@ import {
 import { JOB_REPOSITORY } from '@/server/modules/conversation/conversation.di-tokens';
 import { JOB_CHANNELS } from './job.di-tokens';
 import type { JobChannels } from './domain/port/job-channels.port';
-import { JobScheduler } from './application/job-scheduler';
 import { JobControl } from './application/job-control';
 import { JobStreamer, type AttachParams } from './application/job-streamer';
 import { TraceContext } from '@/server/utils/trace-context';
@@ -41,12 +39,10 @@ const requireUserId = (req: Request): string => {
 @Controller('chat')
 export class JobController {
   constructor(
-    @Inject(AUTH_PORT) private readonly auth: AuthPort,
     @Inject(CONVERSATION_SERVICE)
     private readonly conversation: ConversationServicePort,
     @Inject(JOB_REPOSITORY) private readonly jobRepo: JobRepositoryPort,
     @Inject(JOB_CHANNELS) private readonly channels: JobChannels,
-    @Inject(JobScheduler) private readonly scheduler: JobScheduler,
     @Inject(JobControl) private readonly control: JobControl,
     @Inject(JobStreamer) private readonly streamer: JobStreamer,
   ) {}
@@ -70,8 +66,6 @@ export class JobController {
       },
       clientRequestId: dto.clientRequestId ?? undefined,
     });
-    this.scheduler.kick();
-
     // 排在别的作业后面 → 通知观众"已排队"(自己是队首则马上开跑,无需提示)。
     if (!result.deduped) {
       const active =
@@ -120,7 +114,6 @@ export class JobController {
   ) {
     const userId = requireUserId(req);
     const job = await this.conversation.retry(conversationId, userId, turnId);
-    this.scheduler.kick();
     return { success: true, jobId: job.id, attempt: job.attempt };
   }
 
@@ -144,11 +137,7 @@ export class JobController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
-    const userId = await this.auth
-      .getUserId(req.headers.cookie ?? '')
-      .catch(() => {
-        throw new UnauthorizedException({ error: 'Unauthorized' });
-      });
+    const userId = requireUserId(req);
     await this.conversation.requireConversation(conversationId, userId);
 
     const params: AttachParams = { conversationId, req, res };

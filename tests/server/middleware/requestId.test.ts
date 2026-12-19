@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Request, Response, NextFunction } from 'express';
 
-import type { AuthService } from '@/server/modules/user/infrastructure/auth.service';
+import { AuthService } from '@/server/modules/user/infrastructure/auth.service';
+import { AuthGuard } from '@/server/guards/auth.guard';
+import { RequestIdMiddleware } from '@/server/middleware/requestId';
 
 const { logInfo } = vi.hoisted(() => ({ logInfo: vi.fn() }));
 
@@ -79,5 +81,59 @@ describe('RequestIdMiddleware（请求上下文 + -> 帧 headers 脱敏）', () 
     expect(Object.keys(payload.headers)).toEqual(
       expect.arrayContaining(['cookie', 'authorization', 'user-agent']),
     );
+  });
+});
+
+describe('RequestIdMiddleware × AuthGuard（会话查询的每请求记忆化）', () => {
+  /** 真实的 AuthService（记忆化逻辑在它里面），只把 better-auth 的会话查询换成计数器。 */
+  const countingAuthService = (getSession: ReturnType<typeof vi.fn>) =>
+    Object.assign(Object.create(AuthService.prototype), {
+      auth: { api: { getSession } },
+    }) as AuthService;
+
+  /** 走一遍请求前半程：中间件 → 访问日志 → Guard。 */
+  const through = async (authService: AuthService) => {
+    const req = {
+      headers: { cookie: 'session=secret' },
+      method: 'GET',
+      originalUrl: '/api/test',
+    } as unknown as Request & { user?: { id: string } };
+    const res = { setHeader: vi.fn(), on: vi.fn() } as unknown as Response;
+    const guard = new AuthGuard(
+      { getAllAndOverride: () => false } as never,
+      authService,
+    );
+    const guarded = new Promise<unknown>((resolve, reject) =>
+      new RequestIdMiddleware(authService).use(req, res, () =>
+        guard
+          .canActivate({
+            switchToHttp: () => ({ getRequest: () => req }),
+            getHandler: () => undefined,
+            getClass: () => undefined,
+          } as never)
+          .then(resolve, reject),
+      ),
+    );
+    return { req, guarded };
+  };
+
+  it('已登录：中间件装配与 Guard 一共只查一次会话库，Guard 拿到的就是记忆里的用户', async () => {
+    const getSession = vi.fn(async () => ({
+      session: { token: 'sess_1' },
+      user: { id: 'user_1' },
+    }));
+    const { req, guarded } = await through(countingAuthService(getSession));
+
+    await expect(guarded).resolves.toBe(true);
+    expect(req.user?.id).toBe('user_1');
+    expect(getSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('未登录：同样只查一次，Guard 回 401', async () => {
+    const getSession = vi.fn(async () => null);
+    const { guarded } = await through(countingAuthService(getSession));
+
+    await expect(guarded).rejects.toMatchObject({ status: 401 });
+    expect(getSession).toHaveBeenCalledTimes(1);
   });
 });

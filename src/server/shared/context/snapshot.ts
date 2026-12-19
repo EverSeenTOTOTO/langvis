@@ -40,3 +40,11 @@ export const SNAPSHOT_PROMPT = Prompt.empty()
     'Output',
     'Output only the snapshot XML (no extra explanation, no Markdown fence).',
   );
+
+/** 带长度上限的快照 prompt；上限随模型窗口推导（见 contextBudget）。 */
+export function snapshotPrompt(maxTokens: number): Prompt {
+  return SNAPSHOT_PROMPT.with(
+    'Length',
+    `Keep the whole snapshot under roughly ${maxTokens} tokens. Denser is better than longer.`,
+  );
+}

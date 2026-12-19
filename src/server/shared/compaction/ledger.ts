@@ -2,13 +2,10 @@ import type {
   ConversationEvent,
   ToolResultPayload,
 } from '@/shared/types/conversation-event';
+import { LEDGER_CAPS, type LedgerCaps } from '@/server/shared/context/budget';
 
 // 执行账本:被覆盖区间内工具执行的结构化汇总。纯函数,每次从完整日志重算(不累加上一次的账本),有界。
 // 原料是 tool_result 行上的 digest:cmd + exitCode 记为一次命令,path + op 记为一次文件操作,其余按工具计数。
-
-const MAX_FILE_PATHS = 40;
-const MAX_FAILED_COMMANDS = 15;
-const MAX_OTHER_TOOLS = 12;
 
 interface Tally {
   ok: number;
@@ -18,6 +15,7 @@ interface Tally {
 export function buildLedger(
   events: readonly ConversationEvent[],
   beforeSeq: number,
+  caps: LedgerCaps = LEDGER_CAPS,
 ): string {
   const files = new Map<string, { op: string; count: number }>();
   const commands: Tally = { ok: 0, failed: 0 };
@@ -61,13 +59,13 @@ export function buildLedger(
   if (entries.length > 0) {
     const ops = [...new Set(entries.map(([, file]) => file.op))].join('/');
     const shown = entries
-      .slice(0, MAX_FILE_PATHS)
+      .slice(0, caps.filePaths)
       .map(([path, file]) =>
         file.count > 1 ? `${path} ×${file.count}` : path,
       );
     const more =
-      entries.length > MAX_FILE_PATHS
-        ? ` (+${entries.length - MAX_FILE_PATHS} more)`
+      entries.length > caps.filePaths
+        ? ` (+${entries.length - caps.filePaths} more)`
         : '';
     lines.push(`- files (${ops}): ${shown.join(', ')}${more}`);
   }
@@ -76,7 +74,7 @@ export function buildLedger(
     const failed = commands.failed
       ? `, ${commands.failed} failed${
           failures.length
-            ? ` — ${failures.slice(-MAX_FAILED_COMMANDS).join('; ')}`
+            ? ` — ${failures.slice(-caps.failedCommands).join('; ')}`
             : ''
         }`
       : '';
@@ -85,7 +83,7 @@ export function buildLedger(
   if (others.size > 0) {
     lines.push(
       `- ${[...others]
-        .slice(0, MAX_OTHER_TOOLS)
+        .slice(0, caps.otherTools)
         .map(
           ([name, tally]) =>
             `${name} ×${tally.ok + tally.failed}${tally.failed ? ` (${tally.failed} failed)` : ''}`,

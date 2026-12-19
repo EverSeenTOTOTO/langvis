@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { ToolCall } from '@/server/modules/agent/domain/model/tool-call.entity';
 import { ToolOutputPipeline } from '@/server/modules/agent/domain/model/tool-output-pipeline';
+import { contextBudget } from '@/server/shared/context/budget';
 import type { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import { AgentRun } from '@/server/modules/agent/domain/model/agent-run.entity';
 import { RunConfigVO } from '@/server/modules/agent/domain/model/run-config.vo';
@@ -80,9 +81,7 @@ function makeCtx(runtimeConfig: Record<string, unknown> = {}): AgentRunContext {
     },
     pipeline: new ToolOutputPipeline(
       cache,
-      (
-        runtimeConfig.context as { toolOutputCap?: number } | undefined
-      )?.toolOutputCap,
+      contextBudget(32_000, runtimeConfig.context as never),
     ),
   };
 }

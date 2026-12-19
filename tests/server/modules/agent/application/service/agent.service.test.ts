@@ -102,14 +102,14 @@ describe('AgentService —— 规则段与固定段', () => {
     expect(minimal.content).not.toContain('translate');
   });
 
-  it('语音组的补充说明随该组出现：response_user 的 voice / emotion 取值只在语音组可见时列出', async () => {
+  it('语音组的补充说明随该组出现：只留一句指引，音色 id 不常驻固定段（load tool=text_to_speech 才展开）', async () => {
     const { service } = setup();
     const codingFixed = (await service.prefix({}))[1]!.content;
     expect(codingFixed).toContain(
-      'Voice reply: call `response_user` with `voice: { voice, emotion }`',
+      'load `tool=text_to_speech` for the available voice and emotion ids',
     );
-    expect(codingFixed).toContain(TTS_VOICES[0]);
-    expect(codingFixed).toContain(TTS_EMOTIONS[0]);
+    expect(codingFixed).not.toContain(TTS_VOICES[0]);
+    expect(codingFixed).not.toContain(TTS_EMOTIONS[0]);
     const minimal = (await service.prefix({ tools: { preset: 'minimal' } }))[1]!
       .content;
     expect(minimal).not.toContain('Voice reply');

@@ -4,9 +4,6 @@ import type { CachedReference } from '@/server/modules/agent/domain/port/cache.p
 export const OBSERVATION_PREFIX = 'Observation: ';
 export const OFFLOADED_MARK = '[offloaded to file';
 
-/** 桩里保留的头部预览长度：够模型判断内容性质，又不至于把上下文吃掉。 */
-export const HEAD_PREVIEW = 1536;
-
 /** 落盘指引：路径 + 体积 + 取用方式（按需 rg/sed 回查，不要整读）。 */
 export function offloadMarker(stub: CachedReference, hint: string): string {
   const file = stub.$cached;
@@ -14,17 +11,18 @@ export function offloadMarker(stub: CachedReference, hint: string): string {
 The full content is saved as ${file} in your workDir (bash cwd=workDir). Search on demand: rg -n "<keyword>" -C3 ${file}; for a contiguous range use sed -n "<range>" ${file}. Do NOT cat the whole file.`;
 }
 
-/** 写入时限流后的 observation：头部预览 + 落盘指引；untrusted 正文的标签保持平衡（预览在内、指引在外）。 */
+/** 写入时限流后的 observation：头部预览 + 落盘指引；untrusted 正文的标签保持平衡（预览在内、指引在外）。预览长度随模型窗口推导。 */
 export function cappedObservation(
   body: string,
   stub: CachedReference,
   hint: string,
   untrusted: boolean,
+  previewChars: number,
 ): string {
   const preview =
-    body.length <= HEAD_PREVIEW
+    body.length <= previewChars
       ? body
-      : `${body.slice(0, HEAD_PREVIEW)}\n…(truncated)`;
+      : `${body.slice(0, previewChars)}\n…(truncated)`;
   const marker = offloadMarker(stub, hint);
   return untrusted
     ? `<untrusted_content>\n${preview}\n</untrusted_content>\n${marker}`

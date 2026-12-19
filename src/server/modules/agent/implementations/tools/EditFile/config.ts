@@ -1,21 +1,21 @@
 import { ToolConfig } from '@/shared/types';
 import { ToolIds } from '@/shared/constants';
 
-export interface FileEditInput {
+export interface EditFileInput {
   path: string;
   old_string: string;
   new_string: string;
 }
 
-export interface FileEditOutput {
+export interface EditFileOutput {
   oldString?: string;
   newString?: string;
   path: string;
   changes: number;
 }
 
-export const config: ToolConfig<FileEditInput, FileEditOutput> = {
-  name: 'file_edit',
+export const config: ToolConfig<EditFileInput, EditFileOutput> = {
+  name: 'edit_file',
   kind: 'write',
   group: 'core',
   description:
@@ -66,4 +66,4 @@ export const config: ToolConfig<FileEditInput, FileEditOutput> = {
   },
 };
 
-export const id = ToolIds.FILE_EDIT;
+export const id = ToolIds.EDIT_FILE;

@@ -4,10 +4,11 @@ import type { RunEvent } from '@/shared/types/events';
 import type { LlmPort } from '@/server/shared/llm.port';
 import type { CachePort } from './cache.port';
 import type { AuthorizationPort } from './authorization.port';
-import type { HookPlan } from '../model/hook';
+import type { LoopGuards } from '../model/hook';
 import type { ToolOutputPipeline } from '../model/tool-output-pipeline';
 import type { ToolSet } from '../model/tool-set.vo';
 import type { LlmMessage } from '@/shared/types/entities';
+import type { ContextBudget } from '@/server/shared/context/budget';
 import type {
   ConversationEvent,
   ToolDigest,
@@ -90,10 +91,13 @@ export interface AgentRunContext {
   log: ConversationEvent[];
   /** 垫在视图末尾的不落库内容(会话环境、后台任务未读输出):前缀保持稳定,服务商前缀缓存才命中。 */
   trailer?: LlmMessage[];
-  readonly hooks?: HookPlan;
+  /** 守卫集(per-run 瞬态):动作解析之后、执行之前逐个 review;缺省即没有守卫。 */
+  readonly hooks?: LoopGuards;
   readonly projector: RunProjector;
   /** 工具产出管线（per-run）：observation 定稿、摘要、span。 */
   readonly pipeline: ToolOutputPipeline;
+  /** 上下文预算（per-run）：由模型窗口推导，见 contextBudget；压缩与写入限流都从它取数。 */
+  readonly budget?: ContextBudget;
   /** 本 tick 实际发给模型的视图(投影后由 loop 赋值;守卫据此估算发送量)。 */
   projected: LlmMessage[];
   /** 该 run 的有界工具集（含并发声明——loop 批调度据此分级 parallel/serial）。 */

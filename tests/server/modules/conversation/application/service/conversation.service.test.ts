@@ -93,6 +93,7 @@ function setup(opts: { events?: unknown[]; active?: Job[] } = {}) {
     findActiveByConversation: vi.fn().mockResolvedValue(opts.active ?? []),
     findByTurn: vi.fn().mockResolvedValue([]),
     requestCancel: vi.fn().mockResolvedValue({ cancelled: [], running: [] }),
+    findById: vi.fn().mockResolvedValue(null),
     finish: vi.fn().mockResolvedValue(true),
     deleteForRewind: vi.fn().mockResolvedValue(1),
   } as unknown as JobRepositoryPort & Record<string, ReturnType<typeof vi.fn>>;
@@ -186,6 +187,38 @@ describe('ConversationService —— CRUD / 快照', () => {
     ]);
   });
 
+  it('ownsJob:作业不存在 → false,不去查会话', async () => {
+    const { service, convRepo } = setup();
+    expect(await service.ownsJob('job_missing', 'user_1')).toBe(false);
+    expect(convRepo.findById).not.toHaveBeenCalled();
+  });
+
+  it('ownsJob:归属跟着会话走——本人 true,别人 false', async () => {
+    const { service, jobRepo, convRepo } = setup();
+    (jobRepo.findById as ReturnType<typeof vi.fn>).mockResolvedValue(
+      job({ id: 'job_1' }),
+    );
+    expect(await service.ownsJob('job_1', 'user_1')).toBe(true);
+
+    (convRepo.findById as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null);
+    expect(await service.ownsJob('job_1', 'user_2')).toBe(false);
+    expect(convRepo.findById).toHaveBeenCalledWith(cid, 'user_2');
+  });
+
+  it('getMessages:会话不属于本人 → NotFound,不读日志也不看作业表', async () => {
+    const { service, chatService, eventRepo, jobRepo } = setup();
+    (
+      chatService.requireConversation as ReturnType<typeof vi.fn>
+    ).mockRejectedValue(new ConversationNotFoundError(cid));
+
+    await expect(service.getMessages(cid, 'user_2')).rejects.toBeInstanceOf(
+      ConversationNotFoundError,
+    );
+    expect(chatService.requireConversation).toHaveBeenCalledWith(cid, 'user_2');
+    expect(eventRepo.findByConversationId).not.toHaveBeenCalled();
+    expect(jobRepo.findActiveByConversation).not.toHaveBeenCalled();
+  });
+
   it('getMessages:末条输出解 response_user 信封(含实体解码);空转 turn 显示终态原因', async () => {
     let seq = 0;
     const ev = (
@@ -226,7 +259,7 @@ describe('ConversationService —— CRUD / 快照', () => {
         ),
       ],
     });
-    const bubbles = await service.getMessages(cid);
+    const bubbles = await service.getMessages(cid, 'user_1');
     expect(bubbles.map(b => [b.role, b.content, b.status])).toEqual([
       ['user', 'hi', undefined],
       ['assistant', 'hello & hi', 'completed'],
@@ -258,7 +291,7 @@ describe('ConversationService —— CRUD / 快照', () => {
       ],
       active: [job({ status: 'running', owner: 'inst_a' }), queued],
     });
-    expect(await service.getMessages(cid)).toEqual([
+    expect(await service.getMessages(cid, 'user_1')).toEqual([
       {
         id: 'e1',
         role: 'user',
