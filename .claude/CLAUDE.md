@@ -15,6 +15,12 @@
 
 The user's shell aliases `rm`/`mv`/`cp`/`ln` with `-i` (interactive confirm) via `~/.alias`. In a non-interactive Claude shell these prompt for input and then hang or no-op (the file is **not** removed). Always pass `-f` for destructive ops (e.g. `rm -f <path>`) or bypass the alias with the absolute binary (e.g. `/usr/bin/rm`). Don't rely on the plain `rm`/`mv` form — it has bitten merges before.
 
+## Local Infrastructure
+
+- **PG and Redis run on the TSS server**, reachable only through an ssh tunnel (`LocalForward 5432/6379` sit in `~/.ssh/config`; `$TSS` is exported by `~/.exports.local`). The tunnel is a pm2 process named `tunnel`: `make tunnel` starts or restarts it and runs `pm2 save`; `pm2 logs tunnel` when it misbehaves. Never hand-start `ssh -L` as well — the second listener makes the pm2 one exit at once (`ExitOnForwardFailure`).
+- **One database per environment**: local dev/e2e use `langvis_dev`, the server uses `langvis`. Pointing local `.env*` at the server's database makes the instances claim each other's jobs — `findClaimable` scans the whole `jobs` table.
+- **SQL troubleshooting without psql**: `make sql Q="select …"` (read-only by default, `--rw` opts into writes) and `make sql-explain Q="…"` for `EXPLAIN ANALYZE`. The script (`scripts/sql.mjs`) picks the env file exactly like `load-env.ts` and says so when the tunnel is down.
+
 ## Code Style
 
 - **Template Strings**: Always use backticks for multi-line strings or interpolation, never `+` concatenation.

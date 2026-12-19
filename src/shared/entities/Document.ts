@@ -1,11 +1,4 @@
-import {
-  Column,
-  CreateDateColumn,
-  Entity,
-  OneToMany,
-  PrimaryGeneratedColumn,
-  UpdateDateColumn,
-} from 'typeorm';
+import { Column, Entity, OneToMany, PrimaryGeneratedColumn } from 'typeorm';
 import { DocumentChunkEntity } from './DocumentChunk';
 
 export type DocumentCategory =
@@ -66,10 +59,11 @@ export class DocumentEntity {
   @Column({ type: 'jsonb', nullable: true })
   metadata!: DocumentMetadata | null;
 
-  @CreateDateColumn({ type: 'timestamp' })
+  // 应用层给值(CLAUDE.md 的时间戳纪律)
+  @Column('timestamp')
   createdAt!: Date;
 
-  @UpdateDateColumn({ type: 'timestamp' })
+  @Column('timestamp')
   updatedAt!: Date;
 
   @OneToMany(() => DocumentChunkEntity, chunk => chunk.document)

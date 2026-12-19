@@ -302,29 +302,40 @@ export class ConversationService implements ConversationServicePort {
     turnId: string,
   ): Promise<Job> {
     await this.requireConversation(conversationId, userId);
-    const events = await this.eventRepo.findByConversationId(conversationId);
-    if (!events.some(e => e.id === turnId && e.type === 'user_input')) {
-      throw new MessageNotFoundError(turnId);
-    }
-    if (events.findLast(e => e.type === 'user_input')?.id !== turnId) {
-      throw new TurnNotRetryableError(turnId);
-    }
-    if (
-      (await this.jobRepo.findActiveByConversation(conversationId)).length > 0
-    ) {
-      throw new RunInFlightError(conversationId);
-    }
-    const jobs = await this.jobRepo.findByTurn(turnId);
-    if (jobs.some(j => j.status === 'pending' || j.status === 'running')) {
-      throw new DuplicateRunError(turnId);
-    }
-    const job = this.newJob(
-      conversationId,
-      turnId,
-      (jobs[jobs.length - 1]?.attempt ?? 0) + 1,
-      { clientRequestId: null, payload: null },
-    );
-    await this.jobRepo.insert(job);
+    const job = await this.tx.transaction(async () => {
+      // 与认领、截断同一把会话锁:检查与插入之间不留窗口,并发双击在这里串行化。
+      await this.eventRepo.acquireConversationLock(conversationId);
+      const events = await this.eventRepo.findByConversationId(conversationId);
+      if (!events.some(e => e.id === turnId && e.type === 'user_input')) {
+        throw new MessageNotFoundError(turnId);
+      }
+      if (events.findLast(e => e.type === 'user_input')?.id !== turnId) {
+        throw new TurnNotRetryableError(turnId);
+      }
+      if (
+        (await this.jobRepo.findActiveByConversation(conversationId)).length > 0
+      ) {
+        throw new RunInFlightError(conversationId);
+      }
+      const jobs = await this.jobRepo.findByTurn(turnId);
+      if (jobs.some(j => j.status === 'pending' || j.status === 'running')) {
+        throw new DuplicateRunError(turnId);
+      }
+      const next = this.newJob(
+        conversationId,
+        turnId,
+        (jobs[jobs.length - 1]?.attempt ?? 0) + 1,
+        { clientRequestId: null, payload: null },
+      );
+      try {
+        await this.jobRepo.insert(next);
+      } catch (err) {
+        // 库层兜底:同 turn 已有活跃作业时撞 idx_jobs_one_active_per_turn
+        if (isUniqueViolation(err)) throw new DuplicateRunError(turnId);
+        throw err;
+      }
+      return next;
+    });
     signals.emit('jobs.pending', conversationId);
     return job;
   }
@@ -355,6 +366,9 @@ export class ConversationService implements ConversationServicePort {
   async finalizeTurn(params: FinalizeTurnParams): Promise<boolean> {
     return this.tx.transaction(async () => {
       const { job, status, partial } = params;
+      // 先取会话锁再动作业行:与认领、截断同一锁序(会话锁 → 作业行)。
+      // 反过来(先锁行、再在 append 里取会话锁)会和并发的认领 + 取消围成死锁环,受害者若是这里,turn_ended 就不落日志。
+      await this.eventRepo.acquireConversationLock(job.conversationId);
       const ok = await this.jobRepo.finish(job.id, status, {
         reason: params.reason,
         errorCode: params.errorCode,

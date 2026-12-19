@@ -29,11 +29,18 @@ try {
   db = null;
 }
 
-const probeUser = (id: string) => ({
-  id,
-  name: 'tx-probe',
-  email: `tx-probe-${id}@langvis.test`,
-});
+// 探针行自己给全 NOT NULL 列:纯迁移链建出来的库没有 synchronize 时代的列默认值,better-auth 运行时也是自己给值
+const probeUser = (id: string) => {
+  const now = new Date();
+  return {
+    id,
+    name: 'tx-probe',
+    email: `tx-probe-${id}@langvis.test`,
+    emailVerified: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+};
 
 describe.skipIf(db === null)(
   'DatabaseService 事务穿透（typeorm-transactional）',

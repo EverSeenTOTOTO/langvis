@@ -31,6 +31,9 @@ type JobRow = {
 
 const toJob = (r: JobRow): Job => ({ ...r });
 
+// 时间戳一律由应用层给值(new Date() 作参数):库的 now() 是库时钟(会话 UTC),
+// 与应用写的 createdAt 差一个时区——同一行里 startedAt 会比 createdAt 早 8 小时。
+
 // QueryFailedError 会把驱动错误的字段抄到自身,但不保证——两处都查。
 const isUniqueViolation = (err: unknown): boolean => {
   const e = err as { code?: string; driverError?: { code?: string } };
@@ -50,9 +53,11 @@ export class JobRepository implements JobRepositoryPort {
   }
 
   async findActiveByConversation(conversationId: string): Promise<Job[]> {
+    // 写成 OR 而不是 IN:规划器能把每个 OR 分支各自匹配到一个部分索引(BitmapOr),IN 不行——会退化成全表扫。
     const rows = await this.rows(
       `SELECT * FROM "jobs"
-       WHERE "conversationId" = $1 AND "status" IN ('pending', 'running')
+       WHERE "conversationId" = $1
+         AND ("status" = 'pending' OR "status" = 'running')
        ORDER BY "createdAt" ASC`,
       [conversationId],
     );
@@ -103,14 +108,14 @@ export class JobRepository implements JobRepositoryPort {
     try {
       const rows = await this.rows(
         `UPDATE "jobs" j
-         SET "status" = 'running', "owner" = $1, "leaseExpiresAt" = $2, "startedAt" = now()
+         SET "status" = 'running', "owner" = $1, "leaseExpiresAt" = $2, "startedAt" = $4
          WHERE j."id" = $3 AND j."status" = 'pending'
            AND NOT EXISTS (
              SELECT 1 FROM "jobs" r
              WHERE r."conversationId" = j."conversationId" AND r."status" = 'running'
            )
          RETURNING j.*`,
-        [owner, leaseUntil, jobId],
+        [owner, leaseUntil, jobId, new Date()],
       );
       return rows[0] ? toJob(rows[0]) : null;
     } catch (err) {
@@ -141,10 +146,10 @@ export class JobRepository implements JobRepositoryPort {
     return this.db.transaction(async () => {
       const cancelled = await this.rows(
         `UPDATE "jobs"
-         SET "status" = 'cancelled', "cancelRequested" = true, "reason" = $2, "finishedAt" = now()
+         SET "status" = 'cancelled', "cancelRequested" = true, "reason" = $2, "finishedAt" = $3
          WHERE "conversationId" = $1 AND "status" = 'pending'
          RETURNING *`,
-        [conversationId, reason],
+        [conversationId, reason, new Date()],
       );
       const running = await this.rows(
         `UPDATE "jobs" SET "cancelRequested" = true, "reason" = $2
@@ -171,7 +176,7 @@ export class JobRepository implements JobRepositoryPort {
            "tokens" = COALESCE($6::jsonb, "tokens"),
            "upstreamResponseId" = COALESCE($7, "upstreamResponseId"),
            "leaseExpiresAt" = NULL,
-           "finishedAt" = now()
+           "finishedAt" = $8
        WHERE "id" = $1 AND "status" = 'running'
        RETURNING "id"`,
       [
@@ -182,6 +187,7 @@ export class JobRepository implements JobRepositoryPort {
         fields.ttftMs ?? null,
         fields.tokens ? JSON.stringify(fields.tokens) : null,
         fields.upstreamResponseId ?? null,
+        new Date(),
       ],
     );
     return rows.length > 0;
@@ -196,7 +202,7 @@ export class JobRepository implements JobRepositoryPort {
              ELSE 'worker lease expired'
            END,
            "leaseExpiresAt" = NULL,
-           "finishedAt" = now()
+           "finishedAt" = $1
        WHERE "status" = 'running' AND "leaseExpiresAt" < $1
        RETURNING *`,
       [now],

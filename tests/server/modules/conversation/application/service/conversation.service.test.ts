@@ -459,8 +459,8 @@ describe('ConversationService —— turn 与作业', () => {
     expect(jobRepo.insert).not.toHaveBeenCalled();
   });
 
-  it('retry:新 attempt 入队;turn 仍有活跃作业 → 409', async () => {
-    const { service, jobRepo } = setup({
+  it('retry:会话锁内检查 → 新 attempt 入队;turn 仍有活跃作业 → 409', async () => {
+    const { service, jobRepo, eventRepo } = setup({
       events: [{ id: 'evt_turn', type: 'user_input' }],
     });
     (jobRepo.findByTurn as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
@@ -472,7 +472,16 @@ describe('ConversationService —— turn 与作业', () => {
       attempt: 2,
       status: 'pending',
     });
-    expect(jobRepo.insert).toHaveBeenCalled();
+    // 检查与插入都在会话锁之后:并发双击在这里串行化
+    expect(
+      (eventRepo.acquireConversationLock as ReturnType<typeof vi.fn>).mock
+        .invocationCallOrder[0],
+    ).toBeLessThan(
+      (jobRepo.insert as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]!,
+    );
+    expect(jobRepo.insert).toHaveBeenCalledWith(
+      expect.objectContaining({ turnId: 'evt_turn', attempt: 2 }),
+    );
 
     (jobRepo.findByTurn as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
       job(),
@@ -480,6 +489,33 @@ describe('ConversationService —— turn 与作业', () => {
     await expect(
       service.retry(cid, 'user_1', 'evt_turn'),
     ).rejects.toBeInstanceOf(DuplicateRunError);
+  });
+
+  it('retry:插入撞库层唯一索引(并发双击的后到者)→ 409 DuplicateRun,不发排队信号', async () => {
+    const { service, jobRepo } = setup({
+      events: [{ id: 'evt_turn', type: 'user_input' }],
+    });
+    (jobRepo.findByTurn as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      job({ status: 'interrupted', attempt: 1 }),
+    ]);
+    (jobRepo.insert as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      Object.assign(
+        new Error(
+          'duplicate key value violates unique constraint "idx_jobs_one_active_per_turn"',
+        ),
+        { code: '23505' },
+      ),
+    );
+    const queued = vi.fn();
+    const off = signals.on('jobs.pending', queued);
+    try {
+      await expect(
+        service.retry(cid, 'user_1', 'evt_turn'),
+      ).rejects.toBeInstanceOf(DuplicateRunError);
+    } finally {
+      off();
+    }
+    expect(queued).not.toHaveBeenCalled();
   });
 
   it('retry:非最新轮次 → 409(新 attempt 只能追加在日志末尾);会话有活跃作业 → 409', async () => {
@@ -532,7 +568,7 @@ describe('ConversationService —— turn 与作业', () => {
   });
 
   it('finalizeTurn:作业状态迁移成功 → 同事务写(半截)+turn_ended;守卫未过 → 不写事件', async () => {
-    const { service, jobRepo, appended } = setup();
+    const { service, jobRepo, eventRepo, appended } = setup();
     const ok = await service.finalizeTurn({
       job: job(),
       status: 'interrupted',
@@ -541,6 +577,13 @@ describe('ConversationService —— turn 与作业', () => {
       ttftMs: 120,
     });
     expect(ok).toBe(true);
+    // 锁序:先取会话锁再动作业行(与认领、截断同序,否则能与并发认领 + 取消围成死锁环)
+    expect(
+      (eventRepo.acquireConversationLock as ReturnType<typeof vi.fn>).mock
+        .invocationCallOrder[0],
+    ).toBeLessThan(
+      (jobRepo.finish as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]!,
+    );
     expect(jobRepo.finish).toHaveBeenCalledWith('job_1', 'interrupted', {
       reason: 'worker lease expired',
       errorCode: undefined,

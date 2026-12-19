@@ -30,6 +30,7 @@ export class ConversationEventRepository
         [conversationId],
       );
       let next = Number(maxRows[0]?.max ?? 0) + 1;
+      const at = new Date();
       const rows = events.map(data =>
         repo.create({
           id: data.id,
@@ -38,6 +39,7 @@ export class ConversationEventRepository
           type: data.type,
           runId: data.runId ?? null,
           payload: data.payload,
+          at,
         }),
       );
       return await repo.save(rows);

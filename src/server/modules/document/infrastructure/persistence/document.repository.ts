@@ -142,6 +142,7 @@ export class DocumentRepository implements DocumentRepositoryPort {
   ): Promise<{ documentId: string; chunkCount: number }> {
     // ambient 事务:文档与分块原子落库,work 抛错整体回滚
     return this.tx.transaction(async () => {
+      const now = new Date();
       const docRepo = this.db.getRepository(DocumentEntity);
       const doc = docRepo.create({
         title: document.title,
@@ -152,6 +153,8 @@ export class DocumentRepository implements DocumentRepositoryPort {
         sourceUrl: document.sourceUrl,
         sourceType: document.sourceType,
         rawContent: document.rawContent,
+        createdAt: now,
+        updatedAt: now,
       });
       await docRepo.save(doc);
 
@@ -164,6 +167,7 @@ export class DocumentRepository implements DocumentRepositoryPort {
             content: chunk.content,
             embedding: chunk.embedding,
             metadata: chunk.metadata,
+            createdAt: now,
           }),
         ),
       );

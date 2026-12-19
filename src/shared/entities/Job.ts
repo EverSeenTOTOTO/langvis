@@ -3,7 +3,8 @@ import type { Job, JobPayload, JobStatus } from '@/shared/types/job';
 
 export { Job };
 
-// id/createdAt 由应用层显式给值(与消息事件同纪律);索引由迁移 1788134400006 建,此处仅声明形状。
+// id/createdAt/startedAt/finishedAt 全部由应用层给值(与事件行同纪律:库的 now() 是库时钟,差一个时区);
+// 索引由迁移 1788134400006 / 1788134400010 建,此处仅声明形状。
 @Entity('jobs')
 @Index('idx_jobs_one_running_per_conv', ['conversationId'], {
   unique: true,
@@ -17,6 +18,11 @@ export { Job };
   where: `"status" = 'pending'`,
 })
 @Index('idx_jobs_turn', ['turnId', 'attempt'])
+@Index('idx_jobs_conversation', ['conversationId'])
+@Index('idx_jobs_one_active_per_turn', ['turnId'], {
+  unique: true,
+  where: `"status" IN ('pending', 'running')`,
+})
 export class JobEntity implements Job {
   @PrimaryColumn('varchar', { length: 16 })
   id!: string;

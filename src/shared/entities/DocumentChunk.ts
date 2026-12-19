@@ -1,6 +1,5 @@
 import {
   Column,
-  CreateDateColumn,
   Entity,
   Index,
   ManyToOne,
@@ -34,7 +33,7 @@ export class DocumentChunkEntity {
   @Column({ type: 'jsonb', nullable: true })
   metadata!: Record<string, unknown> | null;
 
-  @CreateDateColumn({ type: 'timestamp' })
+  @Column('timestamp')
   createdAt!: Date;
 
   @ManyToOne(() => DocumentEntity, document => document.chunks, {

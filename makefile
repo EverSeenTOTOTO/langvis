@@ -88,6 +88,27 @@ migration-revert:
 	NODE_ENV=development pnpm exec tsx ./node_modules/typeorm/cli.js migration:revert \
 		-d src/server/db-migrations/datasource.cli.ts
 
+# 本地基础设施:PG/Redis 在 TSS 上,经 ssh 隧道可达(端口转发在 ~/.ssh/config);隧道交给 pm2 常驻。
+# 不用 ecosystem 文件:pm2 不认 .cjs 配置,会把它当脚本跑。参数只在 TSS 缺失时失败,网络抖动靠指数退避重连。
+# 端口已被手起的 ssh 占着时 ExitOnForwardFailure 让它立刻退出——先停掉那个,再 pm2 restart tunnel。
+.PHONY: tunnel
+tunnel:
+	@[ -n "$$TSS" ] || { echo "TSS 未导出(见 ~/.exports.local)"; exit 1; }
+	@if pm2 describe tunnel >/dev/null 2>&1; then pm2 restart tunnel >/dev/null; else \
+		pm2 start ssh --name tunnel --exp-backoff-restart-delay 100 -- \
+			-q -NT -o BatchMode=yes -o ExitOnForwardFailure=yes \
+			-o ServerAliveInterval=60 -o ServerAliveCountMax=3 "$$TSS" >/dev/null; \
+	fi
+	@pm2 save >/dev/null && echo "tunnel 已交给 pm2(pm2 save 完成;开机自启需一次性执行 pm2 startup)"
+
+# 连库排查(默认只读;--rw 才允许写)。SQL 里的引号按 shell 规则转义。
+.PHONY: sql sql-explain
+sql:
+	node scripts/sql.mjs -c "$(Q)"
+
+sql-explain:
+	node scripts/sql.mjs --explain -c "$(Q)"
+
 # e2e：boot 真 server + DB（SSE/SSR/auth 全链路），仅本机开发环境跑。
 .PHONY: test-e2e
 test-e2e:

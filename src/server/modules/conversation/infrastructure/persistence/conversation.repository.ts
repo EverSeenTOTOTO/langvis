@@ -54,6 +54,7 @@ export class ConversationRepository implements ConversationRepositoryPort {
       groupId: resolvedGroupId,
       order,
       workspacePath: workspacePath ?? null,
+      createdAt: new Date(),
     });
     return await conversationRepository.save(conversation);
   }
@@ -123,7 +124,12 @@ export class ConversationRepository implements ConversationRepositoryPort {
 
     const order = (maxOrder?.max ?? -100) + 100;
 
-    const group = groupRepository.create({ name, userId, order });
+    const group = groupRepository.create({
+      name,
+      userId,
+      order,
+      createdAt: new Date(),
+    });
     return await groupRepository.save(group);
   }
 
@@ -232,7 +238,12 @@ export class ConversationRepository implements ConversationRepositoryPort {
 
     const order = (maxOrder?.max ?? -100) + 100;
 
-    const newGroup = groupRepository.create({ name: groupName, userId, order });
+    const newGroup = groupRepository.create({
+      name: groupName,
+      userId,
+      order,
+      createdAt: new Date(),
+    });
     const savedGroup = await groupRepository.save(newGroup);
     return savedGroup.id;
   }

@@ -25,14 +25,15 @@ let jobs: JobRepository;
 let events: ConversationEventRepository;
 let db: DatabaseService;
 let conversationId: string;
-let turnId: string;
 
 const newJobId = () => `job_${randomUUID().slice(0, 8)}`;
+const newTurnId = () => `evt_${randomUUID().slice(0, 8)}`;
 const lease = (ms: number) => new Date(Date.now() + ms);
+// 每个 turn 至多一个活跃作业(idx_jobs_one_active_per_turn):夹具默认各给一个 turn,要共用得显式传
 const makeJob = (overrides: Partial<Job> = {}): Job => ({
   id: newJobId(),
   conversationId,
-  turnId,
+  turnId: newTurnId(),
   payload: null,
   attempt: 1,
   status: 'pending',
@@ -80,10 +81,9 @@ beforeAll(async () => {
     .send({ name: 'jobs-e2e', config: {} });
   expect(created.status).toBe(201);
   conversationId = created.body.id;
-  const [event] = await events.append(conversationId, [
+  await events.append(conversationId, [
     { type: 'user_input', payload: { content: 'hi', files: null } },
   ]);
-  turnId = event!.id;
 });
 
 afterAll(async () => {
@@ -188,6 +188,43 @@ describe('JobRepository —— 不可逆状态机(真库)', () => {
     expect(
       await jobs.finish(j4.id, 'cancelled', { reason: 'user cancelled' }),
     ).toBe(true);
+  });
+
+  it('时间戳同一个时钟:startedAt/finishedAt 与事件 at 都不早于应用给的 createdAt', async () => {
+    // 库默认 now() 是库时钟(会话 UTC):曾经 startedAt 比 createdAt 早整整 8 小时
+    const j = makeJob();
+    await jobs.insert(j);
+    const claimed = (await jobs.claim(j.id, 'inst_clock', lease(10_000)))!;
+    expect(claimed.startedAt!.getTime()).toBeGreaterThanOrEqual(
+      j.createdAt.getTime(),
+    );
+    expect(await jobs.finish(j.id, 'completed')).toBe(true);
+    const done = (await jobs.findById(j.id))!;
+    expect(done.finishedAt!.getTime()).toBeGreaterThanOrEqual(
+      claimed.startedAt!.getTime(),
+    );
+    const [row] = await events.append(conversationId, [
+      { type: 'assistant_output', runId: j.id, payload: { content: 'x' } },
+    ]);
+    expect(row!.at.getTime()).toBeGreaterThanOrEqual(j.createdAt.getTime());
+  });
+
+  it('同 turn 至多一个活跃作业:并发重试的后到者撞唯一索引', async () => {
+    const first = makeJob();
+    await jobs.insert(first);
+    await expect(
+      jobs.insert(makeJob({ turnId: first.turnId })),
+    ).rejects.toMatchObject({
+      code: '23505',
+    });
+    // 前一个终态之后,同 turn 的新 attempt 才能排队
+    expect(await jobs.claim(first.id, 'inst_a', lease(10_000))).not.toBeNull();
+    expect(await jobs.finish(first.id, 'interrupted')).toBe(true);
+    await expect(
+      jobs.insert(makeJob({ turnId: first.turnId, attempt: 2 })),
+    ).resolves.toBeUndefined();
+    // 收尾:别给后面的用例留排队作业
+    await jobs.requestCancel(conversationId, 'cleanup');
   });
 
   it('看门狗:过期租约收敛——普通 interrupted,带取消标记的 cancelled', async () => {

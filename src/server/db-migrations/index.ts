@@ -6,6 +6,8 @@ import { DropLegacyTables1788134400005 } from './1788134400005-DropLegacyTables'
 import { Jobs1788134400006 } from './1788134400006-Jobs';
 import { JobsFlip1788134400007 } from './1788134400007-JobsFlip';
 import { JobsQueue1788134400008 } from './1788134400008-JobsQueue';
+import { AppClock1788134400009 } from './1788134400009-AppClock';
+import { JobsActiveGuards1788134400010 } from './1788134400010-JobsActiveGuards';
 
 // app 迁移链——auth 4 条由 better-auth submodule 提供，在 datasource-options 里
 // 拼在 authMigrations 之后。新增迁移 append 进此数组（时间戳递增）。
@@ -18,4 +20,6 @@ export const appMigrations = [
   Jobs1788134400006,
   JobsFlip1788134400007,
   JobsQueue1788134400008,
+  AppClock1788134400009,
+  JobsActiveGuards1788134400010,
 ];

@@ -46,6 +46,7 @@ export class ConversationEventEntity implements ConversationEvent {
   @Column({ type: 'jsonb' })
   payload!: ConversationEventPayload;
 
-  @Column({ type: 'timestamp', default: () => 'now()' })
+  // 应用层给值(CLAUDE.md 的时间戳纪律)
+  @Column('timestamp')
   at!: Date;
 }

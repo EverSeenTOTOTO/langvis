@@ -2,7 +2,6 @@ import type { Conversation } from '@/shared/types/entities';
 import {
   BeforeInsert,
   Column,
-  CreateDateColumn,
   Entity,
   Index,
   ManyToOne,
@@ -45,7 +44,8 @@ export class ConversationEntity implements Conversation {
   @Column({ type: 'varchar', length: 1024, nullable: true })
   workspacePath!: string | null;
 
-  @CreateDateColumn({ type: 'timestamp' })
+  // 应用层给值(CLAUDE.md 的时间戳纪律):库默认 now() 是库时钟,与作业行里应用给的时间差一个时区
+  @Column('timestamp')
   createdAt!: Date;
 
   @ManyToOne(() => ConversationGroupEntity, group => group.conversations, {

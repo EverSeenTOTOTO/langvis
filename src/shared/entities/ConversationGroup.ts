@@ -2,7 +2,6 @@ import type { ConversationGroup } from '@/shared/types/entities';
 import {
   BeforeInsert,
   Column,
-  CreateDateColumn,
   Entity,
   ManyToOne,
   OneToMany,
@@ -35,7 +34,7 @@ export class ConversationGroupEntity implements ConversationGroup {
   @Column({ type: 'uuid' })
   userId!: string;
 
-  @CreateDateColumn({ type: 'timestamp' })
+  @Column('timestamp')
   createdAt!: Date;
 
   @ManyToOne(() => UserEntity)
