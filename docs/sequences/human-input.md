@@ -36,7 +36,7 @@ sequenceDiagram
 
 - grant 落在工作目录的 `.langvis/grants.json`，按路径记，跨 run、跨子 agent 继承。命令级的审批不持久，每次都问。
 - 模型直接调 `ask_user` 不经过授权门，但从 `beginAwaitInput` 往下完全一样。
-- 等待期间用户按 Esc 取消的是整个作业，走[取消](cancel.md)那条链路。
+- 等待期间用户按 Esc 取消的是整个作业，走[取消](../../specs/jobs/tech.md)那条链路。
 
 ## 2 提交：送到目标 run
 
