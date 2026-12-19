@@ -9,6 +9,7 @@ import { JobsQueue1788134400008 } from './1788134400008-JobsQueue';
 import { AppClock1788134400009 } from './1788134400009-AppClock';
 import { JobsActiveGuards1788134400010 } from './1788134400010-JobsActiveGuards';
 import { DropGroups1788134400011 } from './1788134400011-DropGroups';
+import { EmailMessageIdUnique1788134400012 } from './1788134400012-EmailMessageIdUnique';
 
 // app 迁移链——auth 4 条由 better-auth submodule 提供，在 datasource-options 里
 // 拼在 authMigrations 之后。新增迁移 append 进此数组（时间戳递增）。
@@ -24,4 +25,5 @@ export const appMigrations = [
   AppClock1788134400009,
   JobsActiveGuards1788134400010,
   DropGroups1788134400011,
+  EmailMessageIdUnique1788134400012,
 ];

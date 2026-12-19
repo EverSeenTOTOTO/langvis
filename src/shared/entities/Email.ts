@@ -9,8 +9,9 @@ export class EmailEntity {
   @PrimaryColumn({ type: 'varchar', length: 50 })
   id!: string;
 
+  // 幂等键:同一封信重复推送只存一份;索引由迁移 1788134400012 建,此处仅声明形状
+  @Index('idx_archived_emails_message_id', { unique: true })
   @Column({ type: 'varchar', length: 500 })
-  @Index()
   messageId!: string;
 
   @Column({ type: 'varchar', length: 255 })

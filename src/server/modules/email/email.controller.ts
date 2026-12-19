@@ -87,7 +87,7 @@ export class EmailController {
       throw new HttpException({ error: 'Unauthorized' }, 401);
     }
 
-    // raw 缺失校验在 ProcessInboundHandler（→ 400）；解析错误由异常过滤器映射（→ 500）。
+    // raw 缺失与解析失败同路:mailparser 抛错 → 异常过滤器 500(这封信丢失,spec §2)。
     const result = await this.emailService.processInbound(emailBody.raw ?? '');
 
     if (!result.success) {

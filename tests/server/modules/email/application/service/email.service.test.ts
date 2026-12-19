@@ -161,6 +161,85 @@ describe('EmailService', () => {
   });
 
   describe('archive', () => {
+    it('入库时带上解析出的附件数量与文件名;没有附件就存 null', async () => {
+      vi.mocked(mockRepo.existsByMessageId).mockResolvedValueOnce(false);
+      vi.mocked(mockRepo.save).mockResolvedValueOnce({} as never);
+      const base = {
+        messageId: 'msg-att',
+        from: 'a@b.c',
+        to: 'to@example.com',
+        subject: 'with attachments',
+        sentAt: new Date(0),
+        receivedAt: new Date(0),
+        content: '<p>hi</p>',
+        raw: { headers: {} },
+      };
+
+      const withFiles = await emailService.archive({
+        ...base,
+        attachmentCount: 2,
+        attachmentNames: ['report.pdf', 'chart.png'],
+      });
+      expect(withFiles).toMatchObject({ success: true });
+      expect(mockRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          attachmentCount: 2,
+          attachmentNames: ['report.pdf', 'chart.png'],
+          // 实际落库形状:metadata = { raw: { headers } }
+          metadata: { raw: { headers: {} } },
+        }),
+      );
+
+      vi.mocked(mockRepo.existsByMessageId).mockResolvedValueOnce(false);
+      await emailService.archive({ ...base, messageId: 'msg-plain' });
+      expect(mockRepo.save).toHaveBeenLastCalledWith(
+        expect.objectContaining({ attachmentCount: 0, attachmentNames: null }),
+      );
+    });
+
+    it('先查后插之间同一封信又被推了一次:撞唯一索引,与"已存在"同义回成功', async () => {
+      vi.mocked(mockRepo.existsByMessageId).mockResolvedValueOnce(false);
+      vi.mocked(mockRepo.save).mockRejectedValueOnce(
+        Object.assign(
+          new Error(
+            'duplicate key value violates unique constraint "idx_archived_emails_message_id"',
+          ),
+          {
+            code: '23505',
+          },
+        ),
+      );
+      await expect(
+        emailService.archive({
+          messageId: 'msg-race',
+          from: 'a@b.c',
+          to: 'to@example.com',
+          subject: 'race',
+          sentAt: new Date(0),
+          receivedAt: new Date(0),
+          content: '<p>x</p>',
+        }),
+      ).resolves.toEqual({ success: true });
+    });
+
+    it('其他落库错误照常回失败并带原因', async () => {
+      vi.mocked(mockRepo.existsByMessageId).mockResolvedValueOnce(false);
+      vi.mocked(mockRepo.save).mockRejectedValueOnce(
+        new Error('connection refused'),
+      );
+      await expect(
+        emailService.archive({
+          messageId: 'msg-db-down',
+          from: 'a@b.c',
+          to: 'to@example.com',
+          subject: 'down',
+          sentAt: new Date(0),
+          receivedAt: new Date(0),
+          content: 'x',
+        }),
+      ).resolves.toEqual({ success: false, error: 'connection refused' });
+    });
+
     it('should archive new email successfully', async () => {
       vi.mocked(mockRepo.existsByMessageId).mockResolvedValueOnce(false);
       vi.mocked(mockRepo.save).mockResolvedValueOnce({

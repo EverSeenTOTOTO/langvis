@@ -1,5 +1,6 @@
 import { EmailEntity } from '@/shared/entities/Email';
 import type {
+  EmailListItem,
   EmailListParams,
   EmailListResponse,
   EmailRepositoryPort,
@@ -53,12 +54,30 @@ export class EmailRepository implements EmailRepositoryPort {
       where.status = params.status;
     }
 
-    const [items, total] = await this.repository.findAndCount({
+    // 只取列表页要用的列:正文与邮件头留给详情接口
+    const [rows, total] = await this.repository.findAndCount({
+      // 未选的列在实体上仍是 undefined 的类字段(键存在、值为空),JSON 序列化时自然不出现
+      select: {
+        id: true,
+        messageId: true,
+        from: true,
+        fromName: true,
+        to: true,
+        subject: true,
+        sentAt: true,
+        receivedAt: true,
+        createdAt: true,
+        attachmentCount: true,
+        attachmentNames: true,
+        status: true,
+        archivedAt: true,
+      },
       where,
       order: { sentAt: 'DESC' },
       skip,
       take: pageSize,
     });
+    const items = rows as EmailListItem[];
 
     return { items, total, page, pageSize };
   }

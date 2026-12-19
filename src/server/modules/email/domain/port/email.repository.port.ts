@@ -10,8 +10,11 @@ export interface EmailListParams {
   pageSize?: number;
 }
 
+/** 列表项:不含正文与邮件头——列表页用不上,正文只在打开详情时拉(每行正文约 18KB)。 */
+export type EmailListItem = Omit<EmailEntity, 'content' | 'metadata'>;
+
 export interface EmailListResponse {
-  items: EmailEntity[];
+  items: EmailListItem[];
   total: number;
   page: number;
   pageSize: number;

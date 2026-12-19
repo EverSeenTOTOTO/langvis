@@ -4,7 +4,6 @@ import { generateId } from '@/shared/utils';
 import Logger from '@/server/utils/logger';
 import { sanitizeHtml } from '@/server/utils/sanitizeHtml';
 import { htmlToMarkdown } from '@/server/utils/htmlToMarkdown';
-import type { simpleParser as SimpleParserFn } from 'mailparser';
 import { EMAIL_REPOSITORY } from '../../email.di-tokens';
 import { Inject } from '@nestjs/common';
 import {
@@ -32,6 +31,12 @@ export type {
   EmailListResponse,
   CreateEmailData,
   InboundEmailResult,
+};
+
+/** QueryFailedError 会把驱动错误的字段抄到自身,但不保证——两处都查。 */
+const isUniqueViolation = (err: unknown): boolean => {
+  const e = err as { code?: string; driverError?: { code?: string } };
+  return e?.code === '23505' || e?.driverError?.code === '23505';
 };
 
 export interface ArchivePromptInput {
@@ -82,7 +87,6 @@ export class EmailService {
         return { success: true };
       }
 
-      const attachmentNames = this.extractAttachmentNames(data.raw);
       this.logger.info(
         `Creating email record: from=${data.from}, to=${data.to}, subject=${data.subject}`,
       );
@@ -100,7 +104,7 @@ export class EmailService {
       email.content = data.content;
       email.attachmentCount = data.attachmentCount ?? 0;
       email.attachmentNames =
-        attachmentNames.length > 0 ? attachmentNames : null;
+        (data.attachmentNames?.length ?? 0) > 0 ? data.attachmentNames! : null;
       email.metadata = data.raw ? { raw: data.raw } : null;
 
       await this.repo.save(email);
@@ -110,6 +114,8 @@ export class EmailService {
       );
       return { success: true, id: email.id };
     } catch (error) {
+      // 先查后插之间同一封信又被推了一次:撞 idx_archived_emails_message_id,与"已存在"同义,照常回成功
+      if (isUniqueViolation(error)) return { success: true };
       const errorMsg = error instanceof Error ? error.message : String(error);
       this.logger.error(`Failed to archive email: ${errorMsg}`);
       return { success: false, error: errorMsg };
@@ -190,18 +196,6 @@ export class EmailService {
     return `/document_archive 归档邮件：${input.subject}\n\n发件人：${fromDisplay}\n发件时间：${input.sentAt}\n\n内容：\n${body}`;
   }
 
-  private extractAttachmentNames(raw?: Record<string, unknown>): string[] {
-    const names: string[] = [];
-    if (!raw) return names;
-
-    let i = 1;
-    while (raw[`attachment-${i}`]) {
-      names.push(raw[`attachment-${i}`] as string);
-      i++;
-    }
-    return names;
-  }
-
   async processInbound(rawEmail: string): Promise<InboundEmailResult> {
     const { simpleParser } = await import('mailparser');
     const parsed = await Promise.race([
@@ -219,13 +213,6 @@ export class EmailService {
     this.logger.info(
       `Email parsed: messageId=${parsed.messageId}, from=${parsed.from?.value?.[0]?.address}, subject=${parsed.subject}`,
     );
-
-    const forwardedInfo = this.extractForwardedInfo(parsed);
-    if (forwardedInfo) {
-      this.logger.info(
-        `Detected forwarded email: ${JSON.stringify(forwardedInfo)}`,
-      );
-    }
 
     const toAddress = Array.isArray(parsed.to)
       ? parsed.to[0]?.value?.[0]?.address
@@ -252,10 +239,8 @@ export class EmailService {
       attachmentNames: parsed.attachments
         ?.map(a => a.filename)
         .filter((n): n is string => Boolean(n)),
-      raw: {
-        headers: Object.fromEntries(parsed.headers),
-        forwarded: forwardedInfo,
-      },
+      // 只存邮件头;原始 MIME 不落库(正文已清洗入库,全量原文对归档没有用处却占存储)
+      raw: { headers: Object.fromEntries(parsed.headers) },
     };
 
     const result = await this.archive(emailData);
@@ -264,35 +249,5 @@ export class EmailService {
       id: result.id,
       error: result.error,
     };
-  }
-
-  private extractForwardedInfo(
-    parsed: Awaited<ReturnType<typeof SimpleParserFn>>,
-  ): { originalFrom?: string; forwardedVia?: string } | undefined {
-    const headers = parsed.headers;
-    const fromAddress = parsed.from?.value?.[0]?.address;
-
-    const resentFrom = headers.get('resent-from');
-    if (resentFrom) {
-      return {
-        originalFrom: this.parseAddress(String(resentFrom)),
-        forwardedVia: fromAddress?.split('@')[1],
-      };
-    }
-
-    const xForwardedFor = headers.get('x-forwarded-for');
-    if (xForwardedFor) {
-      return {
-        originalFrom: String(xForwardedFor),
-        forwardedVia: fromAddress?.split('@')[1],
-      };
-    }
-
-    return undefined;
-  }
-
-  private parseAddress(header: string): string {
-    const match = header.match(/<([^>]+)>/) || header.match(/(\S+@\S+)/);
-    return match ? match[1] : header;
   }
 }

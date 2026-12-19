@@ -7,11 +7,3 @@ export class EmailNotFoundError extends ExceptionBase {
     super(`Email ${id} not found`);
   }
 }
-
-export class MissingRawEmailContentError extends ExceptionBase {
-  readonly code = 'MISSING_RAW_EMAIL_CONTENT';
-  readonly statusCode = 400;
-  constructor() {
-    super('Missing raw email content');
-  }
-}
