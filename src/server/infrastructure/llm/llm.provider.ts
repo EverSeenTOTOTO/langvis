@@ -6,6 +6,10 @@ import type {
   ChatCompletionMessageParam,
 } from 'openai/resources/chat/completions';
 import logger from '@/server/utils/logger';
+import { signals } from '@/server/shared/signal';
+import { estimateTokens } from '@/server/utils/estimateTokens';
+import { classifyError } from '@/server/modules/agent/domain/errors/error-code';
+import type { LlmCallRecord } from '@/shared/types/observability';
 import { ModelRegistryService } from '@/server/infrastructure/model-registry/model-registry.service';
 import { stripThinking } from '@/server/modules/agent/domain/model/llm-text';
 import { resolveSafePath } from '@/server/utils/pathSafety';
@@ -157,6 +161,55 @@ function reportRetry(
   );
 }
 
+/** 服务商回报的用量（OpenAI 兼容字段；各家细节不同，缺的字段保持空）。 */
+interface ProviderUsage {
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number | null;
+}
+
+function readUsage(usage: unknown): ProviderUsage | null {
+  const u = usage as
+    | {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        prompt_tokens_details?: { cached_tokens?: number };
+      }
+    | undefined;
+  if (typeof u?.prompt_tokens !== 'number') return null;
+  return {
+    promptTokens: u.prompt_tokens,
+    completionTokens: u.completion_tokens ?? 0,
+    cachedTokens: u.prompt_tokens_details?.cached_tokens ?? null,
+  };
+}
+
+/** 服务商不认 stream_options（400 且提到它）——按模型记下来，这一调用立刻去掉该参数重发。 */
+function rejectsStreamOptions(err: unknown): boolean {
+  return (
+    (err as APIError)?.status === 400 &&
+    /stream_options/i.test((err as Error)?.message ?? '')
+  );
+}
+
+const noStreamUsage = new Set<string>();
+
+/** 一次对服务商的调用结束：发出事实，归属（运行 / 步 / 工具调用）由记录器按 TraceContext 补。 */
+function emitLlmCall(
+  record: Omit<
+    LlmCallRecord,
+    'promptTokens' | 'completionTokens' | 'cachedTokens'
+  > & { usage: ProviderUsage | null },
+): void {
+  const { usage, ...rest } = record;
+  signals.emit('llm.call', {
+    ...rest,
+    promptTokens: usage?.promptTokens ?? null,
+    completionTokens: usage?.completionTokens ?? null,
+    cachedTokens: usage?.cachedTokens ?? null,
+  });
+}
+
 export class LlmProvider implements LlmPort {
   private clientCache = new Map<string, OpenAI>();
   /** 语音文件的存放目录（与 FileService 同一个 upload/），写入靠 tts，读取靠 stt。 */
@@ -235,29 +288,50 @@ export class LlmProvider implements LlmPort {
 
     logLLMRequest(resolved, data, defaultParams.temperature, messages);
 
-    // 单次尝试的完整流式调用（create + 消费）；首 delta 前失败可重试
-    const makeAttempt = async function* (): AsyncGenerator<
-      LlmStreamChunk,
-      LlmChatResult
-    > {
-      const response = await client.chat.completions.create(
+    // 服务商回报的用量在最后一块（stream_options.include_usage）；注册表可按模型关掉，首次被拒也自动回退。
+    const wantsStreamUsage =
+      modelDef?.streamUsage !== false && !noStreamUsage.has(resolved);
+    let finishReason: string | null = null;
+    let responseId: string | undefined;
+    let usage: ProviderUsage | null = null;
+
+    const openStream = async (withUsage: boolean) =>
+      client.chat.completions.create(
         {
           model: modelCode,
           ...defaultParams,
           ...data,
           messages,
           stream: true as const,
+          ...(withUsage && { stream_options: { include_usage: true } }),
         },
         { signal },
       );
 
+    // 单次尝试的完整流式调用（create + 消费）；首 delta 前失败可重试
+    const makeAttempt = async function* (): AsyncGenerator<
+      LlmStreamChunk,
+      LlmChatResult
+    > {
+      let response;
+      try {
+        response = await openStream(wantsStreamUsage);
+      } catch (err) {
+        if (!wantsStreamUsage || !rejectsStreamOptions(err)) throw err;
+        noStreamUsage.add(resolved);
+        logger.warn(
+          `stream_options rejected by ${resolved}; retrying without usage — set streamUsage: false in providers.json`,
+        );
+        response = await openStream(false);
+      }
+
       let content = '';
-      let responseId: string | undefined;
 
       for await (const chunk of response) {
         responseId ??= chunk?.id || undefined;
+        usage = readUsage(chunk?.usage) ?? usage;
         const choice = chunk?.choices?.[0];
-        const finishReason = choice?.finish_reason;
+        finishReason = choice?.finish_reason ?? finishReason;
         const delta = choice?.delta as
           | {
               content?: string;
@@ -289,9 +363,73 @@ export class LlmProvider implements LlmPort {
       return { content, ...(responseId && { responseId }) };
     };
 
-    return yield* withStreamRetry(makeAttempt, signal, retry =>
-      reportRetry(resolved, providerId, retry),
-    );
+    // 一次调用的完整事实（含透明重试）在结束时发出：用量、耗时、首片——记录器按上下文归属到运行。
+    const startedAt = Date.now();
+    let ttftMs: number | null = null;
+    let attempts = 1;
+    let content = '';
+    const estPromptTokens = estimateTokens(rawMessages as LlmMessage[]);
+    try {
+      const inner = withStreamRetry(makeAttempt, signal, retry =>
+        reportRetry(resolved, providerId, retry),
+      );
+      const result = yield* (async function* () {
+        let next = await inner.next();
+        while (!next.done) {
+          const chunk = next.value;
+          if (typeof chunk === 'string') {
+            content += chunk;
+            ttftMs ??= Date.now() - startedAt;
+          } else if ('upstreamRetry' in chunk) {
+            attempts += 1;
+          } else {
+            ttftMs ??= Date.now() - startedAt;
+          }
+          yield chunk;
+          next = await inner.next();
+        }
+        return next.value;
+      })();
+      emitLlmCall({
+        kind: 'chat',
+        providerId,
+        modelId: resolved,
+        responseId: result.responseId ?? null,
+        finishReason,
+        attempts,
+        usage,
+        estPromptTokens,
+        estCompletionTokens: estimateTokens([
+          { role: Role.ASSIST, content: result.content },
+        ]),
+        ttftMs,
+        durationMs: Date.now() - startedAt,
+        status: 'ok',
+        errorCode: null,
+        units: null,
+      });
+      return result;
+    } catch (err) {
+      emitLlmCall({
+        kind: 'chat',
+        providerId,
+        modelId: resolved,
+        responseId: responseId ?? null,
+        finishReason,
+        attempts,
+        usage,
+        estPromptTokens,
+        estCompletionTokens: content
+          ? estimateTokens([{ role: Role.ASSIST, content }])
+          : null,
+        ttftMs,
+        durationMs: Date.now() - startedAt,
+        status: 'error',
+        errorCode: classifyError(err),
+        units: null,
+      });
+      throw err;
+    }
   }
 
   async chatContent(
@@ -318,50 +456,103 @@ export class LlmProvider implements LlmPort {
     logLLMRequest(resolved, data, defaultParams.temperature, messages);
 
     const startedAt = Date.now();
-    return withRetry(
-      async () => {
-        try {
-          const response = await client.chat.completions.create(
-            {
-              model: modelCode,
-              ...defaultParams,
-              ...data,
-              messages,
-              stream: false,
-            },
-            { signal },
-          );
+    const estPromptTokens = estimateTokens(rawMessages as LlmMessage[]);
+    let attempts = 1;
+    let finishReason: string | null = null;
+    let usage: ProviderUsage | null = null;
+    let responseId: string | null = null;
+    let content = '';
+    const base = {
+      providerId,
+      modelId: resolved,
+      estPromptTokens,
+      ttftMs: null as number | null,
+      durationMs: 0,
+      units: null,
+    };
+    try {
+      const text = await withRetry(
+        async () => {
+          try {
+            const response = await client.chat.completions.create(
+              {
+                model: modelCode,
+                ...defaultParams,
+                ...data,
+                messages,
+                stream: false,
+              },
+              { signal },
+            );
 
-          const content = response.choices[0]?.message?.content ?? '';
-          const finishReason = response.choices[0]?.finish_reason;
+            content = response.choices[0]?.message?.content ?? '';
+            finishReason = response.choices[0]?.finish_reason ?? null;
+            responseId = response.id ?? null;
+            usage = readUsage(response.usage);
 
-          if (finishReason === 'content_filter') {
-            throw new Error('Content filter triggered - response incomplete.');
+            if (finishReason === 'content_filter') {
+              throw new Error(
+                'Content filter triggered - response incomplete.',
+              );
+            }
+            if (finishReason === 'length') {
+              logger.warn('LLM response truncated: max_tokens limit reached');
+            }
+
+            logger.info('LLM call done', {
+              model: resolved,
+              durationMs: Date.now() - startedAt,
+            });
+            return stripThinking(content);
+          } catch (err) {
+            const apiError = err as APIError;
+            logger.error('LLM call failed', {
+              model: resolved,
+              provider: providerId,
+              status: apiError?.status ?? 'unknown',
+              durationMs: Date.now() - startedAt,
+              error: apiError?.error ?? apiError?.message ?? String(err),
+            });
+            throw err;
           }
-          if (finishReason === 'length') {
-            logger.warn('LLM response truncated: max_tokens limit reached');
-          }
-
-          logger.info('LLM call done', {
-            model: resolved,
-            durationMs: Date.now() - startedAt,
-          });
-          return stripThinking(content);
-        } catch (err) {
-          const apiError = err as APIError;
-          logger.error('LLM call failed', {
-            model: resolved,
-            provider: providerId,
-            status: apiError?.status ?? 'unknown',
-            durationMs: Date.now() - startedAt,
-            error: apiError?.error ?? apiError?.message ?? String(err),
-          });
-          throw err;
-        }
-      },
-      signal,
-      retry => reportRetry(resolved, providerId, retry),
-    );
+        },
+        signal,
+        retry => {
+          attempts += 1;
+          reportRetry(resolved, providerId, retry);
+        },
+      );
+      // 压缩与工具内的元数据提取都走这里：记录器按上下文把它归到压缩或工具调用。
+      emitLlmCall({
+        ...base,
+        kind: 'compaction',
+        responseId,
+        finishReason,
+        attempts,
+        usage,
+        estCompletionTokens: estimateTokens([{ role: Role.ASSIST, content }]),
+        durationMs: Date.now() - startedAt,
+        status: 'ok',
+        errorCode: null,
+      });
+      return text;
+    } catch (err) {
+      emitLlmCall({
+        ...base,
+        kind: 'compaction',
+        responseId,
+        finishReason,
+        attempts,
+        usage,
+        estCompletionTokens: content
+          ? estimateTokens([{ role: Role.ASSIST, content }])
+          : null,
+        durationMs: Date.now() - startedAt,
+        status: 'error',
+        errorCode: classifyError(err),
+      });
+      throw err;
+    }
   }
 
   async embed(
@@ -384,28 +575,71 @@ export class LlmProvider implements LlmPort {
     };
 
     // provider 单批有上限——自动分批串行，按输入顺序拼回，对调用方透明。
+    const startedAt = Date.now();
+    const estPromptTokens = estimateTokens(
+      texts.map(text => ({ role: Role.USER, content: text })),
+    );
     const out: { embedding: number[] }[] = [];
-    for (let i = 0; i < texts.length; i += EMBED_BATCH_SIZE) {
-      const batch = texts.slice(i, i + EMBED_BATCH_SIZE);
-      const response = await fetch(
-        url,
-        withProxy({
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ model: modelCode, texts: batch }),
-          signal,
-        }),
-      );
+    let batches = 0;
+    try {
+      for (let i = 0; i < texts.length; i += EMBED_BATCH_SIZE) {
+        batches += 1;
+        const batch = texts.slice(i, i + EMBED_BATCH_SIZE);
+        const response = await fetch(
+          url,
+          withProxy({
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ model: modelCode, texts: batch }),
+            signal,
+          }),
+        );
 
-      if (!response.ok) {
-        const text = await response.text();
-        throw new Error(`Embedding API failed: ${response.status} - ${text}`);
+        if (!response.ok) {
+          const text = await response.text();
+          throw new Error(`Embedding API failed: ${response.status} - ${text}`);
+        }
+
+        const result = (await response.json()) as { embeddings: number[][] };
+        for (const emb of result.embeddings) out.push({ embedding: emb });
       }
-
-      const result = (await response.json()) as { embeddings: number[][] };
-      for (const emb of result.embeddings) out.push({ embedding: emb });
+      // 向量化服务不报用量：只有本地估算，记录里标「估算」。
+      emitLlmCall({
+        kind: 'embedding',
+        providerId,
+        modelId: resolved,
+        responseId: null,
+        finishReason: null,
+        attempts: 1,
+        usage: null,
+        estPromptTokens,
+        estCompletionTokens: 0,
+        ttftMs: null,
+        durationMs: Date.now() - startedAt,
+        status: 'ok',
+        errorCode: null,
+        units: { texts: texts.length, batches },
+      });
+      return out;
+    } catch (err) {
+      emitLlmCall({
+        kind: 'embedding',
+        providerId,
+        modelId: resolved,
+        responseId: null,
+        finishReason: null,
+        attempts: 1,
+        usage: null,
+        estPromptTokens,
+        estCompletionTokens: 0,
+        ttftMs: null,
+        durationMs: Date.now() - startedAt,
+        status: 'error',
+        errorCode: classifyError(err),
+        units: { texts: texts.length, batches },
+      });
+      throw err;
     }
-    return out;
   }
 
   async tts(
