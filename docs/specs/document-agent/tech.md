@@ -44,7 +44,7 @@ flowchart LR
 ### 决策 1：向量模型用自托管 bge-m3（1024 维），不用托管 API
 
 - **备选**：302AI / OpenAI text-embedding-ada-002（1536 维）——最初的做法。
-- **为什么选它**：`eb7d1270` 把对话、向量、语音一并迁到自托管服务，去掉外部付费接口与网络依赖（spec §6）；bge-m3 多语言，对中文语料友好。
+- **为什么选它**：`eb7d1270` 把对话、向量、语音一并迁到自托管服务，去掉外部付费接口与网络依赖（spec §5）；bge-m3 多语言，对中文语料友好。
 - **何时重新考虑**：自托管质量跟不上，或需要更长上下文的向量模型。
 
 ### 决策 2：分块默认按段落（1000 / 200 字符），固定切分作备选，语义分块不做
@@ -69,7 +69,7 @@ flowchart LR
 
 - **备选**：对全部分块 map-reduce 提取再合并；人工填写。
 - **为什么选它**：一次调用、成本可控；8000 字符足以判断多数文档的标题与分类。`summary` 截到 50 字、`category` 缺失归 `other`、关键词容错（字符串或数组皆可）。
-- **何时重新考虑**：spec §9 待办——长文摘要与分类不准时改为分段提取。
+- **何时重新考虑**：spec §8 待办——长文摘要与分类不准时改为分段提取。
 
 ### 决策 6：HNSW 余弦索引由启动钩子幂等补建，不走 ORM 迁移
 
@@ -115,7 +115,7 @@ flowchart LR
 | keywords              | simple-array not null | 逗号拼接存储；LIKE 匹配的对象之一                                           |
 | category              | varchar(50) not null  | `tech_blog` / `social_media` / `paper` / `documentation` / `news` / `other` |
 | sourceUrl             | varchar(2000) null    | 来源链接                                                                    |
-| sourceType            | varchar(20) null      | 类型只含 `web` / `file` / `text`；技能会写 `email`，见 §12                  |
+| sourceType            | varchar(20) null      | 类型只含 `web` / `file` / `text`；技能会写 `email`，见 §8                   |
 | rawContent            | text not null         | 完整原文                                                                    |
 | metadata              | jsonb null            | 按分类的专属字段（`DocumentMetadata`）                                      |
 | createdAt / updatedAt | timestamp             | 应用层时间                                                                  |
@@ -247,28 +247,28 @@ sequenceDiagram
     A->>U: ask_user 全文 / 链接 / 取消
 ```
 
-**要点**：邮件状态在 HTTP 返回前就置为 `archived`（表示"已交给 agent"，spec §5.2）；正文由 `htmlToMarkdown` 转换，仅在此处清洗；会话归入 `Email Archive` 分组。
+**要点**：邮件状态在 HTTP 返回前就置为 `archived`（表示"已交给 agent"，spec §4.2）；正文由 `htmlToMarkdown` 转换，仅在此处清洗；会话归入 `Email Archive` 分组。
 
 **异常**：`archiveFlow` 被 `void` 调用，失败只记日志，HTTP 已返回 200——用户在会话里看到失败；邮件 ID 不存在 → `EmailNotFoundError`。
 
-## 7. 非功能性设计
+## 6. 非功能性设计
 
 **性能与容量**：个人规模——千级文档、万级分块；HNSW 毫秒级；列表 `LIKE '%kw%'` 全表扫描可接受；向量按 32 条一批调用。
 
-**一致性与并发**：单库单事务，无跨服务写；入库原子靠 `tx.transaction`；删除靠外键级联。没有并发归档守卫——同一来源并发归档会产生重复（spec §9 待办的一部分）。
+**一致性与并发**：单库单事务，无跨服务写；入库原子靠 `tx.transaction`；删除靠外键级联。没有并发归档守卫——同一来源并发归档会产生重复（spec §8 待办的一部分）。
 
 **可用性**：向量或对话模型不可用时归档明确失败，不降级为无向量入库；HNSW 索引在启动时补建，库不可达则启动失败。
 
 **安全**：登录即可读写全部（设计如此）；`rawFile` 读取限定在 `workDir` 内，由 `WorkspacePort` 负责。
 
-## 9. 测试范围
+## 7. 测试范围
 
 - **必须覆盖**：事务回滚——分块写失败不留文档；级联删除；段落切块的尾块合并与长段切分；空原文被拒绝；检索的阈值过滤与 limit；元数据解析容错（非 JSON、关键词为字符串）；邮件归档入口创建会话并置状态。已有：`tests/server/modules/document/application/document.service.test.ts`、`tests/server/modules/agent/implementations/tools/DocumentStore/index.test.ts`。
 - **不测与原因**：向量质量本身——取决于模型，属评测范畴，不是单元测试能断言的。
 
-## 12. 风险与待确认
+## 8. 风险与待确认
 
 - **`sourceType` 类型与技能不一致**：类型只含 `web` / `file` / `text`，技能按 spec 写 `email`。值能落库（varchar），但 TS 类型与前端 `SOURCE_TYPE_COLORS` 都不认识它，列表没有颜色标签。要么扩类型，要么改技能。
-- **无并发归档守卫**：见 §7。
+- **无并发归档守卫**：见 §6。
 - **`sourceUrl` 上限 2000 字符**：带长 query 的 URL 入库时会报错。
 - **关键词 `LIKE '%x%'` 无索引**：个人规模无妨，库变大需 `pg_trgm` 或全文索引。

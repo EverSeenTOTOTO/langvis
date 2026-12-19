@@ -204,7 +204,7 @@ sequenceDiagram
 
 要点：不能沿用父调用自己的 callId——客户端对 `call_subagents` 的 callId 是静默的，不会弹表单。并行的子任务可以同时有多条待答，靠 `requestId` 区分。子 agent 与父 agent 在同一进程，跨实例只需要按父作业路由。
 
-## 7. 非功能性设计
+## 6. 非功能性设计
 
 **一致性与并发**：等待是 run 内的 Promise，答案同步 resolve；同一作业多条待答（并行子 agent）各用 `requestId` 区分；重复提交返回 `already_submitted`；持有实例不响应（3s）或租约过期 → `not_found`。
 
@@ -212,12 +212,12 @@ sequenceDiagram
 
 **安全**：归属校验先于提交与查询；404 响应体一致，不泄漏作业是否存在；grant 只落在工作目录，随工作区走；`requestId` 由客户端回传，服务端按登记表解析——未登记的 id 落不到任何 run。
 
-## 9. 测试范围
+## 7. 测试范围
 
 - **必须覆盖**（已有）：`AskUser` 与授权门——`tests/server/modules/agent/infrastructure/authorization.provider.test.ts`、`tests/server/modules/agent/implementations/tools/Bash/index.test.ts`；上报路由——`tests/server/modules/agent/implementations/tools/CallSubagents/index.test.ts`、`tests/server/modules/agent/application/service/agent-run-executor.launch.test.ts`、`tests/server/modules/job/application/job-control.test.ts`、`tests/server/controller/HumanInputController.test.ts`。
 - **不测与原因**：CLI 表单渲染——在 langvis-cli 仓库。
 
-## 12. 风险与待确认
+## 8. 风险与待确认
 
 - **`requestId` 信任客户端回传**：服务端按登记表解析，未登记的 id 落不到任何 run，但登记表本身没有签名——同一作业内的所有者本就有权作答，风险可接受。
 - **控制通道 3 秒超时按 404 处理**：持有者活着但慢时，用户会看到"不存在"，需要刷新重试——没有区分"慢"与"不在"。

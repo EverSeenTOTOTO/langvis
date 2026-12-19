@@ -313,7 +313,7 @@ sequenceDiagram
 
 **可用性**：单个工具失败只影响该步；守卫拦下是正常完成而非失败。
 
-## 9. 测试范围
+## 8. 测试范围
 
 - **必须覆盖**（已有）：
   - 预设与固定段：`tests/server/modules/agent/application/service/agent.service.test.ts`。
@@ -324,7 +324,7 @@ sequenceDiagram
   - 全链路（真 PG + Redis + 假上游）：`tests/e2e/context.test.ts`。
 - **不测与原因**：工具内容质量（模型是否选对工具）——属评测范畴。
 
-## 12. 风险与待确认
+## 9. 风险与待确认
 
 - **`PERSISTED_EVENT_TYPES` 分两处**：`agent-run-executor.ts` 与 `job-runner.ts` 各有一份，加新落库工件时漏改一处就会丢行——没有类型系统兜底。
 - **内容审查接入点空置**：管线留了位置，但没有任何实现；工具产出直通模型。

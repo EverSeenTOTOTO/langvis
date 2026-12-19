@@ -4,7 +4,7 @@
 > 所属方案：[tech.md](tech.md)　接口：[tech.api.md](tech.api.md)
 >
 > 基线写完整的前端设计；变更只写改动涉及的部分，且写改动后的完整内容，未变的章节整节删掉。不复述 spec，引用它的章节号。
-> 按功能点组织：一个功能点 = 一个页面或一个交互，对应 spec §5.x，它的组件、状态、接口、UI 状态、交互全在这一节里。跨功能点的东西只在 §1 写一次。
+> 按功能点组织：一个功能点 = 一个页面或一个交互，对应 spec §4.x，它的组件、状态、接口、UI 状态、交互全在这一节里。跨功能点的东西只在 §1 写一次。
 
 ## 1. 全局
 
@@ -12,15 +12,15 @@
 
 | 路由       | 页面 | 功能点 | 谁能访问 | 从哪进入            |
 | ---------- | ---- | ------ | -------- | ------------------- |
-| /documents | 文档 | §3.1   | 已登录   | 顶部导航"Documents" |
+| /documents | 文档 | §2.1   | 已登录   | 顶部导航"Documents" |
 
 **组件树**
 
 ```text
 Documents (src/client/pages/Documents/index.tsx)
-├── 搜索表单 (Form: keyword / category / timeRange)   → §3.1
-├── Table (antd, 分页)                                  → §3.1
-└── 详情 Modal                                          → §3.1
+├── 搜索表单 (Form: keyword / category / timeRange)   → §2.1
+├── Table (antd, 分页)                                  → §2.1
+└── 详情 Modal                                          → §2.1
 ```
 
 **共享状态**
@@ -31,9 +31,9 @@ Documents (src/client/pages/Documents/index.tsx)
 
 **约定**：接口调用先声明在 store 模块（`@api('/api/documents')`），组件只消费 store；异步状态用 `useAsyncFn`，不手写 loading；分页用 `usePagination` hook，返回 `dataSource` / `pagination` / `loading` / `search` / `reset` / `refresh`。
 
-## 3. 功能点
+## 2. 功能点
 
-### 3.1 文档页（spec §5.5）
+### 2.1 文档页（spec §4.5）
 
 一句话：浏览、筛选、查看、删除文档库。入口见 §1 路由表。
 
