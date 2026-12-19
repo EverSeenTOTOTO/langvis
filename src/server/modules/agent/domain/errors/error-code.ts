@@ -1,4 +1,6 @@
 import type { RunErrorCode } from '@/shared/types/events';
+import type { ToolFailureCategory } from '@/shared/types/observability';
+import { PermissionDeniedError, ToolInputError } from './index';
 
 // OpenAI SDK 错误形态（跨 provider 兼容的最小面）：status 为 HTTP 状态码。
 interface ProviderErrorShape {
@@ -59,4 +61,18 @@ export function classifyError(err: unknown): RunErrorCode {
   }
 
   return 'internal';
+}
+
+/** 工具调用的失败类别（运行记录按它聚合）：先看错误类，再看中止与超时，其余都是执行失败。 */
+export function toolFailureCategory(
+  error: unknown,
+  aborted: boolean,
+): ToolFailureCategory {
+  if (aborted || (error as { name?: string })?.name === 'AbortError') {
+    return 'cancelled';
+  }
+  if (error instanceof ToolInputError) return 'invalid_input';
+  if (error instanceof PermissionDeniedError) return 'denied';
+  if (classifyError(error) === 'timeout') return 'timeout';
+  return 'execution';
 }

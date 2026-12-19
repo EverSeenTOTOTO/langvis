@@ -1,6 +1,7 @@
 // RunEvent 领域事实、EnrichedEvent 富化元数据、StreamFrame 传输帧。
 
 import type { JobStatus } from './job';
+import type { ToolFailureCategory } from './observability';
 import type { ToolDigest } from './conversation-event';
 
 // ─── 领域事件 ───
@@ -14,6 +15,10 @@ export type RunErrorCode =
   | 'context_overflow'
   | 'parse'
   | 'internal';
+
+/** 基础设施造成的错：作业落「中断」而不是「失败」，可重试——作业运行器与运行记录器共用这一份口径。 */
+export const INFRA_ERROR_CODES: ReadonlySet<RunErrorCode> =
+  new Set<RunErrorCode>(['provider', 'timeout', 'rate_limited']);
 
 // Agent 运行过程中的全部事实。 纯业务语义，不含传输/执行元数据。
 export type RunEvent =
@@ -39,6 +44,8 @@ export type RunEvent =
       toolName: string;
       error: string;
       code?: RunErrorCode;
+      /** 失败类别：参数不合法 / 执行失败 / 超时 / 被拒 / 被取消——运行记录按它聚合。 */
+      category?: ToolFailureCategory;
     }
   | { type: 'final' }
   | { type: 'cancelled'; reason: string }

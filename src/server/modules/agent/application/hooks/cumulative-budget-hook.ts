@@ -40,6 +40,6 @@ export class CumulativeBudgetHook implements Hook {
       `cumulative budget exceeded (run ${ctx.runId}): pool=${consumed} > ${budget}; responding and breaking`,
     );
     yield* responseUser(ctx, budgetMessage(consumed, budget));
-    throw new StopLoop();
+    throw new StopLoop(undefined, 'budget');
   }
 }

@@ -9,6 +9,7 @@ import type {
   AgentRunContext,
   ToolRunResult,
 } from '@/server/modules/agent/domain/port/agent-run-context.port';
+import { noopTelemetry } from '@/server/shared/run-telemetry';
 import type { CachePort } from '@/server/modules/agent/domain/port/cache.port';
 import type { LlmMessage } from '@/shared/types/entities';
 import type { AuthorizationPort } from '@/server/modules/agent/domain/port/authorization.port';
@@ -72,6 +73,7 @@ function makeCtx(runtimeConfig: Record<string, unknown> = {}): AgentRunContext {
     prefix: [],
     log: [],
     projected: [],
+    telemetry: noopTelemetry,
     projector: {
       project: async () => ({
         messages: [] as LlmMessage[],

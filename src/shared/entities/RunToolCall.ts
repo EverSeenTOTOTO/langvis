@@ -46,7 +46,7 @@ export class RunToolCallEntity implements RunToolCall {
   offloaded!: boolean;
 
   /** 向用户提问 / 审批的调用才有：谁答的。 */
-  @Column({ type: 'uuid', nullable: true })
+  @Column({ type: 'varchar', length: 64, nullable: true })
   answeredBy!: string | null;
 
   @Column({ type: 'timestamp' })

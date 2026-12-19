@@ -14,6 +14,13 @@ import type {
   ToolDigest,
 } from '@/shared/types/conversation-event';
 import type { ConversationConfig } from '@/server/modules/conversation/contracts';
+import type {
+  RunTelemetry,
+  StepMeta,
+  TelemetryMark,
+} from '@/server/shared/run-telemetry';
+
+export type { RunTelemetry, StepMeta, TelemetryMark };
 
 /** 工具执行结果：observation 供模型回灌；status 作终态判定（如 response_user 失败不退出）。 */
 export interface ToolRunResult {
@@ -73,6 +80,12 @@ export interface LaunchParams {
   parentSignal?: AbortSignal;
   /** 用量池(子 agent 用):不传则本 run 新建一个——子 agent 传父的,消耗才计入父的预算。 */
   usagePool?: UsagePool;
+  /** 父运行 id（子 agent 用）：运行记录挂在父下；不传即作业运行，runId 就是作业 id。 */
+  parentRunId?: string;
+  /** 作业的提交时刻（作业 createdAt）：排队等待 = 开始运行 − 提交；子运行没有。 */
+  submittedAt?: Date;
+  /** 装镜像（读对话事件）的耗时，运行器量的；子运行没有。 */
+  loadMs?: number;
 }
 
 export interface AgentRunContext {
@@ -98,8 +111,10 @@ export interface AgentRunContext {
   /** 守卫集(per-run 瞬态):动作解析之后、执行之前逐个 review;缺省即没有守卫。 */
   readonly hooks?: LoopGuards;
   readonly projector: RunProjector;
-  /** 工具产出管线（per-run）：observation 定稿、摘要、span。 */
+  /** 工具产出管线（per-run）：observation 定稿、摘要、收口。 */
   readonly pipeline: ToolOutputPipeline;
+  /** 运行遥测（per-run）：计时标记与事件 observation 的去向；缺省 no-op。 */
+  readonly telemetry: RunTelemetry;
   /** 上下文预算（per-run）：由模型窗口推导，见 contextBudget；压缩与写入限流都从它取数。 */
   readonly budget?: ContextBudget;
   /** 本 tick 实际发给模型的视图(投影后由 loop 赋值;守卫据此估算发送量)。 */

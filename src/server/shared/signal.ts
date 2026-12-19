@@ -1,5 +1,9 @@
 import { EventEmitter } from 'node:events';
-import type { HttpRequestTrace } from '@/shared/types/observability';
+import type {
+  HttpRequestTrace,
+  LlmCallRecord,
+  SlowQuerySignal,
+} from '@/shared/types/observability';
 
 /** 进程内信号表(CQRS 总线退场后跨模块的解耦信号;键=事件名)。 */
 export interface SignalMap {
@@ -11,6 +15,18 @@ export interface SignalMap {
   'http.response': HttpRequestTrace;
   /** 用户设置更新——按 userId 失效各处的设置缓存。 */
   'settings.updated': { userId: string };
+  /** 一次对服务商的调用结束（LlmProvider 发）——归属由记录器按 TraceContext 补。 */
+  'llm.call': LlmCallRecord;
+  /** 慢查询（TypeORM 日志器发）。 */
+  'db.slowQuery': SlowQuerySignal;
+  /** HITL 提交（引擎发）：目标 run 与提交人——挂到 ask_user 的调用行上。 */
+  'hitl.submitted': {
+    runId: string;
+    userId: string | null;
+    action: 'submit' | 'cancel';
+  };
+  /** 看门狗收回租约：运行记录要收尾，健康快照记时间。 */
+  'job.reclaimed': { jobId: string; status: string };
 }
 
 // 轻量类型化信号:同进程、即发即忘(不替代跨实例通道,后者走 Redis)。

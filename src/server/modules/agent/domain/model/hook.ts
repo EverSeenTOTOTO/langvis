@@ -1,25 +1,30 @@
 import type { LlmMessage } from '@/shared/types/entities';
 import type { ConversationEvent } from '@/shared/types/conversation-event';
 import type { RunEvent } from '@/shared/types/events';
+import type { GuardGate } from '@/shared/types/observability';
 import type { RunConfigVO } from './run-config.vo';
 
 // Loop 流控：守卫经 throw sentinel 表态，loop 在 tick 外层 catch。StopLoop 退出，ContinueTick 丢弃本 tick。
+// gate 是哪道闸（budget / stuck / iterations）——运行记录据此标代答的来源；非守卫的 StopLoop（溢出）不带。
 export class LoopSignal extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly gate?: GuardGate,
+  ) {
     super(message);
     this.name = new.target.name;
   }
 }
 
 export class StopLoop extends LoopSignal {
-  constructor(reason?: string) {
-    super(reason ?? 'stop loop');
+  constructor(reason?: string, gate?: GuardGate) {
+    super(reason ?? 'stop loop', gate);
   }
 }
 
 export class ContinueTick extends LoopSignal {
-  constructor(reason?: string) {
-    super(reason ?? 'continue to next tick');
+  constructor(reason?: string, gate?: GuardGate) {
+    super(reason ?? 'continue to next tick', gate);
   }
 }
 

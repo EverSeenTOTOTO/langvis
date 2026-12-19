@@ -4,6 +4,7 @@ import path from 'node:path';
 import { ToolIds } from '@/shared/constants';
 import type { RunEvent } from '@/shared/types/events';
 import type { ToolCallContext } from '../domain/port/tool-call-context.port';
+import { PermissionDeniedError } from '../domain/errors';
 import AskUserTool from '../implementations/tools/AskUser';
 import { WorkspaceLocalStore } from '@/server/infrastructure/workspace/workspace-local-store';
 import { Inject } from '@nestjs/common';
@@ -51,7 +52,7 @@ export class AuthorizationProvider implements AuthorizationPort {
     const record = data as Record<string, unknown> | undefined;
     if (!submitted || !record?.confirmed) {
       const remark = record?.remark;
-      throw new Error(
+      throw new PermissionDeniedError(
         remark
           ? `用户拒绝授权 ${action} 于 "${resource}": ${remark}`
           : `用户拒绝授权 ${action} 于 "${resource}"`,

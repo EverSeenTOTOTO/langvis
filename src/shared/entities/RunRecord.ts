@@ -32,7 +32,7 @@ export class RunRecordEntity implements RunRecord {
   @Column({ type: 'varchar', length: 64, nullable: true })
   traceId!: string | null;
 
-  @Column({ type: 'uuid' })
+  @Column({ type: 'varchar', length: 64 })
   userId!: string;
 
   @Column({ type: 'varchar', length: 16 })

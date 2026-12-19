@@ -27,11 +27,19 @@ import {
   JOB_REPOSITORY,
 } from '@/server/modules/conversation/conversation.di-tokens';
 import Logger from '@/server/utils/logger';
-import { PERSISTED_EVENT_TYPES } from '@/shared/types/events';
+import {
+  INFRA_ERROR_CODES,
+  PERSISTED_EVENT_TYPES,
+} from '@/shared/types/events';
 import { jobPolicy } from '../domain/job-policy';
+import { OBSERVABILITY_PORT } from '@/server/modules/observability/observability.di-tokens';
+import {
+  nullObservability,
+  type ObservabilityPort,
+} from '@/server/modules/observability/domain/port/observability.port';
+import { forkTraceStore, TraceContext } from '@/server/utils/trace-context';
+import { Optional } from '@nestjs/common';
 
-/** 上游基础设施类错误码:连接中断/超时/限流——归 interrupted(可重试),其余归 failed。 */
-const INFRA_ERROR_CODES = new Set(['provider', 'timeout', 'rate_limited']);
 // 落库工件(PERSISTED_EVENT_TYPES):引擎已把它追加进日志镜像,这里照常持久化(不进流)。
 
 interface TerminalOutcome {
@@ -66,6 +74,9 @@ export class JobRunner {
     @Inject(AGENT_PROMPT_PORT)
     private readonly prompt: AgentPromptPort,
     @Inject(INSTANCE_ID) private readonly instanceId: string,
+    @Optional()
+    @Inject(OBSERVABILITY_PORT)
+    private readonly observability: ObservabilityPort = nullObservability,
   ) {}
 
   /** 后台启动(不 await):调度器认领后调用。 */
@@ -98,7 +109,46 @@ export class JobRunner {
     ]);
   }
 
-  private async run(job: Job): Promise<void> {
+  /** 作业行带的追踪标识是这条链路的根：运行内的日志与调用归属都从它来，另一实例认领后接得上。 */
+  private run(job: Job): Promise<void> {
+    const store = forkTraceStore({
+      conversationId: job.conversationId,
+      runId: job.id,
+      ...(job.traceId && { traceId: job.traceId }),
+    });
+    return TraceContext.run(store, () => this.drive(job));
+  }
+
+  private persisted(
+    job: Job,
+    rows: Parameters<ConversationEventRepositoryPort['append']>[1],
+  ): Promise<unknown> {
+    return this.timed(job.id, 'persist', () =>
+      this.eventRepo.append(job.conversationId, rows),
+    );
+  }
+
+  private pushed(job: Job, entries: Parameters<JobStreamStore['append']>[1]) {
+    return this.timed(job.id, 'push', () =>
+      this.stream.append(job.id, entries),
+    );
+  }
+
+  /** 落库与推送的耗时由运行器量（它是唯一的落库与分流点），报给记录器从循环的墙钟里扣回。 */
+  private async timed<T>(
+    runId: string,
+    kind: 'persist' | 'push',
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const startedAt = Date.now();
+    try {
+      return await fn();
+    } finally {
+      this.observability.io(runId, kind, Date.now() - startedAt);
+    }
+  }
+
+  private async drive(job: Job): Promise<void> {
     const startedAt = Date.now();
     let lost = false;
     const stopHeartbeat = this.startHeartbeat(job, () => {
@@ -123,7 +173,9 @@ export class JobRunner {
         return;
       }
       const workDir = await this.conversation.resolveWorkspace(conversationId);
+      const loadStartedAt = Date.now();
       const events = await this.eventRepo.findByConversationId(conversationId);
+      const loadMs = Date.now() - loadStartedAt;
       const sessionContext =
         await this.conversation.sessionContext(conversationId);
       // 视图 = [规则段, 固定段] + 日志投影 + 末尾的环境块。开头两段在会话内不变——服务商的前缀缓存
@@ -137,6 +189,8 @@ export class JobRunner {
         environment: sessionContext ?? undefined,
         events,
         toolSet: this.prompt.buildToolSet(runtimeConfig),
+        submittedAt: job.createdAt,
+        loadMs,
       });
 
       let outcome: TerminalOutcome | null = {
@@ -178,7 +232,7 @@ export class JobRunner {
         }
         if (event.type === 'round') {
           // 完整轮次先落库再进流:观众不会看到未落库的事实。
-          await this.eventRepo.append(conversationId, [
+          await this.persisted(job, [
             {
               type: 'assistant_output',
               runId: job.id,
@@ -191,7 +245,7 @@ export class JobRunner {
           responseId = event.responseId ?? responseId;
           pendingText = '';
         } else if (event.type === 'observation') {
-          await this.eventRepo.append(conversationId, [
+          await this.persisted(job, [
             {
               type: 'tool_result',
               runId: job.id,
@@ -203,7 +257,7 @@ export class JobRunner {
             },
           ]);
         } else if (event.type === 'resource') {
-          await this.eventRepo.append(conversationId, [
+          await this.persisted(job, [
             {
               type: 'resource',
               runId: job.id,
@@ -211,7 +265,7 @@ export class JobRunner {
             },
           ]);
         } else if (event.type === 'compact') {
-          await this.eventRepo.append(conversationId, [
+          await this.persisted(job, [
             {
               type: 'compact',
               runId: job.id,
@@ -227,7 +281,7 @@ export class JobRunner {
         }
         // 落库工件不进流(客户端不消费,且全文已在事件日志)。
         if (!PERSISTED_EVENT_TYPES.has(event.type)) {
-          await this.stream.append(job.id, [event]);
+          await this.pushed(job, [event]);
         }
       }
 
@@ -308,7 +362,7 @@ export class JobRunner {
                 error: outcome.reason ?? 'generation failed',
                 ...(outcome.errorCode && { code: outcome.errorCode as never }),
               };
-    await this.stream.append(job.id, [
+    await this.pushed(job, [
       { ...terminalEvent, runId: job.id, at: Date.now() },
     ]);
     await this.stream

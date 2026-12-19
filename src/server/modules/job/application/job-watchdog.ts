@@ -1,4 +1,9 @@
-import { Inject, Injectable, OnApplicationShutdown } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  OnApplicationShutdown,
+  Optional,
+} from '@nestjs/common';
 import type { RunEvent } from '@/shared/types/events';
 import type { Job, JobTerminalStatus } from '@/shared/types/job';
 import { JOB_CHANNELS, JOB_STREAM } from '../job.di-tokens';
@@ -13,6 +18,14 @@ import { JOB_REPOSITORY } from '@/server/modules/conversation/conversation.di-to
 import { extractPartial } from './job-runner';
 import Logger from '@/server/utils/logger';
 import { jobPolicy } from '../domain/job-policy';
+import { jobHealth } from '../domain/job-health';
+import { OBSERVABILITY_PORT } from '@/server/modules/observability/observability.di-tokens';
+import {
+  nullObservability,
+  type ObservabilityPort,
+} from '@/server/modules/observability/domain/port/observability.port';
+import { signals } from '@/server/shared/signal';
+import { TraceContext } from '@/server/utils/trace-context';
 
 // 看门狗:租约过期的 running 作业原子收敛(worker 死亡/失联)。带取消标记 → cancelled,否则 interrupted。
 // 每个实例都在跑,收敛是带守卫的 UPDATE——谁先到谁处理,天然只发生一次。
@@ -27,6 +40,9 @@ export class JobWatchdog implements OnApplicationShutdown {
     @Inject(JOB_CHANNELS) private readonly channels: JobChannels,
     @Inject(CONVERSATION_SERVICE)
     private readonly conversation: ConversationServicePort,
+    @Optional()
+    @Inject(OBSERVABILITY_PORT)
+    private readonly observability: ObservabilityPort = nullObservability,
   ) {}
 
   start(): void {
@@ -34,7 +50,12 @@ export class JobWatchdog implements OnApplicationShutdown {
     this.timer.unref();
   }
 
-  async tick(): Promise<void> {
+  /** 看门狗没有请求上下文：自生成追踪标识进入，日志不缺字段。 */
+  tick(): Promise<void> {
+    return TraceContext.runBackground(() => this.sweep());
+  }
+
+  private async sweep(): Promise<void> {
     const reclaimed = await this.jobRepo.reclaimExpired(new Date());
     for (const job of reclaimed) {
       try {
@@ -56,6 +77,12 @@ export class JobWatchdog implements OnApplicationShutdown {
         ? await extractPartial(this.stream, job.id)
         : undefined;
     await this.conversation.recordTerminal(job, partial);
+    // 停在 running 的运行记录收成 interrupted；健康快照记下最近一次收回。
+    jobHealth.lastReclaimedAt = new Date();
+    signals.emit('job.reclaimed', { jobId: job.id, status });
+    await this.observability
+      .closeInterrupted(job.id, null)
+      .catch(() => undefined);
     const terminal: RunEvent =
       status === 'cancelled'
         ? { type: 'cancelled', reason: job.reason ?? 'cancelled' }

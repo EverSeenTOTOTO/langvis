@@ -12,7 +12,7 @@ export class RequestTraceEntity implements RequestTraceRow {
   @PrimaryColumn('varchar', { length: 64 })
   traceId!: string;
 
-  @Column({ type: 'uuid', nullable: true })
+  @Column({ type: 'varchar', length: 64, nullable: true })
   userId!: string | null;
 
   @Column({ type: 'varchar', length: 8 })

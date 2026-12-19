@@ -1,5 +1,6 @@
 import { ToolIds } from '@/shared/constants';
 import chalk from 'chalk';
+import { ToolInputError } from '../../domain/errors';
 import { Tool } from '../../domain/model/tool.base';
 import type { ToolCallContext } from '../../domain/port/tool-call-context.port';
 import {
@@ -31,9 +32,7 @@ export const tool = (token?: ToolIds) =>
             result = validate<Record<string, unknown>>(schema, recovered);
         }
         if (!result.valid) {
-          throw new Error(
-            `Invalid input for tool "${this.id}": ${result.errors}`,
-          );
+          throw new ToolInputError(this.id, `${result.errors}`);
         }
         input = result.data;
       }

@@ -47,6 +47,6 @@ export class StuckHook implements Hook {
       `stuck (run ${ctx.runId}): ${this.streak} consecutive no-progress ticks (last sig=${sig})`,
     );
     yield* responseUser(ctx, STUCK_MESSAGE);
-    throw new StopLoop();
+    throw new StopLoop(undefined, 'stuck');
   }
 }

@@ -33,6 +33,6 @@ export class MaxIterationsHook implements Hook {
       `iteration cap reached (run ${ctx.runId}): ${this.ticks} >= ${guard.maxIterations}`,
     );
     yield* responseUser(ctx, ITER_CAP_MESSAGE);
-    throw new StopLoop();
+    throw new StopLoop(undefined, 'iterations');
   }
 }

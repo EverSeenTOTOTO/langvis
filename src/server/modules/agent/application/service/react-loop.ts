@@ -84,12 +84,17 @@ export async function* runReactLoop(
 ): AsyncGenerator<RunEvent, void, void> {
   const model = ctx.config.runtimeConfig.model ?? {};
   let emptyResponses = 0;
+  const telemetry = ctx.telemetry;
 
   for (;;) {
     ctx.signal.throwIfAborted();
+    // 遥测接缝：段边界的标记与知情时刻的事实——只报数，不改控制流（第三个接缝，见可观测性技术方案）。
+    telemetry.mark('stepStart');
     try {
       // 视图接缝：日志镜像 → 本 tick LLM 视图（超阈值时投影器已先压缩）；遥测随视图直发。
       const view = await ctx.projector.project(ctx);
+      telemetry.meta({ viewTokens: view.tokens, viewWindowTokens: view.total });
+      telemetry.mark('projected');
       ctx.projected = view.messages;
       yield* view.events;
       if (view.overflow) {
@@ -97,6 +102,8 @@ export async function* runReactLoop(
           type: 'assistant_output',
           payload: { content: view.overflow.text },
         });
+        telemetry.meta({ guardDecision: 'stop' });
+        telemetry.mark('reviewed');
         throw new StopLoop();
       }
 
@@ -104,6 +111,7 @@ export async function* runReactLoop(
       // 原生思维链分片直发 thought 事件（不进 content，信封解析不受污染）。
       const splitter = new ReActStreamSplitter();
       let content = '';
+      telemetry.mark('chatStart');
       // 手动推进以拿到流的完成值(上游 responseId)——for-await 拿不到 return 值。
       const stream = ctx.llm.chat(
         model.modelId,
@@ -133,13 +141,20 @@ export async function* runReactLoop(
         }
       }
       for (const ev of splitter.flush()) yield ev;
+      telemetry.mark('chatDone');
       if (!content) {
         // 空响应 nudge：回灌一条提示驱动模型立即行动；连续 2 次仍空才判定模型故障
-        if (++emptyResponses > 2) throw new Error('No response from model');
+        if (++emptyResponses > 2) {
+          telemetry.meta({ emptyResponse: true, rawText: '' });
+          telemetry.mark('parseFailed');
+          throw new Error('No response from model');
+        }
+        telemetry.meta({ emptyResponse: true });
         yield* commit(ctx, {
           type: 'tool_result',
           payload: { observation: EMPTY_RESPONSE_NUDGE },
         });
+        telemetry.mark('committed');
         continue;
       }
       emptyResponses = 0;
@@ -148,29 +163,36 @@ export async function* runReactLoop(
         type: 'assistant_output',
         payload: { content, ...(responseId && { responseId }) },
       });
+      telemetry.mark('committed');
 
       // 解析成功挂到 ctx.pendingActions 供守卫直读。
       let actions: ParsedAction[];
       try {
         actions = parseResponse(content);
       } catch (error) {
-        const observation =
-          PARSE_ERROR_OBSERVATION_PREFIX +
-          ((error as Error)?.message ?? String(error));
+        const parseError = (error as Error)?.message ?? String(error);
+        const observation = PARSE_ERROR_OBSERVATION_PREFIX + parseError;
+        telemetry.meta({ parseFailed: true, parseError, rawText: content });
         yield* commit(ctx, { type: 'tool_result', payload: { observation } });
+        telemetry.mark('parseFailed');
         continue;
       }
+      telemetry.mark('parsed');
       ctx.pendingActions = actions;
 
       // 守卫接缝：动作已解析、尚未执行——唯一可以拦截的地方。
       if (ctx.hooks) yield* ctx.hooks.review(ctx);
+      telemetry.meta({ guardDecision: 'pass' });
+      telemetry.mark('reviewed');
 
       if (actions.length === 1) {
         const { tool, input } = actions[0]!;
         const result = yield* runTool(tool, input);
         // response_user 成功（completed=delivered）才退出；失败不退出，回灌 error 供模型重试。
-        if (tool === ToolIds.RESPONSE_USER && result.status === 'completed')
+        if (tool === ToolIds.RESPONSE_USER && result.status === 'completed') {
+          telemetry.mark('toolsDone');
           return;
+        }
 
         yield* commit(ctx, resultRow(ctx.log, tool, result));
       } else {
@@ -181,10 +203,22 @@ export async function* runReactLoop(
           yield* commit(ctx, resultRow(ctx.log, actions[i]!.tool, result));
         }
       }
+      telemetry.mark('toolsDone');
     } catch (e) {
       // 守卫经 sentinel 表态：ContinueTick→下一轮，StopLoop→退出；其余上抛。
-      if (e instanceof ContinueTick) continue;
-      if (e instanceof StopLoop) return;
+      if (e instanceof ContinueTick) {
+        telemetry.meta({
+          guardDecision: 'continue',
+          guardGate: e.gate ?? null,
+        });
+        telemetry.mark('reviewed');
+        continue;
+      }
+      if (e instanceof StopLoop) {
+        telemetry.meta({ guardDecision: 'stop', guardGate: e.gate ?? null });
+        telemetry.mark('reviewed');
+        return;
+      }
       throw e;
     }
   }

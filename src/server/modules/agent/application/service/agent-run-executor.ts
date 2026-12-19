@@ -34,7 +34,13 @@ import {
   AUTHORIZATION_PORT,
 } from '@/server/modules/agent/agent.di-tokens';
 import type { AuthorizationPort } from '@/server/modules/agent/domain/port/authorization.port';
-import { Inject } from '@nestjs/common';
+import { Inject, Optional } from '@nestjs/common';
+import { OBSERVABILITY_PORT } from '@/server/modules/observability/observability.di-tokens';
+import {
+  nullObservability,
+  type ObservabilityPort,
+} from '@/server/modules/observability/domain/port/observability.port';
+import { noopTelemetry } from '@/server/shared/run-telemetry';
 import type { EnrichedEvent, RunEvent } from '@/shared/types/events';
 import { PERSISTED_EVENT_TYPES } from '@/shared/types/events';
 import { classifyError } from '@/server/modules/agent/domain/errors/error-code';
@@ -54,6 +60,9 @@ export class AgentRunExecutor {
     private readonly backgroundTasks: BackgroundTaskRegistry,
     @Inject(MODEL_REGISTRY_PORT)
     private readonly modelRegistry: ModelRegistryPort,
+    @Optional()
+    @Inject(OBSERVABILITY_PORT)
+    private readonly observability: ObservabilityPort = nullObservability,
   ) {}
 
   async createRun(params: LaunchParams): Promise<{
@@ -76,6 +85,30 @@ export class AgentRunExecutor {
     );
 
     const run = new AgentRun(params.runId, config);
+
+    // 运行记录从这里开始：记录器按会话补齐归属（用户、来源、目录类型），关着或失败都是 no-op。
+    const trace = TraceContext.get();
+    const telemetry = await this.observability
+      .runStarted({
+        runId: params.runId,
+        parentRunId: params.parentRunId ?? null,
+        conversationId: params.conversationId,
+        traceId: trace?.traceId ?? null,
+        workDir: params.workDir,
+        modelId: modelId ?? 'default',
+        preset: runtimeConfig.tools?.preset ?? '',
+        params: {
+          model: runtimeConfig.model ?? null,
+          context: runtimeConfig.context ?? null,
+          guard: runtimeConfig.guard ?? null,
+          approval: runtimeConfig.approval ?? null,
+          tools: runtimeConfig.tools ?? null,
+        },
+        budget: budget as unknown as Record<string, any>,
+        submittedAt: params.submittedAt ?? null,
+        loadMs: params.loadMs,
+      })
+      .catch(() => noopTelemetry);
 
     // 视图末尾的不落库内容，每个 run 开始时定一次：会话环境在前，后台任务未读输出在后。
     // 会话环境由启动方给(子 agent 默认不给)；后台任务输出只属于主 run。
@@ -108,6 +141,7 @@ export class AgentRunExecutor {
       hooks: new LoopGuards(await this.resolveHooks()),
       projector: await this.moduleRef.resolve(RunContextProjector),
       pipeline: new ToolOutputPipeline(this.cache, budget),
+      telemetry,
       budget,
       toolSet: params.toolSet,
       projected: [],
@@ -146,11 +180,14 @@ export class AgentRunExecutor {
     ctx: AgentRunContext,
     runTool: ToolExecutor,
   ): AsyncGenerator<EnrichedEvent> {
-    if (TraceContext.get()) TraceContext.update({ runId: run.runId });
     const stats = { iterations: 0, startedAt: Date.now() };
     if (!run.isTerminated) yield run.start();
 
-    yield* this.drive(run, ctx, runTool, stats);
+    // 运行在自己的 store 分支里：子运行复制父的 store 再改 runId，不改写父的（bindRun 见 trace-context）。
+    yield* TraceContext.bindRun(
+      run.runId,
+      this.drive(run, ctx, runTool, stats),
+    );
 
     // 外部取消:终态事件由 cancel() 记入 run 日志,不经执行循环下发——在此补发,
     // 保证终态事件是 launch 流的最后一条(作业运行器与子 agent 聚合据此收敛)。
@@ -171,21 +208,38 @@ export class AgentRunExecutor {
           : run.append(event);
         if (!enriched) continue;
         if (enriched.type === 'tool_call') stats.iterations += 1;
+        ctx.telemetry.observe(enriched);
         yield enriched;
       }
 
       if (!run.isTerminated) {
-        yield run.complete();
+        const final = run.complete();
+        ctx.telemetry.observe(final);
+        yield final;
       }
     } catch (err) {
-      // abort / 已终态：控制流退出，不是故障。
-      if (ctx.signal.aborted || run.isTerminated) return;
+      // abort / 已终态：控制流退出，不是故障。取消事件由 cancel() 记入 run 日志——补给记录器。
+      if (ctx.signal.aborted || run.isTerminated) {
+        const last = run.eventStream.at(-1);
+        if (last?.type === 'cancelled') ctx.telemetry.observe(last);
+        return;
+      }
       this.logger.error(`Run ${chalk.cyan(run.runId)} failed: ${err}`);
-      yield run.fail(
+      const failed = run.fail(
         (err as Error)?.message ?? String(err),
         classifyError(err),
       );
+      ctx.telemetry.observe(failed);
+      yield failed;
     } finally {
+      // 终态刷写先于作业终态：拉模型保证运行器拿到终态事件后 next() 才走到这里，刷完它才收尾作业。
+      await this.observability
+        .finalize(run.runId, {
+          status: 'interrupted',
+          endErrorCode: null,
+          cancelSource: null,
+        })
+        .catch(() => undefined);
       this.logger.info(`Run ${chalk.cyan(run.runId)} → ${run.currentStatus}`, {
         status: run.currentStatus,
         iterations: stats.iterations,

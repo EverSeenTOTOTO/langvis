@@ -1,4 +1,9 @@
-import { Inject } from '@nestjs/common';
+import { Inject, Optional } from '@nestjs/common';
+import { OBSERVABILITY_PORT } from '@/server/modules/observability/observability.di-tokens';
+import {
+  nullObservability,
+  type ObservabilityPort,
+} from '@/server/modules/observability/domain/port/observability.port';
 import type { Conversation } from '@/shared/types/entities';
 import type { ConversationSource } from '@/shared/types/observability';
 import type { Job, JobPayload, JobTerminalStatus } from '@/shared/types/job';
@@ -87,6 +92,9 @@ export class ConversationService implements ConversationServicePort {
     private readonly tx: TransactionPort,
     @Inject(MODEL_REGISTRY_PORT)
     private readonly modelRegistry: ModelRegistryPort,
+    @Optional()
+    @Inject(OBSERVABILITY_PORT)
+    private readonly observability: ObservabilityPort = nullObservability,
   ) {}
 
   // ─── 会话 CRUD ───
@@ -212,7 +220,14 @@ export class ConversationService implements ConversationServicePort {
       const removedTurnIds = events
         .filter(e => e.type === 'user_input' && e.seq >= anchor.seq)
         .map(e => e.id);
+      // 被删作业拉起的运行记录（含子运行）一并删掉；没跑过的排队作业没有记录。
+      const removedJobs = (
+        await Promise.all(removedTurnIds.map(id => this.jobRepo.findByTurn(id)))
+      ).flat();
       await this.jobRepo.deleteForRewind(params.conversationId, removedTurnIds);
+      for (const job of removedJobs) {
+        void this.observability.deleteByRootJob(job.id).catch(() => undefined);
+      }
       return this.eventRepo.deleteFromSeq(params.conversationId, anchor.seq);
     });
     signals.emit('conversation.truncated', params.conversationId);
