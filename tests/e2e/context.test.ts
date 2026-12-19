@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import type { Express } from 'express';
 import type { Server } from 'node:http';
-import { FakeUpstream } from '../helpers/fake-upstream';
+import { CHAT_WINDOW, FakeUpstream } from '../helpers/fake-upstream';
 import { readSse } from '../helpers/sse';
 import { Role } from '@/shared/types/entities';
 import type { LlmMessage } from '@/shared/types/entities';
@@ -19,6 +19,7 @@ import type {
   ToolResultPayload,
 } from '@/shared/types/conversation-event';
 import { estimateTokens } from '@/server/utils/estimateTokens';
+import { contextBudget } from '@/server/shared/context/budget';
 import { ConversationRepository } from '@/server/modules/conversation/infrastructure/persistence/conversation.repository';
 import { ConversationEventRepository } from '@/server/modules/conversation/infrastructure/persistence/conversation-event.repository';
 import { JobRepository } from '@/server/modules/conversation/infrastructure/persistence/job.repository';
@@ -212,7 +213,10 @@ describe('上下文 —— 写入时限流', () => {
     const toolRow = rows.find(r => r.type === 'tool_result')!;
     expect((toolRow.payload as ToolResultPayload).tool).toBe('bash');
     const observation = (toolRow.payload as ToolResultPayload).observation;
-    expect(observation.length).toBeLessThan(3500);
+    // 桩 = 头部预览(随窗口推导)+ 落盘指引;与全文(2.8 万字符)不在一个量级
+    expect(observation.length).toBeLessThan(
+      contextBudget(CHAT_WINDOW).stubPreviewChars + 1000,
+    );
     expect(observation).toContain(
       '[offloaded to file .langvis/offload/bash-seq__fc_',
     );

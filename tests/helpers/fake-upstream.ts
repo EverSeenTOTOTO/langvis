@@ -24,6 +24,9 @@ export const DONE_ENVELOPE = [
 /** 写片后到断开之间的停顿:让这一片真正送达客户端(紧挨着断开会被内核 reset,客户端一片也收不到)。 */
 const CUT_SETTLE_MS = 50;
 
+/** 默认聊天模型(fake:chat)的窗口;预算随它推导,测试按它取期望值。 */
+export const CHAT_WINDOW = 128_000;
+
 const chunk = (content: string, finish: string | null = null) =>
   `data: ${JSON.stringify({
     id: 'chatcmpl_fake',
@@ -113,7 +116,7 @@ export class FakeUpstream {
             id: 'chat',
             name: 'Fake Chat',
             type: 'chat',
-            contextSize: 128000,
+            contextSize: CHAT_WINDOW,
             primary: true,
           },
           ...(opts.smallModel
