@@ -5,7 +5,8 @@ import type { AuthPort } from '@/server/modules/user/domain/port/auth.port';
 import { AUTH_PORT } from '@/server/modules/user/user.di-tokens';
 import Logger from '../utils/logger';
 import { isProd } from '../utils/env';
-import { TraceContext } from '@/server/utils/trace-context';
+import { TraceContext, type TraceStore } from '@/server/utils/trace-context';
+import { signals } from '@/server/shared/signal';
 
 // prod 落日志的 header 白名单——剔除 cookie/authorization 等凭据；dev 保留全量便于调试。
 const SAFE_HEADERS = ['user-agent', 'content-type', 'accept', 'x-request-id'];
@@ -23,8 +24,8 @@ declare global {
   }
 }
 
-/** 请求 id：沿用入站的 x-request-id，没有就生成。 */
-const requestIdOf = (req: Request): string => {
+/** 追踪标识：沿用入站的 x-request-id，没有就生成；响应头原样带回（header 名沿用，CLI 兼容）。 */
+const traceIdOf = (req: Request): string => {
   const existing = req.id ?? req.headers['x-request-id'];
   return existing ? (existing as string) : generateId('req');
 };
@@ -36,10 +37,10 @@ async function applyRequestContext(
   res: Response,
   authService: AuthPort,
 ): Promise<void> {
-  const requestId = requestIdOf(req);
-  req.id = requestId;
+  const traceId = traceIdOf(req);
+  req.id = traceId;
 
-  const loggerMeta: Record<string, string> = { requestId };
+  const loggerMeta: Record<string, string> = { traceId };
   const sessionId = await authService
     .getSessionId(req.headers.cookie ?? '')
     .catch(() => null);
@@ -47,20 +48,51 @@ async function applyRequestContext(
     loggerMeta.sessionId = sessionId;
   }
   req.log = Logger.child(loggerMeta);
-  res.setHeader('X-Request-Id', requestId);
+  res.setHeader('X-Request-Id', traceId);
 }
 
 /** SSR 侧请求上下文中间件（post-init 路由不经 Nest middleware，单独套用）。 */
 export const ssrRequestContext =
   (authService: AuthPort) =>
   async (req: Request, res: Response, next: NextFunction) => {
-    // server span / http 指标 / 日志 trace 关联均由 tracing.ts 的官方插桩接管
-    //（HttpInstrumentation 的 span 在此处已 active，TraceContext 顺流而下）。
-    await TraceContext.run({ requestId: requestIdOf(req) }, async () => {
+    await TraceContext.run({ traceId: traceIdOf(req) }, async () => {
       await applyRequestContext(req, res, authService);
       next();
     });
   };
+
+/** 请求结束发一条链路事实（signals 'http.response'）：访问计数与 request_traces 都消费它。 */
+/** store 在请求开始时捕获引用——close 在请求上下文之外触发，但 update() 改的是同一个对象。 */
+function requestTrace(req: Request, res: Response): void {
+  const store: TraceStore | undefined = TraceContext.get();
+  const startedAt = Date.now();
+  res.on('close', () => {
+    const contentType = res.getHeader('content-type');
+    const route = req.route?.path
+      ? `${req.baseUrl ?? ''}${req.route.path}`
+      : (req.originalUrl ?? '').split('?')[0];
+    signals.emit('http.response', {
+      traceId: req.id ?? store?.traceId ?? '',
+      userId: store?.userId ?? null,
+      method: req.method,
+      route,
+      path: req.originalUrl ?? '',
+      mode:
+        typeof contentType === 'string' &&
+        contentType.startsWith('text/event-stream')
+          ? 'sse'
+          : 'http',
+      statusCode: res.statusCode ?? null,
+      startedAt: new Date(startedAt),
+      durationMs: Date.now() - startedAt,
+      conversationId: store?.conversationId ?? null,
+      turnId: store?.turnId ?? null,
+      jobId: store?.jobId ?? null,
+      userAgent: (req.headers['user-agent'] as string | undefined) ?? null,
+      error: (res.locals?.error as string | undefined) ?? null,
+    });
+  });
+}
 
 /** /api 访问日志：进出各一条（prod header 白名单，不落凭据）。 */
 function accessLog(req: Request, res: Response, next: NextFunction): void {
@@ -92,6 +124,7 @@ function accessLog(req: Request, res: Response, next: NextFunction): void {
     });
   });
 
+  requestTrace(req, res);
   next();
 }
 
@@ -101,7 +134,7 @@ export class RequestIdMiddleware implements NestMiddleware {
   constructor(@Inject(AUTH_PORT) private readonly authService: AuthPort) {}
 
   async use(req: Request, res: Response, next: NextFunction): Promise<void> {
-    await TraceContext.run({ requestId: requestIdOf(req) }, async () => {
+    await TraceContext.run({ traceId: traceIdOf(req) }, async () => {
       await applyRequestContext(req, res, this.authService);
       accessLog(req, res, next);
     });

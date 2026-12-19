@@ -3,7 +3,6 @@ import chalk from 'chalk';
 import { isEmpty, isObject } from 'lodash-es';
 import winston from 'winston';
 import 'winston-daily-rotate-file';
-import { trace as otelTrace } from '@opentelemetry/api';
 import { isProd } from './env';
 import { TraceContext } from '@/server/utils/trace-context';
 
@@ -31,9 +30,9 @@ const consoleFormat = printf(({ timestamp: time, level, ...meta }) => {
     result += ` ${chalk.gray(chalk.bold(`[${meta.source}]`))}`;
     delete meta.source;
   }
-  if (meta.requestId) {
-    result += ` ${chalk.gray(`[rId: ${meta.requestId}]`)}`;
-    delete meta.requestId;
+  if (meta.traceId) {
+    result += ` ${chalk.gray(`[tr: ${meta.traceId}]`)}`;
+    delete meta.traceId;
   }
   if (meta.sessionId) {
     result += ` ${chalk.gray(`[sId: ${meta.sessionId}]`)}`;
@@ -51,12 +50,9 @@ const consoleFormat = printf(({ timestamp: time, level, ...meta }) => {
     result += ` ${chalk.gray(`[runId: ${meta.runId}]`)}`;
     delete meta.runId;
   }
-  if (meta.traceId) {
-    const traceId = String(meta.traceId);
-    const spanId = meta.spanId ? String(meta.spanId) : '';
-    result += ` ${chalk.gray(`[tr:${traceId.slice(0, 8)}·${spanId.slice(0, 8)}]`)}`;
-    delete meta.traceId;
-    delete meta.spanId;
+  if (meta.jobId) {
+    result += ` ${chalk.gray(`[jobId: ${meta.jobId}]`)}`;
+    delete meta.jobId;
   }
 
   if (isObject(meta.message)) {
@@ -88,13 +84,11 @@ const consoleFormat = printf(({ timestamp: time, level, ...meta }) => {
   return result;
 });
 
-/** 生产文件 transport：单行 JSON（机器可解析/聚合）。dev 文件 + 控制台仍用 consoleFormat 人眼读。 */
+/** 文件 transport：单行 JSON，全环境一致——日志条目查询按追踪标识扫这些文件；人读的彩色只在开发环境的控制台。 */
 const jsonFormat = printf(info => {
   const { timestamp: ts, level, message, ...rest } = info;
   return JSON.stringify({ timestamp: ts, level, message, ...rest });
 });
-
-const fileFormat = isProd ? jsonFormat : consoleFormat;
 
 // LOG_LEVEL 覆盖默认档（生产排障临时开 debug 不必改码；npm 级别词全收）
 const logLevel =
@@ -117,7 +111,7 @@ const logger = winston.createLogger({
           zippedArchive: true,
           maxSize: '20m',
           maxFiles: '14d',
-          format: fileFormat,
+          format: jsonFormat,
         }),
         new winston.transports.DailyRotateFile({
           level: 'error',
@@ -126,7 +120,7 @@ const logger = winston.createLogger({
           zippedArchive: true,
           maxSize: '20m',
           maxFiles: '14d',
-          format: fileFormat,
+          format: jsonFormat,
         }),
       ],
 });
@@ -139,9 +133,6 @@ if (!isProd) {
     }),
   );
 }
-
-// OTel logs 由 tracing.ts 的 WinstonInstrumentation 自动接管：configure 时注入
-// OpenTelemetryTransportV3（经全局 logs API 发 OTLP）并按 active span 绑 trace_id。
 
 // Safely serialize errors to avoid readonly property issues in Winston
 const serializeError = (error: unknown): Record<string, any> => {
@@ -190,8 +181,8 @@ const createSafeLogger = (winstonLogger: winston.Logger) => {
     let safeMessage = makeSafe(message);
     let safeMeta = meta.map(makeSafe);
 
-    // 归一化防 OpenObserve schema 噪音：Error 对象作消息会被逐字段摊平成
-    // body_name/body_stack/exception_* 等；数组会被摊平成 0/1/2... 下标字段。
+    // 归一化防日志 schema 噪音：Error 对象作消息会被逐字段摊平成
+    // name/stack 等并列字段；数组会被摊平成 0/1/2... 下标字段。
     if (isObject(safeMessage) && 'stack' in safeMessage) {
       const {
         name,
@@ -209,22 +200,15 @@ const createSafeLogger = (winstonLogger: winston.Logger) => {
         : m,
     );
 
-    // Auto-inject trace context from TraceContext + OTel active span
+    // 每条日志自动带关联标识：追踪标识、用户、会话、运行、作业——凭 traceId 能把一次请求的日志串起来。
     const trace = TraceContext.get();
-    const span = otelTrace.getActiveSpan()?.spanContext();
-    if (trace || span) {
+    if (trace) {
       const traceMeta: Record<string, any> = {};
-      if (trace) {
-        if (trace.requestId) traceMeta.requestId = trace.requestId;
-        if (trace.userId) traceMeta.userId = trace.userId;
-        if (trace.runId) traceMeta.runId = trace.runId;
-        if (trace.conversationId)
-          traceMeta.conversationId = trace.conversationId;
-      }
-      if (span) {
-        traceMeta.traceId = span.traceId;
-        traceMeta.spanId = span.spanId;
-      }
+      if (trace.traceId) traceMeta.traceId = trace.traceId;
+      if (trace.userId) traceMeta.userId = trace.userId;
+      if (trace.runId) traceMeta.runId = trace.runId;
+      if (trace.conversationId) traceMeta.conversationId = trace.conversationId;
+      if (trace.jobId) traceMeta.jobId = trace.jobId;
 
       // Merge trace meta with first meta object if it exists
       if (safeMeta.length > 0 && typeof safeMeta[0] === 'object') {
