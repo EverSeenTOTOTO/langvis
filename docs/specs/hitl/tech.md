@@ -1,11 +1,8 @@
 # 人机回环 · 技术方案
 
-> 负责人：EverSeen　更新：2026-12-19
+> 负责人：EverSeen　更新：2026-12-20
 > 对应需求：[spec.md](spec.md)
 > 分层：接口契约 → [tech.api.md](tech.api.md)；无客户端代码（表单渲染在 langvis-cli）
->
-> 本文 = 概览 + 后端。基线写完整的设计；变更只写改动涉及的部分，且写改动后的完整内容，未变的章节整节删掉。不复述 spec，也不复述其他层文件 — 链接过去。
-> 标「可选」的章节按条件删，没标的是基线必填；变更在此之上再删掉所有未涉及的章节。
 
 ## 1. 概览
 
@@ -31,8 +28,7 @@ flowchart LR
 
 - 终态前 `awaiting_input` 必须先于阻塞流出；作业流按引擎顺序落盘，续传不丢不重。
 - 归属先于一切：作业不是本人的与作业不存在回同一个 404（响应体一致），提交与查询都一样。
-- 取消必须真的走取消：客户端放弃表单时发 `action: 'cancel'`，服务端当"用户拒绝"，不是一份空答案。
-- 拒绝、放弃、超时在授权门眼里是一回事。
+- 客户端放弃表单必须发 `action: 'cancel'`；拒绝、放弃、超时在授权门眼里是一回事——都按"用户拒绝"处理，不是一份空答案。
 - grant 只落 `edit-path`（路径键可复用），真相源是 `<workDir>/.langvis/grants.json`，跨 run、跨子 agent 继承；命令级审批不持久：分类器判 `sensitive` 的整条一次 `ensureApproved('exec-cmd')`，`auto` 模式只多放文件读写（分类规则见 tools 的技术方案 §4）。
 - 子 agent 的请求不经父 agent：父 run 的 `call_subagents` 把它转成顶层 `tool_progress`，`callId` 合成为 `父调用#子run`——不能沿用父调用的 callId，客户端对 `call_subagents` 自己的 callId 是静默的。
 - 等待期间作业仍是 `running`，租约照常续。
@@ -54,7 +50,7 @@ flowchart LR
 ### 决策 3：放弃 = 拒绝，不是空答案
 
 - **备选**：放弃当作提交了一份空数据。
-- **为什么选它**：空答案会让 `ask_user` 的调用方误以为"用户回答了什么都没有"，审批门可能据此放行；拒绝则让工具以"用户拒绝授权"失败，模型看到错误说明后自行纠正。
+- **为什么选它**：产品理由同 spec §2；实现约束是客户端放弃表单必须发 `action: 'cancel'`（不是提交空 data），服务端据此走拒绝分支，审批门不会据"空答案"放行。
 - **何时重新考虑**：无。
 
 ### 决策 4：grant 按路径持久在工作目录，命令不持久
@@ -155,7 +151,7 @@ sequenceDiagram
     API-->>CLI: 200（已提交 400，不存在 404）
 ```
 
-要点：作业 id 就是 run id。请求 id（`requestId`）只在回答子 agent 的提问时出现（H4）。归属校验在提交之前，不是本人的作业和作业不存在回同一个 404，响应体一致。放弃表单必须发 `action: 'cancel'`，服务端把它当「用户拒绝」，而不是一份空答案。没有轮询：提交直接唤醒阻塞中的等待者。
+要点：作业 id 就是 run id。请求 id（`requestId`）只在回答子 agent 的提问时出现（H4）。归属校验在提交之前，不是本人的作业和作业不存在回同一个 404，响应体一致。放弃走 `action: 'cancel'`（§1 不变量）。没有轮询：提交直接唤醒阻塞中的等待者。
 
 ### H3 作答之后：放行还是拒绝——等待结束，授权门按用户的选择收尾
 
@@ -178,7 +174,7 @@ sequenceDiagram
     Note over Ask: 模型直接调 ask_user 时不经过授权门：<br/>提交的 data 就是工具产出，没提交则回 { submitted: false }
 ```
 
-要点：拒绝、放弃、超时在授权门眼里是一回事——都按「用户拒绝」处理。工具以失败结束之后走 tools 技术方案 T2 里抛错的那条路：流出 `tool_error`，模型看到一句错误说明。
+要点：三者的统一处理见 §1 不变量。工具以失败结束之后走 tools 技术方案 T2 里抛错的那条路：流出 `tool_error`，模型看到一句错误说明。
 
 ### H4 子 agent 越级上报——子 agent 也可以提问、也需要审批；它的请求不经父 agent，直接到人
 
@@ -214,7 +210,11 @@ sequenceDiagram
 
 ## 7. 测试范围
 
-- **必须覆盖**（已有）：`AskUser` 与授权门——`tests/server/modules/agent/infrastructure/authorization.provider.test.ts`、`tests/server/modules/agent/implementations/tools/Bash/index.test.ts`；上报路由——`tests/server/modules/agent/implementations/tools/CallSubagents/index.test.ts`、`tests/server/modules/agent/application/service/agent-run-executor.launch.test.ts`、`tests/server/modules/job/application/job-control.test.ts`、`tests/server/controller/HumanInputController.test.ts`。
+| 场景 / 规则                                                    | 测试                                                                                                                                                                                                                                                                                   |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AskUser` 与授权门（模式分流、grant 记录、拒绝收尾）           | `tests/server/modules/agent/infrastructure/authorization.provider.test.ts`、`tests/server/modules/agent/implementations/tools/Bash/index.test.ts`                                                                                                                                      |
+| 越级上报路由（requestId 登记、答案落子 run、跨实例经控制通道） | `tests/server/modules/agent/implementations/tools/CallSubagents/index.test.ts`、`tests/server/modules/agent/application/service/agent-run-executor.launch.test.ts`、`tests/server/modules/job/application/job-control.test.ts`、`tests/server/controller/HumanInputController.test.ts` |
+
 - **不测与原因**：CLI 表单渲染——在 langvis-cli 仓库。
 
 ## 8. 风险与待确认
