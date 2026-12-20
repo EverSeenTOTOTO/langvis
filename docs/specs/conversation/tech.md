@@ -1,11 +1,8 @@
 # 会话 · 技术方案
 
-> 负责人：EverSeen　更新：2026-12-19
+> 负责人：EverSeen　更新：2026-12-20
 > 对应需求：[spec.md](spec.md)
 > 分层：接口契约 → [tech.api.md](tech.api.md)；无客户端代码（CLI 在 langvis-cli，网页端无会话列表界面）
->
-> 本文 = 概览 + 后端。基线写完整的设计；变更只写改动涉及的部分，且写改动后的完整内容，未变的章节整节删掉。不复述 spec，也不复述其他层文件 — 链接过去。
-> 标「可选」的章节按条件删，没标的是基线必填；变更在此之上再删掉所有未涉及的章节。
 
 ## 1. 概览
 
@@ -25,7 +22,7 @@ flowchart LR
 **不变量**
 
 - 日志严格按轮次连续（jobs 的 I8）：回退删记录必须同事务删掉被删轮次的作业行与尚未开始的排队作业，持同一把会话 advisory lock。
-- 归属统一在 `requireConversation(id, userId)` / 仓储的 `findById(id, userId)` 过滤：不存在与非本人统一 NotFound，不泄漏存在性——行为变更记录在 2026-07-02 的整改里（activate 由 403 改 404）。
+- 归属统一在 `requireConversation(id, userId)` / 仓储的 `findById(id, userId)` 过滤：不存在与非本人统一 NotFound，不泄漏存在性。
 - 气泡是只读模型的投影：`projectBubbles` 读最近 50 轮的记录（`findRecentByConversation`），不受 summary 行影响；在途轮次只出 user 气泡（I7）。
 - 回退不动文件；有 running 作业时拒绝（`RunInFlightError`）。
 - 会话的工作目录在创建时定下：CLI 传 cwd，网页端 `WorkspaceService.generateEphemeralPath()`，邮件归档会话统一用 `archiveDirectory()`（`<工作区根>/email-archive`）。
@@ -35,12 +32,12 @@ flowchart LR
 ### 决策 1：会话绑定工作目录，`idx_conversations_user_workspace (userId, workspacePath)`
 
 - **备选**：全局会话列表，用户手动选择工作目录。
-- **为什么选它**：工具在一个明确目录里执行，同目录重进接上同一会话（jobs 的 A2）——这是 CLI 的核心体验；按 `(userId, workspacePath)` 建索引让"这个目录的会话"一次查到。
+- **为什么选它**：工具在一个明确目录里执行，同目录重进接上同一会话（时序见 §5.1 与 [终端桥接](../cli-bridge/tech.md) 场景 A）——这是 CLI 的核心体验；按 `(userId, workspacePath)` 建索引让"这个目录的会话"一次查到。
 - **何时重新考虑**：网页端成为主入口时。
 
 ### 决策 2：历史只读事件日志，气泡是读时投影
 
-- **备选**：单独维护一份消息表（messages + agent_runs，`8cfa7f23` 之前的做法）。
+- **备选**：单独维护一份消息表（messages + agent_runs）。
 - **为什么选它**：单表 append-only 的事件日志是唯一事实源；气泡、模型视图、用量、压缩全是它的读时投影，没有第二份副本要对账。
 - **何时重新考虑**：无。
 
@@ -53,19 +50,19 @@ flowchart LR
 ### 决策 4：归属不符回 404，不回 403
 
 - **备选**：403 Forbidden 表示"存在但无权"。
-- **为什么选它**：403 会泄漏别人的会话是否存在；统一 404 让探测与误判得到同样的响应。2026-07-02 整改把 activate 的归属不符从 403 改为 404，并把散落的归属校验归一到 `requireConversation`。
+- **为什么选它**：403 会泄漏别人的会话是否存在；统一 404 让探测与误判得到同样的响应。归属校验集中在 `requireConversation`，不散落在各控制器。
 - **何时重新考虑**：无。
 
 ### 决策 5：不做归档 saga / CQRS，邮件归档直接建会话起 turn
 
-- **备选**：`EmailArchivalProcess` 编排器 + `CreateConversationCommand` 经命令总线（`plans/2026-07-02`）。
-- **为什么选它**：`947ccb20` CQRS 退场——生成已是持久作业，邮件归档"建会话 → 起 turn"两步由 `EmailService` 直接调 conversation 的应用服务完成，不需要命名 saga 来承载多步业务目标。saga 的判据保留：纯投影/反应留编舞，承载多步业务目标的流程才有命名 saga——本仓目前没有够格的流程。
+- **备选**：`EmailArchivalProcess` 编排器 + `CreateConversationCommand` 经命令总线。
+- **为什么选它**：生成已是持久作业，邮件归档"建会话 → 起 turn"两步由 `EmailService` 直接调 conversation 的应用服务完成，不需要命名 saga 来承载多步业务目标。saga 的判据保留：纯投影/反应留编舞，承载多步业务目标的流程才有命名 saga——本仓目前没有够格的流程。
 - **何时重新考虑**：出现跨三个以上 BC、需要补偿的长流程时。
 
 ### 决策 6：不设分组，一个目录就是一个集合
 
-- **备选**：保留分组的数据模型与接口，只在系统内部当标签用（网页端会话树时代的遗留）。
-- **为什么选它**：网页端终端化后分组树没有入口，CLI 以工作目录组织会话——同目录的会话天然是一个集合；分组仅剩的用法（邮件归档会话归入 `Email Archive`）改由归档目录承载。表、`groupId`/`order` 列、分组接口与 DTO 全部删除（迁移 `1788134400011-DropGroups`），少一张表、一个外键、一套无人调用的接口和每次建会话时"查找或创建 Ungrouped"的一跳。
+- **备选**：保留分组的数据模型与接口，只在系统内部当标签用。
+- **为什么选它**：网页端终端化后分组树没有入口，CLI 以工作目录组织会话——同目录的会话天然是一个集合；分组仅剩的用法（邮件归档会话归入 `Email Archive`）由归档目录承载。表、`groupId`/`order` 列、分组接口与 DTO 均不存在（迁移 `1788134400011-DropGroups`），少一张表、一个外键、一套无人调用的接口和每次建会话时"查找或创建 Ungrouped"的一跳。
 - **何时重新考虑**：spec §2 的条件。
 
 ## 3. 代码地图
@@ -89,15 +86,15 @@ flowchart LR
 
 **conversations**
 
-| 字段          | 类型               | 说明                                                        |
-| ------------- | ------------------ | ----------------------------------------------------------- |
-| id            | varchar(16) PK     | `conv_` 前缀                                                |
-| name          | varchar(255)       | 占位 `New chat`，首条消息后改摘要（客户端发起更新）         |
-| config        | json null          | 会话配置：模型、能力预设、授权模式、上下文选项、守卫阈值    |
-| userId        | uuid               | 归属                                                        |
-| workspacePath | varchar(1024) null | 工作目录                                                    |
-| source        | varchar(16)        | 会话来源 cli / web / email——可观测性的任务类别（迁移 0013） |
-| createdAt     | timestamp          | 应用层给值（无库默认）                                      |
+| 字段          | 类型               | 说明                                                                                                        |
+| ------------- | ------------------ | ----------------------------------------------------------------------------------------------------------- |
+| id            | varchar(16) PK     | `conv_` 前缀                                                                                                |
+| name          | varchar(255)       | 占位 `New chat`，首条消息后改摘要（客户端发起更新）                                                         |
+| config        | json null          | 会话配置：模型、能力预设、授权模式、上下文选项、守卫阈值                                                    |
+| userId        | uuid               | 归属                                                                                                        |
+| workspacePath | varchar(1024) null | 工作目录                                                                                                    |
+| source        | varchar(16)        | 会话来源 cli / web / email；任务类别的语义与消费归 [可观测性](../observability/spec.md) 名词表（迁移 0013） |
+| createdAt     | timestamp          | 应用层给值（无库默认）                                                                                      |
 
 索引：`idx_conversations_user_workspace (userId, workspacePath)`。
 
@@ -114,7 +111,7 @@ flowchart LR
 
 ## 5. 核心流程
 
-进入会话的链路里，登录、历史回放、挂流的时序在 jobs 的技术方案场景 A（A1、A3、A4）；会话本身的三个流程在这里。
+进入会话的链路里，登录与历史回放的时序在 [终端桥接](../cli-bridge/tech.md) 场景 A，挂流在 jobs 的技术方案场景 A（A1）；会话本身的三个流程在这里。
 
 ### 5.1 新建会话——CLI
 
@@ -222,7 +219,12 @@ sequenceDiagram
 
 ## 7. 测试范围
 
-- **必须覆盖**（已有）：归属过滤（他人会话 404）——`tests/server/controller/ConversationController.test.ts`、`conversation.service.test.ts`、`tests/e2e/jobs.flow.test.ts`；回退与作业行清理——`conversation.service.test.ts`；最近 50 轮窗口——`conversation.service.test.ts`（走窗口而非整段读）、`tests/e2e/jobs.repository.test.ts`（真库验边界与不足 50 轮的全量）。
+| 场景 / 规则                                              | 测试                                                                                                                                                                          |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 归属过滤（他人会话 404）                                 | `tests/server/controller/ConversationController.test.ts`、`tests/server/modules/conversation/application/service/conversation.service.test.ts`、`tests/e2e/jobs.flow.test.ts` |
+| 回退与作业行清理（同事务删被删轮次与排队作业）           | `tests/server/modules/conversation/application/service/conversation.service.test.ts`                                                                                          |
+| 最近 50 轮窗口（走窗口而非整段读；真库验边界与不足全量） | `tests/server/modules/conversation/application/service/conversation.service.test.ts`、`tests/e2e/jobs.repository.test.ts`                                                     |
+
 - **不测与原因**：历史向前翻页——不存在（spec §2 不做）。
 
 ## 8. 风险与待确认
