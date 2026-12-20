@@ -3,13 +3,11 @@
 > 负责人：EverSeen　更新：2026-12-20
 > 对应需求：[spec.md](spec.md)
 > 分层：接口契约 → [tech.api.md](tech.api.md)（终端发出的请求）。桥接**消费**的契约就是本仓 [作业](../jobs/tech.api.md)、[会话](../conversation/tech.api.md)、[人机协同](../hitl/tech.api.md)、[文件存储](../file/tech.api.md) 的接口，本文只写**入站**（事件流怎么读、怎么翻）。不设前端方案文件：终端的界面就是 §7 的内容。
->
-> 本文 = 概览 + 终端程序与桥接的设计。基线写完整的设计；变更只写改动涉及的部分，且写变更后的完整内容，未变的章节整节删掉。
 > 代码在 fork 仓 `~/repos/langvis-cli`（下文 `packages/cli/src/` 省略为 `cli/`，`packages/core-shell/src/` 省略为 `core-shell/`）。
 
 ## 1. 概览
 
-终端程序是 gemini-cli 0.61 的 fork，分三个包：`cli`（22.9 万行，上游的终端界面、命令、配置）几乎原样；`core-shell`（6.8 万行）是上游 `core` 包的拷贝件加我们的桥（`core-shell/langvis/`，6 个文件约 2.1k 行），以 `@google/gemini-cli-core` 的名字被 `cli` 依赖——上游 core 里需要联网的部分（模型客户端、Google 认证、IDE、MCP、扩展）在拷贝件里被改成惰性空实现；`core` 只剩生成脚本写出的版本号。fork 点 2026-09-12，此后 52 个提交，对上游 `cli` 改了 61 个文件、加了 10 个、删了 118 个。
+终端程序是 gemini-cli 0.61 的 fork，分三个包：`cli` 是上游的终端界面、命令、配置，几乎原样；`core-shell` 是上游 `core` 包的拷贝件加我们的桥（`core-shell/langvis/`，约两千行），以 `@google/gemini-cli-core` 的名字被 `cli` 依赖——上游 core 里需要联网的部分（模型客户端、Google 认证、IDE、MCP、扩展）在拷贝件里是惰性空实现；`core` 只剩生成脚本写出的版本号。fork 点 2026-09-12；对上游的每一处改动都落在 §3.3 的 patch 面表里，升级按 §10 的流程合。
 
 桥接由四个部件组成：`client.ts` 是 HTTP 客户端（带 cookie 的 fetch + 请求封装 + 会话、消息、作业、表单、模型、技能各一个方法）；`sse.ts` 是单会话的 SSE 长连读取器（fetch 流 + 手工分帧 + 指数重连）；`agent-protocol.ts` 是翻译层——`LangvisSession` 持有一条 SSE、把服务端帧翻成终端的 `AgentEvent`、维护续传游标与重画，`LegacyAgentProtocol` 是终端界面消费的协议壳（全期单例，全部委托会话）；`types.ts` / `messages.ts` / `models.ts` / `audio.ts` 分别是契约类型镜像、消息快照 → 终端历史的纯函数、模型与技能预热、语音播放。终端对 langvis 的全部认识都在这个目录里，界面层（`packages/cli`）只经 `@google/gemini-cli-core` 的出口拿到它们。
 
@@ -21,7 +19,7 @@ flowchart TB
     end
     subgraph ours[langvis 自己的]
         BRIDGE[core-shell/langvis<br/>client · sse · agent-protocol]
-        PATCH[cli 的 patch 面<br/>61 改 · 10 增]
+        PATCH[cli 的 patch 面<br/>清单见 §3.3]
     end
     UI -- "AgentEvent（含 custom kinds）" --> BRIDGE
     PATCH --> UI
@@ -119,7 +117,7 @@ flowchart TB
 ### 决策 13：上游的 Google 生态整体退场
 
 - **备选**：保留入口但不配置；只删 UI 不删核心。
-- **为什么选它**：Google 登录、Gemini 直连、IDE、MCP、扩展、遥测、bug triage、cloud 隐私提示对 langvis 没有意义，留着是体积、攻击面与升级噪音。2026-09-26 已删 28 个命令与扩展运行时、40+ 死设置；第一批（2026-12-20 拍板）把剩余的 UI 与核心模块一起清（§3.5 存量清单）。入口先摘、核心后删、深处最后。
+- **为什么选它**：Google 登录、Gemini 直连、IDE、MCP、扩展、遥测、bug triage、cloud 隐私提示对 langvis 没有意义，留着是体积、攻击面与升级噪音。退场分批进行，剩余目标见 §3.5 存量清单；入口先摘、核心后删、深处最后。
 - **何时重新考虑**：需要 MCP（接外部工具）或 IDE 集成时——那时按需加回一个，而不是保留全部。
 
 ## 3. 代码地图
@@ -197,15 +195,15 @@ Ink 渲染与输入（`ui/App`、`Composer`、`InputPrompt`、`layouts`）、历
 
 **进程内（`agent-protocol.ts` 模块级）**
 
-| 状态                                                              | 含义                                                                     | 生命周期                       |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------ |
-| `conversationId`                                                  | 当前绑定的会话                                                           | `setLangvisConversation` 改写  |
-| `session`                                                         | 当前 `LangvisSession` 单例                                               | 换绑定时 dispose 后重建        |
-| `pendingListeners`                                                | 换绑定时从旧会话摘下、待新会话继承的订阅回调                             | 新会话 `getSession` 时消费     |
-| `LangvisSession.cursor`                                           | 续传游标 `{jobId, seq}`                                                  | 随事件推进；终态作废；重画作废 |
-| `LangvisSession.trajectory`                                       | 本进程下发过的全部 `AgentEvent`                                          | 界面读取；换会话即弃           |
-| `silencedCalls` / `liveOutput` / `children` / `announcedChildren` | 静默集、bash 输出尾部窗口（240 字符）、子 agent 聚合表、已通报的子 agent | 随会话                         |
-| `models.ts` 的模型 / 技能 / 当前会话记录                          | 启动预热结果、绑定时的会话记录                                           | 进程级，重启刷新               |
+| 状态                                                              | 含义                                                                     | 生命周期                      |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------- |
+| `conversationId`                                                  | 当前绑定的会话                                                           | `setLangvisConversation` 改写 |
+| `session`                                                         | 当前 `LangvisSession` 单例                                               | 换绑定时 dispose 后重建       |
+| `pendingListeners`                                                | 换绑定时从旧会话摘下、待新会话继承的订阅回调                             | 新会话 `getSession` 时消费    |
+| `LangvisSession.cursor`                                           | 续传游标 `{jobId, seq}`（生命周期见 §1 不变量）                          | 随会话                        |
+| `LangvisSession.trajectory`                                       | 本进程下发过的全部 `AgentEvent`                                          | 界面读取；换会话即弃          |
+| `silencedCalls` / `liveOutput` / `children` / `announcedChildren` | 静默集、bash 输出尾部窗口（240 字符）、子 agent 聚合表、已通报的子 agent | 随会话                        |
+| `models.ts` 的模型 / 技能 / 当前会话记录                          | 启动预热结果、绑定时的会话记录                                           | 进程级，重启刷新              |
 
 ## 5. 核心流程
 
@@ -246,7 +244,7 @@ sequenceDiagram
 
 **要点**：预热必须 `await`——上游 `Config` 构造时快照 `getLangvisModelDefinitions()`，缓存未就绪则模型对话框只剩 Manual 且永不刷新。`selectedType` 被强设为 `LOGIN_WITH_GOOGLE` 只是让上游 UI 状态机直达已认证，不是真的 Google 登录。
 
-**异常**：服务端不可达 → `requireSession` 抛 → 入口打印「login required」并以 `FATAL_INPUT_ERROR` 退出；预热失败只告警，不阻断启动。
+**异常**：登录确认、绑定会话、历史回放任何一步失败，入口都打印 `langvis: login required（原因）` 并以 `FATAL_INPUT_ERROR` 退出——括号里才是真实原因（后端连不上时是 `fetch failed`，先查 `LANGVIS_SERVER_URL` 与网络）；预热失败只告警，不阻断启动。
 
 ### 场景 B：发消息与拉流（spec §4.2）
 
@@ -345,7 +343,7 @@ sequenceDiagram
     end
 ```
 
-**要点**：`getSince` 是回调——重连那一刻才取游标，不用建连时的旧值。终态事件送达后游标作废：此后重连是裸激活（服务端回放在途作业），不会撞过期流、不多余重画。
+**要点**：`getSince` 是回调——重连那一刻才取游标，不用建连时的旧值。终态送达后游标即作废（§1 不变量）：此后重连是裸激活（服务端回放在途作业），不会撞过期流、不多余重画。
 
 **异常**：快照拉取失败 → 重画事件带空消息列表（界面按空历史画），在途回放照常；重画期间新到的 `resync` 不会嵌套（`paused` 期间所有帧包括 resync 都进缓冲，按序处理）。
 
@@ -416,7 +414,7 @@ sequenceDiagram
 | 工作目录信任 | 上游的 FolderTrust 对话框（不可信目录禁 yolo）               | `GEMINI_CLI_TRUST_WORKSPACE=true` 直接信任                                              |
 | 语音回复     | 系统播放器播放                                               | **无声**（§11 R1，待修）                                                                |
 | 非交互       | 已砍（spec §4.9 待做）                                       | 不适用                                                                                  |
-| 输出         | 真 TTY                                                       | PTY `xterm-256color`，无 truecolor 时会话气泡退化（2026-10-03 修）                      |
+| 输出         | 真 TTY                                                       | PTY `xterm-256color`，无 truecolor 时会话气泡退化                                       |
 
 ## 7. 界面组成（我们加的部分）
 
@@ -428,17 +426,11 @@ sequenceDiagram
 
 ## 8. 非功能性设计
 
-**可靠性**：续传不重不漏靠服务端流游标；终态必配 `agent_end`；`abort()` 吞掉服务端 404（运行已结束即想要的终态），防未捕获拒绝击穿终端；监听回调抛错只告警不影响其他监听者；就绪承诺挂了空 catch 防 unhandled rejection。
+- **可靠性**：`abort()` 吞掉服务端 404——运行已结束正是想要的终态，不让它击穿为未捕获拒绝；监听回调抛错只告警，不影响其他监听者；就绪承诺挂空 catch，防 unhandled rejection。
+- **性能与容量**：子 agent 聚合每卡只保留最近 8 条活动展示，brief 与活动文本截断（60 / 160 字符）。
+- **一致性与并发**：`send` 是串行 `await`；界面层的审批档位 PUT 另有一条串行链。
 
-**性能与容量**：一条 SSE 长连 + 按需的 HTTP；子 agent 活动只保留最近 8 条展示、brief 与活动文本截断（60 / 160 字符）；bash 流只保留尾部 240 字符。
-
-**一致性与并发**：`send` 是串行 `await`（界面层另有审批档位 PUT 的串行链）；重画期间帧缓冲保证快照先于回放；重连的游标读取与推进都在同一会话对象上，没有跨对象竞争。
-
-**可用性与降级**：服务端不可达 → 请求抛错、SSE 退避重连、界面得到非致命 UNAVAILABLE；空闲期无长连；取消失败静默。
-
-**安全**：cookie 文件明文（用户目录权限）；日志不记 cookie；宿主注入的 cookie 只在内存；所有请求带 `content-type: application/json`，SSE 另带 `accept: text/event-stream`；不在本地执行工具。
-
-**兼容**：`types.ts` 是手工镜像，主仓事件类型变化（新增 `RunEvent` 类型 / 新帧）必须同步，否则新事件落 `default` 被丢弃（不崩，但界面看不到）。
+其余条目与 §1 的不变量、§5 的翻译表逐条对应（续传游标、终态必配 `agent_end`、重画帧缓冲、cookie 明文、类型镜像），不在此复述。
 
 ## 9. 可观测性与运维
 
@@ -450,7 +442,18 @@ sequenceDiagram
 
 **构建**：fork 仓 `make build`（各包 tsc + 拷贝）→ `make bundle`（esbuild 打成 `bundle/gemini.js` 与 chunk，先清空产物目录——esbuild 不清旧 chunk，历史产物混存会跑旧代码）。改了 `core-shell` 必须两步都跑；网页托管用的就是这个 bundle。
 
-**测试**：桥接——`agent-protocol.test.ts`（connected → initialize 一次、job 帧、用量透传、游标推进与回传、interrupted / error 的 `agent_end` 顺序、非终态信号不触发 `agent_end`、resync 压后重放、首连失败后重连就绪、终态作废游标、idle_close 轮询与重新挂流、空闲期间 send、幂等键、表单 requestId、`loop_usage` 走 custom）；`sse.test.ts`（心跳忽略、游标取重连时的值、首连失败退避、idle_close 不重连、stop 后不重连）；`messages.test.ts`。改翻译表、游标逻辑、空闲轮询的任何一条都要先改这些测试。fork 共 482 个测试文件（`make test`）。**没有对 langvis 服务端的 e2e**——契约靠本仓的 e2e 从服务端侧盖住，终端侧靠手验冒烟（登录 → 新会话 → 一轮 → usage 帧）。
+**测试**（桥接——改翻译表、游标逻辑、空闲轮询的任何一条都要先改这些测试）：
+
+| 场景 / 规则                                                                                                                     | 测试                     |
+| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `connected` → `initialize` 只一次；`job` 帧与用量透传；幂等键                                                                   | `agent-protocol.test.ts` |
+| 游标推进与回传；`interrupted` / `error` 的 `agent_end` 顺序；非终态信号不触发 `agent_end`；终态作废游标                         | `agent-protocol.test.ts` |
+| `resync` 压后重放；首连失败后重连就绪；`idle_close` 轮询与重新挂流；空闲期间 `send`；表单 `requestId`；`loop_usage` 走 `custom` | `agent-protocol.test.ts` |
+| 心跳忽略；游标取重连那一刻的值；首连失败退避；`idle_close` 不重连；`stop()` 后不再重连                                          | `sse.test.ts`            |
+| 消息快照 → 终端历史项与恢复记录                                                                                                 | `messages.test.ts`       |
+
+- fork 共 482 个测试文件（`make test`；测试套现状与判断改动的口径见 §3.5 删除顺序的护栏段）。
+- **不测与原因**：没有对 langvis 服务端的 e2e——契约靠本仓的 e2e 从服务端侧盖住，终端侧靠手验冒烟（登录 → 新会话 → 一轮 → usage 帧）。
 
 **升级上游**（没有固定节奏；fork 点 2026-09-12 后未再合过）：
 
@@ -464,7 +467,7 @@ sequenceDiagram
 - **R1 宿主场景的语音没有出口**：网页托管的终端跑在服务器的 PTY 里，`playLangvisAudio` 在服务器上找播放器——找不到就静默；`useAgentStream` 里打可点击链接的分支要求 `data.hosted === true`，而服务端从不置 `hosted`。结果：网页里语音回复无声无提示。修法：桥接按 `LANGVIS_SESSION_COOKIE` 是否存在判定宿主模式并置 `hosted`，链接指向 `/api/files/play/`（浏览器带登录态可播）。
 - **R2 `types.ts` 手工镜像会漂**：主仓新增事件类型而镜像未同步时，新事件被 `default` 丢弃，界面无感地少显示一样东西。没有机器检查。修法：从主仓 `src/shared/types/events.ts` 生成，或在两仓各加一条对照测试。
 - **R3 基址模块加载时定死**：`LANGVIS_SERVER_URL` 改了要重启终端；托管场景由服务端每次建连注入，所以没问题。
-- **R4 没有本地登录命令**：错误提示让人「Run `langvis login`」但命令不存在（spec §4.1 的现状）。待办：`/login` 命令。
+- **R4 没有本地登录命令**：启动失败时入口提示 `langvis: login required（原因）` 与要设的环境变量（`LANGVIS_SERVER_URL`、`LANGVIS_EMAIL` / `LANGVIS_PASSWORD`），没有交互式的登录办法（spec §4.1）。待办：`/login` 命令。
 - **R5 非交互模式未接线**：spec §4.9 按目标写，现状已砍。待做。
 - **R6 上游同步债**：fork 点 2026-09-12，之后没有再合过上游；`agent/types.ts`（AgentEvent）与 `useGeminiStream` 的消费面是升级时必撞的两处。
 - **R7 cookies.json 明文**：同 [用户与登录](../user/tech.md) §9 R3，接受。
