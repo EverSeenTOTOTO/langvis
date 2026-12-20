@@ -1,6 +1,6 @@
 # 可观测性 · 接口契约
 
-> 负责人：EverSeen　更新：2026-12-19
+> 负责人：EverSeen　更新：2026-12-20
 > 所属方案：[tech.md](tech.md)
 >
 > 这是所有调用方（负责人、外部 agent、日后的 langvis 自省工具）与读接口之间的握手。基线写完整契约；变更只写新增或变化的接口，写变更后的完整定义。不复述 spec，不写实现。小节标题就是接口清单，不另设摘要。每个接口都有全量字段的出入参示例，不省略。
@@ -19,22 +19,22 @@
 
 **请求**：查询参数（全部字段，全部可选）
 
-| 字段           | 类型            | 必填 | 约束                                                                                | 说明                                      |
-| -------------- | --------------- | ---- | ----------------------------------------------------------------------------------- | ----------------------------------------- |
-| conversationId | string \| null  | 否   | 16 字符                                                                             | 按会话过滤                                |
-| turnId         | string \| null  | 否   | 16 字符                                                                             | 按轮次过滤（含该轮全部作业与子运行）      |
-| traceId        | string \| null  | 否   | ≤ 64 字符                                                                           | 按创建它的请求的追踪标识过滤              |
-| rootJobId      | string \| null  | 否   | 16 字符                                                                             | 按根作业过滤（含全部子运行）              |
-| status         | enum \| null    | 否   | `running` / `completed` / `guard_answered` / `cancelled` / `failed` / `interrupted` | 结束状态                                  |
-| modelId        | string \| null  | 否   |                                                                                     | 服务商模型标识，如 `localhost:qwen3.5-9b` |
-| source         | enum \| null    | 否   | `cli` / `web` / `email`                                                             | 会话来源                                  |
-| preset         | string \| null  | 否   |                                                                                     | 能力预设                                  |
-| workdirType    | enum \| null    | 否   | `repo` / `archive` / `temp` / `other`                                               | 工作目录类型                              |
-| serviceVersion | string \| null  | 否   |                                                                                     | 服务版本（代码提交号）                    |
-| endedAfter     | string \| null  | 否   | ISO8601                                                                             | 结束时间下限（含）                        |
-| endedBefore    | string \| null  | 否   | ISO8601                                                                             | 结束时间上限（不含）                      |
-| page           | integer \| null | 否   | ≥ 1，默认 1                                                                         |                                           |
-| pageSize       | integer \| null | 否   | 1–100，默认 50                                                                      |                                           |
+| 字段           | 类型            | 必填 | 约束                                                                                | 说明                                       |
+| -------------- | --------------- | ---- | ----------------------------------------------------------------------------------- | ------------------------------------------ |
+| conversationId | string \| null  | 否   | 16 字符                                                                             | 按会话过滤                                 |
+| turnId         | string \| null  | 否   | 16 字符                                                                             | 按轮次过滤（含该轮全部作业与子运行）       |
+| traceId        | string \| null  | 否   | ≤ 64 字符                                                                           | 按创建它的请求的追踪标识过滤               |
+| rootJobId      | string \| null  | 否   | 16 字符                                                                             | 按根作业过滤（含全部子运行）               |
+| status         | enum \| null    | 否   | `running` / `completed` / `guard_answered` / `cancelled` / `failed` / `interrupted` | 结束状态                                   |
+| modelId        | string \| null  | 否   |                                                                                     | 服务商模型标识，如 `localhost:qwen3.5-9b`  |
+| source         | enum \| null    | 否   | `cli` / `web` / `email`                                                             | 会话来源                                   |
+| preset         | string \| null  | 否   |                                                                                     | 能力预设                                   |
+| workdirType    | enum \| null    | 否   | `repo` / `archive` / `temp` / `other`                                               | 工作目录类型                               |
+| serviceVersion | string \| null  | 否   |                                                                                     | 服务版本（代码提交号）                     |
+| endedAfter     | string \| null  | 否   | ISO8601                                                                             | 结束时间下限（含）；在途的运行按开始时间算 |
+| endedBefore    | string \| null  | 否   | ISO8601                                                                             | 结束时间上限（不含）；在途的同上           |
+| page           | integer \| null | 否   | ≥ 1，默认 1                                                                         |                                            |
+| pageSize       | integer \| null | 否   | 1–100，默认 50                                                                      |                                            |
 
 ```json
 {
@@ -803,18 +803,58 @@
     {
       "timestamp": "2026-12-18T14:02:40.014Z",
       "level": "warn",
-      "source": "ReactLoop",
-      "message": "Parse error, feeding back",
+      "source": "parse",
+      "message": "Parse failed: Invalid response: missing or invalid top-level `tool`",
       "traceId": "req_01J8Z3K9T1",
       "runId": "job_01J8Z3K9Q4",
       "conversationId": "conv_01J8Z3K9Q0",
-      "meta": { "step": 7, "viewTokens": 6104 }
+      "meta": {
+        "scope": "parse",
+        "rawTextChars": 1832,
+        "error": {
+          "name": "Error",
+          "message": "Invalid response: missing or invalid top-level `tool`",
+          "code": null,
+          "status": null,
+          "details": null,
+          "stack": null,
+          "cause": null
+        }
+      }
+    },
+    {
+      "timestamp": "2026-12-18T14:02:41.377Z",
+      "level": "error",
+      "source": "tool",
+      "message": "Tool call failed: File not found: notes/missing.md",
+      "traceId": "req_01J8Z3K9T1",
+      "runId": "job_01J8Z3K9Q4",
+      "conversationId": "conv_01J8Z3K9Q0",
+      "meta": {
+        "scope": "tool",
+        "callId": "tc_01J8Z3K9Q7",
+        "tool": "read_file",
+        "code": "internal",
+        "category": "execution",
+        "durationMs": 2,
+        "error": {
+          "name": "Error",
+          "message": "File not found: notes/missing.md",
+          "code": null,
+          "status": null,
+          "details": null,
+          "stack": "Error: File not found: notes/missing.md\n    at ReadFileTool.call (…/ReadFile/index.ts:31:13)\n    … (+3 more)",
+          "cause": null
+        }
+      }
     }
   ],
   "scannedFiles": 3,
   "truncated": false
 }
 ```
+
+**失败日志的形状**：每个失败节点都有一条（spec §5.5「不漏」），`meta.scope` 标出层——`run` / `tool` / `parse` / `model` / `job` / `http` / `record` / `system`；`meta.error` 是归一化后的错误（`stack` 截到 20 行，没有堆栈为 `null`；服务商的错误体在 `details`，HTTP 状态在 `status`）。工具失败的条目带 `callId`，与 1.2 的 `toolCalls[].id` 对得上；`meta.backfill: true` 表示是记录器兜底补的，不是失败现场记的。级别：执行失败、超时、运行失败是 `error`；参数不合法、被拒、取消、解析失败、看门狗收回是 `warn`。
 
 **错误**
 
@@ -1180,6 +1220,7 @@
       },
       "observability": {
         "recordsLost": 0,
+        "flushTimeouts": 0,
         "lastFlushMs": 14,
         "runningOrphans": 0
       },
