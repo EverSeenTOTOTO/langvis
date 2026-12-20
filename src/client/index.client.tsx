@@ -18,7 +18,16 @@ if (window.__PREFETCHED_STATE__) {
   prefetch({ routes, store, req: { originalUrl: window.location.pathname } });
 }
 
-store.auth.getSession().finally(() => {
+void (async () => {
+  await store.auth.getSession().catch(() => undefined);
+  // 水合状态里没有文案包（SSR 没取到、或纯客户端启动）时补拉一次：登录了才拉。
+  if (
+    store.user.currentUser &&
+    Object.keys(store.setting.translations).length === 0
+  ) {
+    await store.setting.fetchSettings().catch(() => undefined);
+  }
+})().finally(() => {
   hydrateRoot(
     container!,
     <BrowserRouter

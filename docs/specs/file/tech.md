@@ -92,7 +92,7 @@ flowchart LR
 | `src/shared/dto/controller/file.dto.ts`                                | 上传的请求 / 响应类型与 DTO schema                                                                                                |
 | `src/server/infrastructure/llm/llm.provider.ts`                        | `tts` 写 `upload/tts/<reqId>.mp3`；`stt` 经 `resolveSafePath` 读 `upload/<filePath>`                                              |
 | `src/server/index.ts` `mountStatic`                                    | 只挂 `dist` 与 `/assets`；文件区不直出                                                                                            |
-| `src/server/guards/auth.guard.ts`                                      | 全局鉴权；`@Public()` 现在只标收信 webhook                                                                                        |
+| `src/server/guards/auth.guard.ts`                                      | 全局鉴权；`@Public()` 标 `/api/auth/*` 透传、收信 webhook、健康探针                                                               |
 | `src/server/middleware/ssr.ts`                                         | dev 的 Vite 中间件 `fs.deny` 掉 `upload/`——开发态同样没有免登录直出                                                               |
 | `src/server/modules/agent/stt.controller.ts`                           | `POST /api/stt/transcribe` → `LlmPort.stt`（无调用方，先留着）                                                                    |
 | `src/server/modules/agent/implementations/tools/TextToSpeech/index.ts` | 合成工具：调 `ctx.llm.tts`，`voice` 组；必须给 `voice`                                                                            |

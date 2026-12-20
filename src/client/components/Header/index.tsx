@@ -1,5 +1,5 @@
 import { useStore } from '@/client/store';
-import { SUPPORTED_LOCALES } from '@/client/store/modules/setting';
+import { localeLabel } from '@/client/store/modules/setting';
 import {
   CodeOutlined,
   FileTextOutlined,
@@ -92,9 +92,9 @@ const Header = () => {
               onChange={value => {
                 settingStore.setLang(value);
               }}
-              options={Object.keys(SUPPORTED_LOCALES).map(key => ({
-                label: SUPPORTED_LOCALES[key as 'zh_CN'],
-                value: key,
+              options={settingStore.locales.map(code => ({
+                label: localeLabel(code),
+                value: code,
               }))}
               style={{ minWidth: 100 }}
             />

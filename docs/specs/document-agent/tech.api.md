@@ -72,7 +72,7 @@
 ```
 
 ```json
-{ "statusCode": 400, "message": "<ajv 校验错误文本>", "error": "Bad Request" }
+{ "error": "Validation failed", "details": "<ajv 错误文本>" }
 ```
 
 ### 1.2 GET /api/documents/\:id

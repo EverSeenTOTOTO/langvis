@@ -5,9 +5,6 @@ import { createAuthClient } from 'better-auth/react';
 import { inject } from 'tsyringe';
 import { UserStore } from './user';
 
-type SignUpParams = Parameters<
-  ReturnType<typeof createAuthClient>['signUp']['email']
->[0];
 type SignInParams = Parameters<
   ReturnType<typeof createAuthClient>['signIn']['email']
 >[0];
@@ -41,14 +38,6 @@ export class AuthStore {
 
   constructor(@inject(UserStore) private user?: UserStore) {}
 
-  async signUpEmail(params: SignUpParams) {
-    const result = await this.client.signUp.email(params);
-    if (result.data?.user && this.user) {
-      this.user.currentUser = result.data.user;
-    }
-    return result;
-  }
-
   async signInEmail(params: SignInParams) {
     const result = await this.client.signIn.email(params);
     if (result.data?.user && this.user) {
@@ -63,14 +52,6 @@ export class AuthStore {
       this.user.currentUser = null;
     }
     return result;
-  }
-
-  // Local-only logout: drop currentUser even if the server sign-out call fails
-  // (unreachable backend), so the UI always returns to the sign-in screen.
-  logoutLocal() {
-    if (this.user) {
-      this.user.currentUser = null;
-    }
   }
 
   async getSession(param: GetSessionParams = {}) {

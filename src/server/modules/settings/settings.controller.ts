@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { SettingsService } from './application/settings.service';
+import { UnsupportedLocaleError } from './infrastructure/locale.service';
 @Controller('settings')
 export class SettingsController {
   constructor(
@@ -36,14 +37,14 @@ export class SettingsController {
     if (!userId) {
       throw new HttpException({ error: 'Unauthorized' }, 401);
     }
-    const settings = await this.settingsService.updateSettings(userId, data);
-    const translations =
-      await this.settingsService.getSettingsWithTranslations(userId);
-    return {
-      themeMode: settings.themeMode,
-      locale: settings.locale,
-      observabilityEnabled: settings.observabilityEnabled,
-      translations: translations.translations,
-    };
+    try {
+      await this.settingsService.updateSettings(userId, data);
+    } catch (error) {
+      if (error instanceof UnsupportedLocaleError) {
+        throw new HttpException({ error: error.message }, 400);
+      }
+      throw error;
+    }
+    return this.settingsService.getSettingsWithTranslations(userId);
   }
 }

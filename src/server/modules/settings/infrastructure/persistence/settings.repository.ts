@@ -13,8 +13,18 @@ export class SettingsRepository implements SettingsRepositoryPort {
 
   async create(userId: string, defaults: Partial<Settings>): Promise<Settings> {
     const repo = this.db.getRepository(SettingsEntity);
-    const settings = repo.create({ userId, ...defaults });
-    return repo.save(settings);
+    // 两个首次读并发时第二个 INSERT 会撞主键：忽略冲突再读回，两边都拿到同一行。
+    await repo
+      .createQueryBuilder()
+      .insert()
+      .into(SettingsEntity)
+      .values({ userId, ...defaults })
+      .orIgnore(true)
+      .execute();
+    const settings = await this.findByUserId(userId);
+    if (!settings)
+      throw new Error(`Settings row missing after insert: ${userId}`);
+    return settings;
   }
 
   async updateByUserId(

@@ -49,6 +49,11 @@ export async function render(context: RenderContext) {
     }
   }
 
+  // 偏好跟账户走：登录了就取一次，首屏的主题与文案才是用户自己的，而不是 store 的初始值。
+  if (ctx.user) {
+    await store.setting.fetchSettings().catch(e => req.log.error(e));
+  }
+
   const success = await prefetch(ctx).catch(e => {
     req.log.error(e);
 

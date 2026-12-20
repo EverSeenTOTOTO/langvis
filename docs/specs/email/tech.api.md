@@ -183,7 +183,7 @@
 }
 ```
 
-**错误**：400 `{"statusCode":400,"message":"<ajv 校验错误文本>","error":"Bad Request"}`（查询参数不合法）；500 `{"error":"Internal Server Error"}`。
+**错误**：400 `{"error":"Validation failed","details":"<ajv 错误文本>"}`（查询参数不合法）；500 `{"error":"Internal Server Error"}`。
 
 ### 1.3 GET /api/emails/\:id
 

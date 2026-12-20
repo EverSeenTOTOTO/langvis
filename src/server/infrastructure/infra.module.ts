@@ -4,6 +4,7 @@ import { DatabaseService } from './database/database.service';
 import { AuthService } from '../modules/user/infrastructure/auth.service';
 import { LlmProvider } from './llm/llm.provider';
 import { ModelRegistryService } from './model-registry/model-registry.service';
+import { ModelsController } from './model-registry/models.controller';
 import { MODEL_REGISTRY_PORT } from './model-registry/model-registry.port';
 import { WorkspaceService } from './workspace/workspace.service';
 import { WORKSPACE_PORT } from './workspace/workspace.port';
@@ -26,7 +27,7 @@ import { HEALTH_PORT } from './health/health.port';
 // 对外只导出 port token——具体类不出模块,上层一律经 port 消费。
 @Global()
 @Module({
-  controllers: [HealthController],
+  controllers: [HealthController, ModelsController],
   providers: [
     DatabaseService,
     { provide: TRANSACTION_PORT, useExisting: DatabaseService },

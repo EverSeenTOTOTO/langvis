@@ -6,9 +6,29 @@ import { makeAutoObservable, reaction } from 'mobx';
 
 export type ThemeMode = 'light' | 'dark';
 
-export const SUPPORTED_LOCALES = {
-  zh_CN: '简体中文',
-  en_US: 'English',
+/** 设置接口的响应形状（契约见 docs/specs/settings/tech.api.md）。 */
+export interface SettingsResponse {
+  themeMode: ThemeMode;
+  locale: string;
+  observabilityEnabled: boolean;
+  translations: Record<string, string>;
+  locales: string[];
+}
+
+// dayjs 的 locale 文件要静态 import 才能被打包；新语言不加这里也能用，只是日期格式化不本地化。
+const DAYJS_LOCALES: Record<string, () => Promise<unknown>> = {
+  en_US: () => import('dayjs/locale/en'),
+  zh_CN: () => import('dayjs/locale/zh-cn'),
+};
+
+/** 语言的显示名由代码本身推出（Intl.DisplayNames），不另维护一张表；推不出就显示代码。 */
+export const localeLabel = (code: string): string => {
+  const tag = code.replace('_', '-');
+  try {
+    return new Intl.DisplayNames([tag], { type: 'language' }).of(tag) ?? code;
+  } catch {
+    return code;
+  }
 };
 
 @store()
@@ -21,6 +41,10 @@ export class SettingStore {
 
   @hydrate()
   translations: Record<string, string> = {};
+
+  /** 服务端文案目录里有的语言；下拉的选项从这来。 */
+  @hydrate()
+  locales: string[] = [];
 
   /** antd ConfigProvider locale — unused in the TUI (no DOM), kept as a stub. */
   locale: unknown = null;
@@ -44,14 +68,12 @@ export class SettingStore {
 
   private initI18n() {
     if (!i18next.isInitialized) {
+      // 资源包全部来自服务端（updateLocale 按语言装），这里不预置任何语言。
       i18next.init({
         lng: this.lang,
         fallbackLng: 'en_US',
         debug: false,
-        resources: {
-          en_US: { translation: this.translations },
-          zh_CN: { translation: this.translations },
-        },
+        resources: {},
       });
     } else {
       i18next.addResourceBundle(this.lang, 'translation', this.translations);
@@ -59,15 +81,17 @@ export class SettingStore {
   }
 
   private updateLocale(lang: string) {
-    i18next.changeLanguage(lang).then(() => {
-      i18next.addResourceBundle(lang, 'translation', this.translations);
+    // 先装文案再切语言：tr() 按 lng 同步取资源，SSR 的 renderToString 不等 changeLanguage。
+    i18next.addResourceBundle(lang, 'translation', this.translations);
+    void i18next.changeLanguage(lang);
+    void DAYJS_LOCALES[lang]?.();
+  }
 
-      if (lang === 'en_US') {
-        import('dayjs/locale/en');
-      } else {
-        import('dayjs/locale/zh-cn');
-      }
-    });
+  private applySettings(result: SettingsResponse) {
+    this.mode = result.themeMode;
+    this.lang = result.locale;
+    this.translations = result.translations;
+    this.locales = result.locales ?? [];
   }
 
   toggleMode() {
@@ -81,26 +105,26 @@ export class SettingStore {
   }
 
   @api('/api/settings', { method: 'get' })
-  async fetchSettings(_params?: unknown, req?: ApiRequest<{}>): Promise<void> {
-    const result = await req!.send();
+  async fetchSettings(
+    _params?: unknown,
+    req?: ApiRequest<{}>,
+  ): Promise<SettingsResponse> {
+    const result = (await req!.send()) as SettingsResponse;
     if (result) {
-      this.mode = result.themeMode as ThemeMode;
-      this.lang = result.locale;
-      this.translations = result.translations;
-      this.updateLocale(this.lang);
+      this.applySettings(result);
     }
+    return result;
   }
 
   @api('/api/settings', { method: 'put' })
   async updateSettings(
     _params: { themeMode?: ThemeMode; locale?: string },
     req?: ApiRequest<{ themeMode?: ThemeMode; locale?: string }>,
-  ): Promise<void> {
-    const result = await req!.send();
+  ): Promise<SettingsResponse> {
+    const result = (await req!.send()) as SettingsResponse;
     if (result) {
-      this.mode = result.themeMode as ThemeMode;
-      this.translations = result.translations;
-      this.lang = result.locale;
+      this.applySettings(result);
     }
+    return result;
   }
 }
