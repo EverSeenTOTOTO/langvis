@@ -4,8 +4,7 @@
 > 对应需求：[spec.md](spec.md)
 > 分层：接口契约 → [tech.api.md](tech.api.md)（本功能没有客户端页面，不设前端方案）
 >
-> 本文 = 概览 + 后端。基线写完整的设计；变更只写改动涉及的部分，且写变更后的完整内容，未变的章节整节删掉。不复述 spec，也不复述其他层文件 — 链接过去。
-> 标「可选」的章节按条件删，没标的是基线必填；变更在此之上再删掉所有未涉及的章节。
+> 本文是「文件存储」的基线技术方案（概览 + 后端），细节增量于 [spec.md](spec.md)。
 
 ## 1. 概览
 
@@ -48,19 +47,19 @@ flowchart LR
 ### 决策 3：上传限额与类型白名单只有一处常量
 
 - **备选**：环境变量；配置片段（会话配置）。
-- **为什么选它**：`DEFAULT_UPLOAD_CONFIG`（`src/shared/constants/upload.ts`）是服务端、曾经的客户端附件选择器共用的唯一真相源；现在客户端那一侧随聊天页删除了，常量留下，multer 限额与 `validateUpload` 都从它取。
+- **为什么选它**：`DEFAULT_UPLOAD_CONFIG`（`src/shared/constants/upload.ts`）是服务端的唯一限额真相源；multer 限额与 `validateUpload` 都从它取。
 - **何时重新考虑**：需要按部署调整限额。注意 `maxCount` 与注释里的「ConfigFragment / 客户端 picker」已无消费者（§9）。
 
 ### 决策 4：在线播放的允许清单与 Range 清单走环境变量，svg 不在内
 
 - **备选**：常量；按 `mime-types` 全放开。
-- **为什么选它**：浏览器能内联显示什么、反向代理对 Range 的要求，都随部署环境变（nginx 对 mp4 要 Range 才能拖动），所以 `FILE_INLINE_EXTENSIONS` / `FILE_RANGE_EXTENSIONS` 留在 `.env`。清单为空等于全部拒绝。svg 有意不在清单里（2026-12-20 去掉）：它以 `image/svg+xml` 内联返回时，浏览器会在应用源上执行其中的脚本。
+- **为什么选它**：浏览器能内联显示什么、反向代理对 Range 的要求，都随部署环境变（nginx 对 mp4 要 Range 才能拖动），所以 `FILE_INLINE_EXTENSIONS` / `FILE_RANGE_EXTENSIONS` 留在 `.env`。清单为空等于全部拒绝。svg 有意不在清单里：它以 `image/svg+xml` 内联返回时，浏览器会在应用源上执行其中的脚本。
 - **何时重新考虑**：清单稳定后收回常量。
 
 ### 决策 5：读取全部走登录态接口，没有静态直出
 
 - **备选**：保留 `/upload` 的 `express.static`，前面挂一个校验 session 的中间件；或维持公开读取、靠地址难猜。
-- **为什么选它**：鉴权只在 `AuthGuard` 一处，不为静态目录再造一套；终端本来就用带 cookie 的 `authedFetch`，浏览器同源请求也带 cookie，没有调用方需要免登录地址。dev 下 Vite 的静态服务以项目根为根、会直出 `upload/`，用 `server.fs.deny` 挡掉；prod 没有 Vite，带扩展名的路径被 SSR catch-all 回 404。代价：上传响应里的 `url` 在没登录的浏览器里打开是 401。`play` 的 `Cache-Control` 随之从 `public` 改为 `private`——登录才可读的响应不能让共享缓存替别的请求方复用。
+- **为什么选它**：鉴权只在 `AuthGuard` 一处，不为静态目录再造一套；终端本来就用带 cookie 的 `authedFetch`，浏览器同源请求也带 cookie，没有调用方需要免登录地址。dev 下 Vite 的静态服务以项目根为根、会直出 `upload/`，用 `server.fs.deny` 挡掉；prod 没有 Vite，带扩展名的路径被 SSR catch-all 回 404。代价：上传响应里的 `url` 在没登录的浏览器里打开是 401。`play` 的 `Cache-Control` 是 `private`——登录才可读的响应不能让共享缓存替别的请求方复用。
 - **何时重新考虑**：出现必须免登录取文件的调用方（比如外部系统拉附件）——那时给那一类文件单独开带签名的地址，而不是把整个目录公开。
 
 ### 决策 6：语音回复直接写 `upload/tts/`，不过上传的闸
@@ -78,7 +77,7 @@ flowchart LR
 ### 决策 8：没有调用方的上传、转写、信息接口先留着
 
 - **备选**：一并删除。
-- **为什么选它**：2026-12-20 拍板——它们的调用方（网页附件入口、语音输入）是随聊天页一起退场的，以后做终端附件 / 语音入口时会再用到；接口本身有测试盖着，留着只是空转不是风险。删掉的是只给文件页用的列表与删除接口，以及文件页本身。
+- **为什么选它**：拍板——它们的调用方（网页附件入口、语音输入）已不存在，以后做终端附件 / 语音入口时会再用到；接口本身有测试盖着，留着只是空转不是风险。
 - **何时重新考虑**：长期没有调用方，或 attack surface 需要收缩时。
 
 ## 3. 代码地图
@@ -86,7 +85,7 @@ flowchart LR
 | 位置                                                                   | 职责                                                                                                                              |
 | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `src/server/modules/file/file.controller.ts`                           | 四个接口：上传（`FileInterceptor`，内存存储，限 10 MB）、下载、播放、信息；流式输出自持 `res`；无 `@Public()`                     |
-| `src/server/modules/file/file.service.ts`                              | 落盘、stat、流；`validateUpload` 两道闸；校验失败抛 `FileValidationError` → 400；目录按不存在处理                                 |
+| `src/server/modules/file/file.service.ts`                              | 落盘、stat、流；`validateUpload` 两道闸；校验失败抛 `FileValidationError` → 400                                                   |
 | `src/server/utils/pathSafety.ts`                                       | `validateFilename` + `resolveSafePath`：拒绝 `..`、绝对路径、反斜杠、控制字符（原串与解码后各一次），前缀比较带分隔符钉在基目录内 |
 | `src/shared/constants/upload.ts`                                       | `DEFAULT_UPLOAD_CONFIG`：10 MB、四类类型、`maxCount`（无人用）                                                                    |
 | `src/shared/dto/controller/file.dto.ts`                                | 上传的请求 / 响应类型与 DTO schema                                                                                                |
@@ -94,7 +93,7 @@ flowchart LR
 | `src/server/index.ts` `mountStatic`                                    | 只挂 `dist` 与 `/assets`；文件区不直出                                                                                            |
 | `src/server/guards/auth.guard.ts`                                      | 全局鉴权；`@Public()` 标 `/api/auth/*` 透传、收信 webhook、健康探针                                                               |
 | `src/server/middleware/ssr.ts`                                         | dev 的 Vite 中间件 `fs.deny` 掉 `upload/`——开发态同样没有免登录直出                                                               |
-| `src/server/modules/agent/stt.controller.ts`                           | `POST /api/stt/transcribe` → `LlmPort.stt`（无调用方，先留着）                                                                    |
+| `src/server/modules/agent/stt.controller.ts`                           | `POST /api/stt/transcribe` → `LlmPort.stt`（无调用方，见决策 8）                                                                  |
 | `src/server/modules/agent/implementations/tools/TextToSpeech/index.ts` | 合成工具：调 `ctx.llm.tts`，`voice` 组；必须给 `voice`                                                                            |
 | `src/server/modules/agent/implementations/tools/SpeechToText/index.ts` | 转写工具：调 `ctx.llm.stt`，`voice` 组；入参 `filePath` 来自模型                                                                  |
 | `src/server/modules/agent/implementations/tools/ResponseUser/index.ts` | 带 `voice` 时 `synthesizeAudio` → `ctx.llm.tts`，流出 `audio` 事件；失败只告警                                                    |
@@ -106,18 +105,16 @@ flowchart LR
 
 没有表。数据是目录布局：
 
-| 路径                   | 内容                                   | 谁写                   | 谁读                     |
-| ---------------------- | -------------------------------------- | ---------------------- | ------------------------ |
-| `<cwd>/upload/`        | 上传根目录（`dir` 为空时的落点）       | `FileService.saveFile` | download / play / info   |
-| `<cwd>/upload/<dir>/…` | 上传时指定的子目录，任意层级，自动创建 | `FileService.saveFile` | 同上                     |
-| `<cwd>/upload/tts/`    | 语音回复 `<runId>.mp3`，一轮一个       | `LlmProvider.tts`      | play（终端带 cookie 取） |
-| `<cwd>/upload/stt/`    | 历史上网页语音输入录的 webm，入口已删  | —                      | —                        |
+| 路径                   | 内容                                      | 谁写                   | 谁读                     |
+| ---------------------- | ----------------------------------------- | ---------------------- | ------------------------ |
+| `<cwd>/upload/`        | 上传根目录（`dir` 为空时的落点）          | `FileService.saveFile` | download / play / info   |
+| `<cwd>/upload/<dir>/…` | 上传时指定的子目录，任意层级，自动创建    | `FileService.saveFile` | 同上                     |
+| `<cwd>/upload/tts/`    | 语音回复 `<runId>.mp3`，一轮一个          | `LlmProvider.tts`      | play（终端带 cookie 取） |
+| `<cwd>/upload/stt/`    | 网页语音输入录的 webm；没有写入方与读取方 | —                      | —                        |
 
 文件没有独立的元数据：大小与修改时间来自 `fs.stat`，类型来自扩展名（`mime-types`）。没有目录清单接口——要看目录里有什么，上服务器。
 
 ## 5. 核心流程
-
-没有持久化状态字段，无状态机。
 
 ### 场景 A：上传（spec §4.1）
 
@@ -252,20 +249,31 @@ sequenceDiagram
 
 ## 8. 测试范围
 
-- **必须覆盖**：`resolveSafePath` 对穿越变体的拒绝——raw、URL 编码、反斜杠、控制字符、基目录本身、同父目录的兄弟目录（`tests/server/utils/pathSafety.test.ts`），以及在 download / play / info 三个入口上（`tests/server/controller/FileController.security.test.ts`）；读取接口不标 `@Public()`（`FileController.security.test.ts` 的鉴权契约）；上传两道闸——超限、非许可类型、通配匹配——抛 `FileValidationError` 且不落盘（`tests/server/modules/file/file.service.test.ts`）；流式——无 Range 全量、有 Range 206、越界 416（`file.service.streaming.test.ts`、`FileController.test.ts`）；`play` 的缓存头是 `private`（`FileController.test.ts`）；路径指向文件夹按不存在处理（`file.service.test.ts`）；`LlmProvider.stt` 的路径钉定——穿越在读文件之前被拒、合法路径解析到 `upload/` 下（`tests/server/infrastructure/llm.provider.test.ts`）。
+- **必须覆盖**：
+
+| 场景 / 规则                                                                                     | 测试                                                                                                         |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `resolveSafePath` 拒绝穿越变体：raw、URL 编码、反斜杠、控制字符、基目录本身、同父目录的兄弟目录 | `tests/server/utils/pathSafety.test.ts`                                                                      |
+| download / play / info 三个入口上的穿越拒绝；读取接口不标 `@Public()`（鉴权契约）               | `tests/server/controller/FileController.security.test.ts`                                                    |
+| 上传两道闸：超限、非许可类型、通配匹配——抛 `FileValidationError` 且不落盘                       | `tests/server/modules/file/file.service.test.ts`                                                             |
+| 路径指向文件夹按不存在处理（场景 B 要点）                                                       | `tests/server/modules/file/file.service.test.ts`                                                             |
+| 流式：无 Range 全量、有 Range 206、越界 416                                                     | `tests/server/modules/file/file.service.streaming.test.ts`、`tests/server/controller/FileController.test.ts` |
+| `play` 的缓存头是 `private`                                                                     | `tests/server/controller/FileController.test.ts`                                                             |
+| `LlmProvider.stt` 的路径钉定：穿越在读文件之前被拒、合法路径解析到 `upload/` 下                 | `tests/server/infrastructure/llm.provider.test.ts`                                                           |
+
 - **不测与原因**：multer 的 413（Nest / multer 的行为，不是本模块的代码）；`AuthGuard` 的 401（全局 guard，有自己的测试）；TTS 写盘（`llm.provider.test.ts` 已 mock 掉 fs）；终端侧的地址拼接（fork 仓）。
 
 ## 9. 风险与待确认
 
 - **R1 类型白名单信任客户端声明**：`validateUpload` 看的是 multipart 部件的 Content-Type，任何字节都能以 `image/png` 的名义进来。不做内容嗅探——文件名沿用原扩展名，而渲染只发生在 `play` 的允许清单内（位图 / PDF / 文本 / 音视频，浏览器不会把它们当 HTML 执行），`download` 一律 attachment。重新考虑条件：出现按内容拦截的需求（如恶意软件扫描）。
 - **R2 无自动清理（spec §7 已拍板做清理作业）**：待办——作业按 mtime 删 `tts/` 下超过 N 天的文件；不碰用户上传的文件；设计时走 jobs 模块的作业骨架。落地前磁盘增长只能人工处理。
-- **R3 空转接口与死代码**（spec §7 已拍板先留着）：`POST /api/files/upload`、`GET /api/files/info`、`POST /api/stt/transcribe`、`SpeechToText` 工具、客户端 `fileStore` 的 `upload` / `stt` 没有调用方；`FileService.downloadFile()`（Buffer 版）、`DEFAULT_UPLOAD_CONFIG.maxCount` 与 `upload.ts` 注释里的 ConfigFragment / picker、上传表单的 `agent` 字段是死代码。长期无调用方时一并清。
-- **R4 终端取语音回复改走登录态接口**：fork 侧 `langvisFileReadPath` 已改为 `/api/files/play/<filePath>` 并带 cookie；此前拼的是 `<基址>/<filePath>`，与服务端对不上。待 live 验一次（让 agent 用 `gf` 技能做一次语音回复）。
+- **R3 空转接口与死代码**（spec §7 已拍板，见决策 8）：`POST /api/files/upload`、`GET /api/files/info`、`POST /api/stt/transcribe`、`SpeechToText` 工具、客户端 `fileStore` 的 `upload` / `stt` 没有调用方；`FileService.downloadFile()`（Buffer 版）、`DEFAULT_UPLOAD_CONFIG.maxCount` 与 `upload.ts` 注释里的 ConfigFragment / picker、上传表单的 `agent` 字段是死代码。长期无调用方时一并清。
+- **R4 终端取语音回复走登录态接口**：fork 侧 `langvisFileReadPath` 拼的是 `/api/files/play/<filePath>` 并带 cookie。待 live 验一次（让 agent 用 `gf` 技能做一次语音回复）。
 - **R5 宿主场景的可点击链接要浏览器登录**：`langvisFileUrl` 打出的地址在没登录的浏览器里是 401——这是决策 5 的代价，不是缺陷。
 - **R6 写文件非原子**：上传与 TTS 都是直接 `writeFile`，中途崩溃留截断文件；没有校验能发现。量级小，接受；重新考虑条件：出现读到残缺音频 / 图片的实际案例。
 
-| 问题                   | 影响                     | 负责人   | 状态                                 |
-| ---------------------- | ------------------------ | -------- | ------------------------------------ |
-| 清理作业（R2）         | 语音回复文件只增不减     | EverSeen | 已确认要做，待设计                   |
-| 终端语音回放（R4）     | 语音回复能否在终端播出来 | EverSeen | 待 live 验                           |
-| 空转接口与死代码（R3） | 空转代码与攻击面         | EverSeen | 已确认先留着（2026-12-20），长期再清 |
+| 问题                   | 影响                     | 负责人   | 状态                       |
+| ---------------------- | ------------------------ | -------- | -------------------------- |
+| 清理作业（R2）         | 语音回复文件只增不减     | EverSeen | 已确认要做，待设计         |
+| 终端语音回放（R4）     | 语音回复能否在终端播出来 | EverSeen | 待 live 验                 |
+| 空转接口与死代码（R3） | 空转代码与攻击面         | EverSeen | 已确认（决策 8），长期再清 |
