@@ -1,13 +1,13 @@
 # 邮件收件箱 · 接口契约
 
-> 负责人：EverSeen　更新：2026-12-19
+> 负责人：EverSeen　更新：2026-12-20
 > 所属方案：[tech.md](tech.md)
 >
-> 这是前后端（及所有调用方）之间的握手：先定契约，两侧再并行开发。基线写完整契约；变更只写新增或变化的接口，写变更后的完整定义。不复述 spec，不写实现。小节标题就是接口清单，不另设摘要。每个接口都有全量字段的出入参示例，不省略。所有错误响应都是 JSON；`code` 只在领域错误（`ExceptionBase`）里出现。
+> 这是前后端（及所有调用方）之间的握手：先定契约，两侧再并行开发，本文是基线契约。小节标题就是接口清单，不另设摘要。每个接口都有全量字段的出入参示例，不省略。所有错误响应都是 JSON；`code` 只在领域错误（`ExceptionBase`）里出现。
 
 ## 1. 接口定义
 
-**邮件列表项**（`GET /api/emails` 的 `items`——不含正文与邮件头，正文只在打开详情时拉）
+**邮件列表项**（`GET /api/emails` 的 `items`——不含正文与邮件头，正文只在打开详情时拉；字段全量示例见 §1.2 的响应）
 
 | 字段            | 类型                     | 说明                             |
 | --------------- | ------------------------ | -------------------------------- |
@@ -24,24 +24,6 @@
 | attachmentNames | string[] \| null         | 附件文件名；无附件为 null        |
 | status          | string                   | `unarchived` / `archived`        |
 | archivedAt      | string (ISO8601) \| null | 点归档的时刻；再次归档会更新     |
-
-```json
-{
-  "id": "mail_01J8Z3K9T1",
-  "messageId": "<CAD7x=8Z3K9T1@mail.qq.com>",
-  "from": "newsletter@example.com",
-  "fromName": "Node Weekly",
-  "to": "inbox@example.com",
-  "subject": "Fw:Node Weekly #560",
-  "sentAt": "2026-12-19T06:30:00.000Z",
-  "receivedAt": "2026-12-19T06:30:05.000Z",
-  "createdAt": "2026-12-19T06:30:05.000Z",
-  "attachmentCount": 0,
-  "attachmentNames": null,
-  "status": "unarchived",
-  "archivedAt": null
-}
-```
 
 **邮件详情**（`GET /api/emails/:id`）= 列表项的全部字段，再加下面两个
 
@@ -156,7 +138,7 @@
 }
 ```
 
-**响应**：200（全部字段；`items` 的每一项是 §1 开头的邮件列表项——不含正文与邮件头）
+**响应**：200（全部字段；`items` 的每一项是 §1 开头定义的邮件列表项——不含正文与邮件头）
 
 ```json
 {

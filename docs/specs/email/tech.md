@@ -1,11 +1,10 @@
 # 邮件收件箱 · 技术方案
 
-> 负责人：EverSeen　更新：2026-12-19
+> 负责人：EverSeen　更新：2026-12-20
 > 对应需求：[spec.md](spec.md)
 > 分层：接口契约 → [tech.api.md](tech.api.md)；前端方案 → [tech.frontend.md](tech.frontend.md)
 >
-> 本文 = 概览 + 后端。基线写完整的设计；变更只写改动涉及的部分，且写改动后的完整内容，未变的章节整节删掉。不复述 spec，也不复述其他层文件 — 链接过去。
-> 标「可选」的章节按条件删，没标的是基线必填；变更在此之上再删掉所有未涉及的章节。
+> 本文是「邮件收件箱」的基线技术方案（概览 + 后端），细节增量于 [spec.md](spec.md)。
 
 ## 1. 概览
 
@@ -36,43 +35,43 @@ flowchart LR
 ### 决策 1：收信用服务器推送，不做 IMAP 拉取
 
 - **备选**：langvis 定时用 IMAP IDLE 轮询一个邮箱；用第三方邮件 webhook 服务。
-- **为什么选它**：信已经在服务器上，推送只要一跳；不用把邮箱凭据放进 langvis，不引入第三方。代价是 langvis 不在线时那封信会丢（决策 2）。
+- **为什么选它**：产品取舍同 spec §2。代价是 langvis 不在线时那封信会丢（决策 2）。
 - **何时重新考虑**：收件地址搬到跑不了脚本的服务商。
 
 ### 决策 2：推送失败即丢信，不重投、不退信
 
 - **备选**：脚本在 HTTP 非 200 时退出非 0，让 Postfix 按默认策略重投并最终退信；脚本把失败的原始邮件写到服务器目录，事后人工补投。
-- **为什么选它**：用户 2026-12-19 拍板接受——来信是订阅与转发，丢一封可承受；重投会让同一封信在 langvis 恢复后集中到达，退信会退到转发者的 QQ 邮箱，两者都比丢信更扰人。
+- **为什么选它**：拍板接受（spec §2）——重投会让同一封信在 langvis 恢复后集中到达，退信会退到转发者的 QQ 邮箱，两者都比丢信更扰人。
 - **何时重新考虑**：spec §2 的条件——丢信实际影响了使用；到时改的是服务器上的脚本，不是本仓。
 
 ### 决策 3：共享密钥 + 仅本机回环
 
 - **备选**：脚本带用户登录态；mTLS；不设防（只监听回环）。
-- **为什么选它**：发信方是脚本，没有用户；接口 `@Public()` 但必须带 `X-Inbound-Secret`（`VITE_INBOUND_SECRET`），脚本写死推到 `http://localhost:55880`。一把密钥足以挡住到达该端口的任何其他来源。
+- **为什么选它**：产品理由同 spec §2。实现上：接口 `@Public()` 但必须带 `X-Inbound-Secret`（`VITE_INBOUND_SECRET`），脚本写死推到 `http://localhost:55880`——一把密钥足以挡住到达该端口的任何其他来源。
 - **何时重新考虑**：推送方不在同一台机器上。
 
 ### 决策 4：正文存清洗后的 HTML，原始 MIME 不落库
 
 - **备选**：存原始 MIME 全文，读时再解析；只存纯文本。
-- **为什么选它**：正文要能直接渲染、要能交给 agent 归档，清洗一次入库最省；纯文本会丢掉 newsletter 的排版；原始 MIME 几倍大且没有读者。清洗用 `sanitizeHtml`，邮件头保留在 `metadata.raw.headers`（归档与排障用得上）。
+- **为什么选它**：产品理由同 spec §2（纯文本会丢掉 newsletter 的排版）。清洗用 `sanitizeHtml`，邮件头保留在 `metadata.raw.headers`（归档与排障用得上）。
 - **何时重新考虑**：需要原样回放或留档。
 
 ### 决策 5：Message-ID 幂等靠唯一索引，先查后插只是快路径
 
-- **备选**：只靠先查后插（原实现）；去掉先查，直接插并捕获 23505。
-- **为什么选它**：先查后插在并发重放时有双写窗口，2026-12-19 补了唯一索引（迁移 `1788134400012`）作为最后一道闸；保留先查是为了让重复推送的常见路径不写日志、不抛错。撞索引按"已存在"处理——回 success、无 id。
+- **备选**：只靠先查后插；去掉先查，直接插并捕获 23505。
+- **为什么选它**：先查后插在并发重放时有双写窗口，唯一索引（迁移 `1788134400012`）是最后一道闸；保留先查是为了让重复推送的常见路径不写日志、不抛错。撞索引按"已存在"处理——回 success、无 id。
 - **何时重新考虑**：无。
 
 ### 决策 6：归档 = 标记 + 建归档会话 + 起 turn，响应不等 agent
 
 - **备选**：服务端静默入库（不建会话）；同步等 agent 完成再回响应。
-- **为什么选它**：与文档归档的取舍一致（[document-agent/tech.md](../document-agent/tech.md) 决策 5）：用户要在会话里看过程、能被问及存全文还是存链接。状态先行是因为"已归档"的语义是"已交给 agent"，agent 失败不回滚；`startTurn` 是 fire-and-forget，HTTP 在会话建好后即返回。
+- **为什么选它**：产品取舍同 spec §2（与 [document-agent/tech.md](../document-agent/tech.md) 决策 5 一致）。状态先行是因为"已归档"的语义是"已交给 agent"，agent 失败不回滚（spec §4.3）；`startTurn` 是 fire-and-forget，HTTP 在会话建好后即返回。
 - **何时重新考虑**：无。
 
 ### 决策 7：不识别转发
 
-- **备选**：解析 `Resent-From` / `X-Forwarded-For` 头记原始发件人（原实现）；解析主题的 `Fw:` 前缀。
-- **为什么选它**：用户 2026-12-19 拍板不做——80% 的来信是 QQ 邮箱转发，QQ 不带这两个头，原实现一封都没识别出来；`Fw:` 前缀解析不可靠且没有检索需求。原实现已删。
+- **备选**：解析 `Resent-From` / `X-Forwarded-For` 头记原始发件人；解析主题的 `Fw:` 前缀。
+- **为什么选它**：拍板不做（spec §2）——80% 的来信是 QQ 邮箱转发，QQ 不带这两个头；`Fw:` 前缀解析不可靠且没有检索需求。
 - **何时重新考虑**：需要按原始发件人检索转发来的信。
 
 ### 决策 8：解析走 mailparser 懒加载，30 秒超时
@@ -141,7 +140,7 @@ flowchart LR
 SELECT 1 FROM archived_emails WHERE "messageId" = $1 LIMIT 1
 ```
 
-**Q2：收件箱列表**（§5 场景 C）— `sentAt` 范围命中 `IDX_d62a8c7c…`；`from` / `subject` 是 `%子串%` 匹配，用不上索引，全表扫 ~2k 行，预期 <50ms；`ORDER BY "sentAt" DESC` 走索引倒序。只选列表用的列，不读 `content`（每行约 18 KB）与 `metadata`——正文只在详情接口按主键取
+**Q2：收件箱列表**（§5 场景 C）— `sentAt` 范围命中 `IDX_d62a8c744cd1d0f4ed9315f94f`；`from` / `subject` 是 `%子串%` 匹配，用不上索引，全表扫 ~2k 行，预期 <50ms；`ORDER BY "sentAt" DESC` 走索引倒序。只选列表用的列，不读 `content`（每行约 18 KB）与 `metadata`——正文只在详情接口按主键取
 
 ```sql
 SELECT id, "messageId", "from", "fromName", "to", subject, "sentAt", "receivedAt", "createdAt",
@@ -237,7 +236,7 @@ sequenceDiagram
     Repo->>DB: UPDATE status = archived, archivedAt = now()
     Svc->>WS: archiveDirectory()
     WS-->>Svc: <工作区根>/email-archive（不存在则建）
-    Svc->>Conv: create({ name: 归档邮件: 主题, config: 默认模型, workspacePath })
+    Svc->>Conv: create({ name: 归档邮件: 主题, config: 默认模型, workspacePath, source: 'email' })
     Conv->>DB: INSERT conversations
     Conv-->>Svc: 会话
     Svc--)Conv: startTurn（异步 archiveFlow，不等）
@@ -282,13 +281,23 @@ sequenceDiagram
 
 ## 8. 可观测性与运维
 
-- **日志**：langvis 侧 `EmailController`：`Invalid or missing inbound secret`（warn）、`Archive failed: …`（error）、`Email archived successfully: id=…`（info）；`EmailService`：`Email parsed: messageId=… from=… subject=…`、`Email saved successfully`。服务器侧 `/opt/mail-handler/mail-handler.log` 每封两行，`HTTP_CODE:000` 即 langvis 不在线（2026-05-22 有两封）。
+- **日志**：langvis 侧 `EmailController`：`Invalid or missing inbound secret`（warn）、`Archive failed: …`（error）、`Email archived successfully: id=…`（info）；`EmailService`：`Email parsed: messageId=… from=… subject=…`、`Email saved successfully`。服务器侧 `/opt/mail-handler/mail-handler.log` 每封两行，`HTTP_CODE:000` 即 langvis 不在线。
 - **指标与告警**：无专属指标；生产日志只写文件 `logs/langvis-<日期-小时>.log`（info 级），`pm2 logs` 里只有 error。
 - **开关与配置**：`VITE_INBOUND_SECRET`（langvis `.env`）；服务器侧 `/opt/mail-handler/config` 的 `INBOUND_SECRET` 与脚本里的端口 `55880`。
 
 ## 9. 测试范围
 
-- **必须覆盖**（已有，`tests/server/modules/email/application/service/email.service.test.ts`、`tests/e2e/email.repository.test.ts`）：列表参数透传；`archive` 的 Message-ID 幂等（已存在 → success 无 id；撞唯一索引 23505 同样 success，其他落库错误回失败）；真库上同一 Message-ID 第二次插入被唯一索引拒绝、列表序列化后不含正文与邮件头而详情是整行；附件数量与文件名落库、无附件为 null；`archiveToConversation` 落归档目录、以登录用户建会话、起 turn 进该会话；删除与改状态按仓储返回。
+- **必须覆盖**（已有）：
+
+| 场景 / 规则                                                                                             | 测试                                                                   |
+| ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| 列表参数透传（筛选、分页）                                                                              | `tests/server/modules/email/application/service/email.service.test.ts` |
+| `archive` 的 Message-ID 幂等：已存在 → success 无 id；撞唯一索引 23505 同样 success；其他落库错误回失败 | `tests/server/modules/email/application/service/email.service.test.ts` |
+| 附件数量与文件名落库、无附件为 null                                                                     | `tests/server/modules/email/application/service/email.service.test.ts` |
+| `archiveToConversation` 落归档目录、以登录用户建会话、起 turn 进该会话                                  | `tests/server/modules/email/application/service/email.service.test.ts` |
+| 删除与改状态按仓储返回                                                                                  | `tests/server/modules/email/application/service/email.service.test.ts` |
+| 真库：同一 Message-ID 第二次插入被唯一索引拒绝；列表序列化后不含正文与邮件头，详情是整行                | `tests/e2e/email.repository.test.ts`                                   |
+
 - **不测与原因**：收信脚本（服务器上的 bash + curl，不在本仓）；mailparser 与 sanitizeHtml（第三方）；`inbound` 的 401 分支（控制器一行常量时间比较，e2e 基线未覆盖，见 §10）。
 
 ## 10. 风险与待确认
@@ -298,9 +307,9 @@ sequenceDiagram
 - **服务器侧无人管**：`/opt/mail-handler` 属主 nobody、日志无轮转；Postfix 用自签证书、只有 SPF 检查，没有 DKIM / DMARC / 垃圾过滤——这些都在本仓之外。
 - **`inbound` 接口无 e2e**：401 与成功路径只有单测间接覆盖（`processInbound` 未直测）。
 
-| 问题                                                  | 影响                 | 负责人   | 状态                   |
-| ----------------------------------------------------- | -------------------- | -------- | ---------------------- |
-| 收信脚本失败策略：丢信（已确认）                      | langvis 不在线时丢信 | EverSeen | 已确认：接受，写进基线 |
-| 转发识别：不做（已确认，原实现已删）                  | 不记原始发件人       | EverSeen | 已确认：不做           |
-| 附件文件名：已修（解析结果直接落库）                  | 之前一直存 null      | EverSeen | 已确认：2026-12-19 修  |
-| Message-ID 唯一索引、列表与详情拆开、删无人抛的错误类 | 三条 §10 风险清零    | EverSeen | 已确认：2026-12-19 做  |
+| 问题                                | 影响                 | 负责人   | 状态         |
+| ----------------------------------- | -------------------- | -------- | ------------ |
+| 收信脚本失败策略：丢信              | langvis 不在线时丢信 | EverSeen | 已确认：接受 |
+| 转发识别：不做                      | 不记原始发件人       | EverSeen | 已确认：不做 |
+| 附件文件名：解析结果直接落库        | —                    | EverSeen | 已确认       |
+| Message-ID 唯一索引、列表与详情拆开 | —                    | EverSeen | 已确认       |

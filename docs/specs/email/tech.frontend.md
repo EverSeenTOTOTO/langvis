@@ -1,10 +1,9 @@
 # 邮件收件箱 · 前端方案
 
-> 负责人：EverSeen　更新：2026-12-19
+> 负责人：EverSeen　更新：2026-12-20
 > 所属方案：[tech.md](tech.md)　接口：[tech.api.md](tech.api.md)
 >
-> 基线写完整的前端设计；变更只写改动涉及的部分，且写变更后的完整内容，未变的章节整节删掉。不复述 spec，引用它的章节号。
-> 按功能点组织：一个功能点 = 一个页面或一个交互，对应 spec §4.x，它的组件、状态、接口、UI 状态、交互全在这一节里。跨功能点的东西只在 §1 写一次。
+> 本文是「邮件收件箱」的基线前端方案。按功能点组织：一个功能点 = 一个页面或一个交互，对应 spec §4.x，它的组件、状态、接口、UI 状态、交互全在这一节里；跨功能点的东西只在 §1 写一次。
 
 ## 1. 全局
 
@@ -86,25 +85,4 @@ Emails (src/client/pages/Emails/index.tsx)
 - 归档：未归档的直接发；已归档的先 Popconfirm「This email has been archived. Archive again?」。成功后刷新当前页并 `window.open('/?conversationId=<id>', '_blank')` 在新标签打开归档会话——生成在新标签里跑，本页不等待。
 - 删除：Popconfirm「Delete this email?」确认后删，成功刷新当前页并提示。
 
-**交互时序**（归档）
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant U as 用户
-    participant Btn as 操作列「归档」按钮
-    participant Page as Emails 页面
-    participant Store as emailStore
-    participant API as 后端
-
-    U->>Btn: 点「归档」
-    Btn->>Page: handleArchive(record)
-    Page->>Page: actionLoadingId = archive:id
-    Page->>Store: archiveEmail({ id })
-    Store->>API: POST /api/emails/archive/:id（cookie）
-    API-->>Store: { conversationId }
-    Store-->>Page: 结果
-    Page->>Store: refresh()（状态列变绿）
-    Page->>U: 新标签打开 /?conversationId=…
-    Page->>Page: actionLoadingId = null
-```
+归档的服务端时序见 [tech.md](tech.md) §5 场景 B。
