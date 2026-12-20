@@ -1,11 +1,10 @@
 # 对话生成 · 技术方案
 
-> 负责人：EverSeen　更新：2026-12-19
+> 负责人：EverSeen　更新：2026-12-20
 > 对应需求：[spec.md](spec.md)
 > 分层：接口契约 → [tech.api.md](tech.api.md) · 前端 → langvis-cli（独立仓库，`packages/core-shell/src/langvis/`），本文不写
 >
-> 本文 = 概览 + 后端。基线写完整的设计；变更只写改动涉及的部分，且写改动后的完整内容，未变的章节整节删掉。不复述 spec，也不复述其他层文件 — 链接过去。
-> 标「可选」的章节按条件删，没标的是基线必填；变更在此之上再删掉所有未涉及的章节。
+> 本文是对话生成基线的技术方案：概览与后端设计。
 
 ## 1. 概览
 
@@ -187,7 +186,7 @@ I8 是其余读侧逻辑（气泡投影、LLM 上下文、折叠、rewind）都�
 
 **关键查询**
 
-**Q1：认领**（服务 §5 场景 A 第 6 步）— 走 `idx_jobs_pending`；一个事务内持会话 advisory lock
+**Q1：认领**（服务 §5 场景 A3）— 走 `idx_jobs_pending`；一个事务内持会话 advisory lock
 
 ```sql
 UPDATE jobs SET status = 'running', owner = $instance, "leaseExpiresAt" = $lease_until, "startedAt" = $app_now
@@ -196,7 +195,7 @@ WHERE id = $job AND status = 'pending'
 RETURNING *;   -- 0 行 = 被别的实例拿走 / 会话已有 running
 ```
 
-**Q2：终态**（场景 A 第 8 步、场景 C）— 只从 `running` 写
+**Q2：终态**（场景 A5、场景 C）— 只从 `running` 写
 
 ```sql
 UPDATE jobs SET status = $terminal, "finishedAt" = $app_now, reason = $reason
@@ -244,105 +243,11 @@ stateDiagram-v2
 
 画图约定见 CLAUDE.md「Design docs」。
 
-### 场景 A：冷启动对话——从 CLI 启动到第一条消息回答完毕
+### 场景 A：一条消息走完——挂流、发送、认领、流式回答、收尾
 
-后端地址与账号来自环境变量 `LANGVIS_SERVER_URL`、`LANGVIS_EMAIL` / `LANGVIS_PASSWORD`。整条链路分八个阶段，每个阶段一张图。会话本身的规则（归属、工作目录绑定、快照投影）见 conversation 的技术方案。
+服务端这条链路分五个阶段，每个阶段一张图。先于挂流的登录校验、绑定会话、历史回放属于终端侧流程，时序见 [终端桥接](../cli-bridge/tech.md) 场景 A；会话本身的规则（归属、工作目录绑定、快照投影）见 conversation 的技术方案。
 
-**A1 登录校验**——CLI 启动后先确认后端会话。已登录的直接通过，没登录的用环境变量里的账号密码登一次
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant CLI as CLI<br/>initializeLangvis
-    participant Client as LangvisClient
-    participant API as better-auth<br/>/api/auth/*
-    participant Disk as ~/.langvis/cookies.json
-
-    CLI->>Client: requireSession
-    Client->>Disk: 读出上次保存的 cookie
-    Client->>API: GET /api/auth/get-session
-    alt cookie 有效
-        API-->>Client: 会话用户
-        Client-->>CLI: 通过
-    else 没有会话（返回空或 401）
-        Client--xCLI: LangvisNotLoggedInError
-        alt 环境变量里有账号密码
-            CLI->>Client: signIn(LANGVIS_EMAIL, LANGVIS_PASSWORD)
-            Client->>API: POST /api/auth/sign-in/email
-            API-->>Client: 会话 cookie
-            Client->>Disk: 写回 cookies.json
-        else 没有
-            Note over CLI: 报错退出
-        end
-    end
-```
-
-要点：登录、绑定会话、历史回放这三步里任何一处失败，终端上都显示成 `langvis: login required (原因)`，括号里才是真实原因。后端连不上时括号里是 `fetch failed`，先查 `LANGVIS_SERVER_URL` 和网络。服务端托管的终端不读写本地文件：宿主用 `LANGVIS_SESSION_COOKIE` 注入会话。
-
-**A2 绑定会话**——把当前目录对应到一个会话。同一个目录再次启动，接上的是之前那个会话
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant CLI as CLI<br/>initializeLangvis
-    participant Client as LangvisClient
-    participant API as ConversationController
-    participant Conv as ConversationService
-    participant PG as Postgres
-
-    CLI->>Client: listConversationsByWorkspace(当前目录)
-    Client->>API: GET /api/conversation/workspace?workspacePath=…
-    API->>Conv: listByWorkspace(工作目录, 当前用户)
-    Conv->>PG: 查该用户在这个目录下的会话
-    PG-->>Conv: 会话列表
-    Conv-->>API: 会话列表
-    API-->>Client: conversations
-    alt 这个目录已有会话
-        Note over CLI: 复用最新的一个
-    else 还没有
-        CLI->>Client: createConversation('New chat', 当前目录)
-        Client->>API: POST /api/conversation
-        API->>Conv: create(名称, 当前用户, 工作目录)
-        Conv->>PG: INSERT conversation
-        Conv-->>API: 新会话
-        API-->>Client: 新会话
-    end
-    CLI->>Client: setLangvisConversation(会话id)
-    CLI->>Client: 并行预热模型列表与技能列表
-    Note over Client: 另发两个请求（走各自的控制器），必须等完成：<br/>GET /api/models/?type=chat、GET /api/agent/skills
-```
-
-要点：会话的工作目录就是 CLI 的当前目录，之后的工具都在这里执行。新会话先用占位名 `New chat`，首条消息发出后改成消息摘要。模型与技能的预热必须等完成：Config 构造时会快照模型定义，缓存没就绪 `/model` 对话框是空的。
-
-**A3 历史回放**——接上已有会话时拉一次消息快照，界面挂载后重放。新会话跳过这一步
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant CLI as CLI<br/>initializeLangvis
-    participant Client as LangvisClient
-    participant API as ConversationController
-    participant Conv as ConversationService<br/>getMessages
-    participant PG as Postgres<br/>conversation_events · jobs
-    participant UI as 终端历史
-
-    CLI->>Client: getMessages(会话id)
-    Client->>API: GET /api/conversation/:id/messages
-    API->>Conv: getMessages(会话id, 当前用户)
-    Conv->>Conv: 归属校验：会话不是本人的 → 404
-    Conv->>PG: 并行读事件日志与活跃作业
-    PG-->>Conv: 日志行、排队中的作业
-    Conv->>Conv: projectBubbles：日志按轮次归组
-    Note over Conv: 已完成的轮次出提问与最终回答<br/>失败或取消的轮次出半截文本或原因<br/>在途轮次只出提问，回答由流来渲染
-    Conv-->>API: 气泡列表
-    API-->>Client: messages
-    Client-->>CLI: messages
-    CLI-->>UI: 构造历史记录，界面挂载后重放
-```
-
-要点：只对会话本人开放——别人的会话和不存在回同一个 404。历史只读事件日志，不看模型看到的视图：压缩之后模型看到的是摘要，气泡仍然是完整的问答。排队中的消息还没进日志，快照从作业表里补上，带 `pending` 状态。断线重连要求重画时走的也是这个接口（场景 B3）。
-
-**A4 挂流**——界面连上会话的事件流；控制器只做准入，帧由流端点直接写回
+**A1 挂流**——界面连上会话的事件流；控制器只做准入，帧由流端点直接写回
 
 ```mermaid
 sequenceDiagram
@@ -369,9 +274,9 @@ sequenceDiagram
     Note over SSE: 进入循环：空闲时每秒醒一次等通知<br/>有在途作业就从它的作业流阻塞读
 ```
 
-要点：响应头 `X-Accel-Buffering: no` 是给反向代理看的，否则增量帧会被攒包。快照与流不重叠（I7）：进行中那一轮的回答只从流上来。空闲满 10 分钟连接回收（场景 B 第 5 节）。
+要点：响应头 `X-Accel-Buffering: no` 是给反向代理看的，否则增量帧会被攒包。快照与流不重叠（I7）：进行中那一轮的回答只从流上来。空闲满 10 分钟连接回收（场景 B5）。
 
-**A5 发送**——接口只入队就返回
+**A2 发送**——接口只入队就返回
 
 ```mermaid
 sequenceDiagram
@@ -406,7 +311,7 @@ sequenceDiagram
 
 要点：`clientRequestId` 是幂等键，命中时返回原 `jobId`、`deduped` 为 true，也不再发 `queued`。`kick()` 催调度器立刻扫一轮，新消息不必等到下一个整秒。返回的 `messageId` 就是这一轮的 id。
 
-**A6 认领与启动**
+**A3 认领与启动**
 
 ```mermaid
 sequenceDiagram
@@ -425,12 +330,12 @@ sequenceDiagram
     Sched-)SSE: 经会话通道发布 job_started
     SSE-->>CLI: job{running}
     Sched->>Runner: start(job)：后台运行，不等待
-    Note over Runner: 运行器接着备齐上下文并启动引擎，见下一阶段
+    Note over Runner: 运行器接着备齐上下文并启动引擎，见 A4
 ```
 
 要点：用户输入行等作业被认领时才写进事件日志，日志始终按轮次连续（I8）。认领失败说明作业被别的实例拿走、或同一会话已有作业在跑，调度器跳过它继续。每个实例的调度器都在认领，认领是一次带条件的更新，同一个作业只会被拿走一次。
 
-**A7 流式回答**——运行器驱动引擎，是拉不是推
+**A4 流式回答**——运行器驱动引擎，是拉不是推
 
 ```mermaid
 sequenceDiagram
@@ -466,7 +371,7 @@ sequenceDiagram
 
 要点：`launch` 只换回一个事件流，引擎在第一次被拉取时才真正开始跑；`start` 是它吐出的第一个事件，不是对运行器的调用。引擎产出的事件一律先到运行器，由它决定落库还是写作业流；CLI 读不到 Redis Stream。视图开头的两条 system 在会话内不变，服务商对开头部分的前缀缓存每一步都能命中。视图越过阈值时先压缩（见 context 的技术方案）。`text_chunk` 只进流、不落库，运行器攒在内存里，终态时才随事务落库。
 
-**A8 落库与收尾**
+**A5 落库与收尾**
 
 ```mermaid
 sequenceDiagram
@@ -528,7 +433,7 @@ sequenceDiagram
     SSE->>Conv: activeJob
     Conv-->>SSE: 在途作业，正是游标指向的那个
     SSE-->>CLI: job{running}
-    Note over SSE: 接下来按游标是否有效分流，见后三节
+    Note over SSE: 接下来按游标是否有效分流，见 B2–B4
 ```
 
 要点：`connected` 只在第一次建连时触发界面的 onOpen，重连不重复。游标是客户端已处理的最后一条事件的 `seq`，开区间：服务端从它之后补发，不丢不重。
@@ -565,7 +470,7 @@ sequenceDiagram
     participant API as ConversationController
     participant Conv as ConversationService
 
-    Note over SSE,Stream: attach 时带了游标（握手见第 1 节）
+    Note over SSE,Stream: attach 时带了游标（握手见 B1）
     SSE->>Conv: activeJob
     SSE->>Stream: firstSeq
     alt 有在途作业，但游标低于流头
@@ -637,19 +542,9 @@ sequenceDiagram
     Note over CLI,Conv: 一旦有在途作业，或用户要发消息，重新挂流
 ```
 
-要点：没有在途作业的连接不值得长期持有——每条连接独占一条阻塞读连接。
+要点：没有在途作业的连接不值得长期持有，理由见决策 8。
 
-**挂流时的五种情况**
-
-| 挂流时       | 游标                     | 服务端                               | 客户端       | 对应 |
-| ------------ | ------------------------ | ------------------------------------ | ------------ | ---- |
-| 有在途作业   | 有效，不低于流头         | 从游标之后补发                       | 接着画       | B2   |
-| 有在途作业   | 低于流头                 | `resync`，从流头回放                 | 重画后接回放 | B3   |
-| 没有在途作业 | 指向刚结束的作业，流还在 | 补完尾巴后回空闲                     | 收到终态     | B4   |
-| 没有在途作业 | 流已过期                 | `resync`                             | 按快照重画   | B3   |
-| 任意         | 没带游标                 | 有在途作业就从它的流头回放，否则空闲 | 直接看       | B1   |
-
-流里的条目属于某个作业；换了一个作业，游标作废，从头发。
+**挂流时的五种情况**——业务口径见 spec §4.6；它们与游标判定、本场景各节的对应：有在途作业且游标有效 → B2；游标低于流头 → B3；没有在途作业、游标指向刚结束的作业 → B4；流已过期 → B3；没带游标 → 有在途作业就从流头回放（B1），否则空闲。
 
 ### 场景 C：取消
 
@@ -706,7 +601,7 @@ sequenceDiagram
     Run--xWait: 在途的模型流被中止
     Run--xWait: 工具子进程被杀
     Note over Wait: 等待用户输入（ask_user、审批表单）立即以未提交结束
-    Note over Engine: 终态事件 cancelled 是 launch 流的最后一条<br/>运行器读到它以后收尾，见第 4 节
+    Note over Engine: 终态事件 cancelled 是 launch 流的最后一条<br/>运行器读到它以后收尾，见 A5
 ```
 
 要点：中止是一个信号，同时打断三件事——等模型、等工具、等人；已经写进日志的行不动。子 agent 跟着父作业取消：父 run 的中止信号传给每个子 run。通知发出后没人接（持有者刚死），作业带着取消标记等看门狗来收。
@@ -799,7 +694,7 @@ sequenceDiagram
 
 **一致性与并发**
 
-- 事务边界：认领（会话锁 + `pending → running` + 写 `user_input`）一个事务；终态（状态 + 半截 + `turn_ended`）一个事务；取消排队作业一个事务；重试与终态收尾也持同一把会话 advisory lock（`8f347ed0` 补的）。跨服务写没有。
+- 事务边界：认领（会话锁 + `pending → running` + 写 `user_input`）一个事务；终态（状态 + 半截 + `turn_ended`）一个事务；取消排队作业一个事务；重试与终态收尾也持同一把会话 advisory lock。跨服务写没有。
 - 并发控制：一切状态迁移是带守卫的 UPDATE，0 行即拒绝；`idx_jobs_one_running_per_conv` 部分唯一索引兜住"每会话至多一个 running"；多实例认领、看门狗收敛、运行器与取消竞争终态，都靠同一把守卫仲裁。
 - 读写：单库，无读写分离。
 
@@ -812,7 +707,7 @@ sequenceDiagram
 
 **安全**：按会话或作业寻址的接口都校验归属，不是本人的与不存在回同一个响应；认证由全局 `AuthGuard` 完成，会话 cookie 一个请求只查一次库。
 
-**性能**：认领即时（`kick()`），不等下一整秒；每条 SSE 连接独占一条阻塞读——这是空闲回收的理由。
+**性能**：认领即时（`kick()`），不等下一整秒；空闲回收的理由见决策 8。
 
 ## 8. 测试范围
 
