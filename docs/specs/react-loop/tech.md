@@ -1,11 +1,10 @@
 # ReAct 循环 · 技术方案
 
-> 负责人：EverSeen　更新：2026-12-19
+> 负责人：EverSeen　更新：2026-12-20
 > 对应需求：[spec.md](spec.md)
 > 分层：无 HTTP 契约、无客户端代码（事件经作业流到终端，帧见 jobs 的接口契约）
 >
-> 本文 = 概览 + 后端。基线写完整的设计；变更只写改动涉及的部分，且写改动后的完整内容，未变的章节整节删掉。不复述 spec，也不复述其他层文件 — 链接过去。
-> 标「可选」的章节按条件删，没标的是基线必填；变更在此之上再删掉所有未涉及的章节。删掉章节后面的编号一律前移重排，不留空号；文内与跨文档的 § 引用跟着改成新号。
+> 本文是 ReAct 循环基线的技术方案：概览与后端设计。
 
 ## 1. 概览
 
@@ -40,7 +39,7 @@ flowchart LR
 ### 决策 1：ReAct XML 信封，不用服务商原生的 function calling
 
 - **备选**：服务商原生 tool calling（json_schema 模式）。
-- **为什么选它**：最初用小模型，JSON 面对复杂转义老出问题；文本信封把转义压力从 JSON 挪走——参数值走 XML 文本，引号、反斜杠、花括号取字面，只有 `< & >` 需要转义。附带两条：模型看到的调用历史与记录里的原话一致（`serializeAction` 与 `parseResponse` 互逆，历史还原、合成回答、桩共用一个 wire format）；`stop: ['Observation:', 'Observation：']` 让模型不能替工具编造观察结果。
+- **为什么选它**：同 spec §2。增量三条：参数值走 XML 文本，引号、反斜杠、花括号取字面，只有 `< & >` 需要转义；`serializeAction` 与 `parseResponse` 互逆——历史还原、合成回答、桩共用一个 wire format；`stop: ['Observation:', 'Observation：']` 让模型不能替工具编造观察结果。
 - **何时重新考虑**：换用原生 tool calling 能明显降低解析失败率时——目前没有这个数据。
 
 ### 决策 2：执行器是事件流，运行器拉，不是推
@@ -58,7 +57,7 @@ flowchart LR
 ### 决策 4：回答的那一步放行
 
 - **备选**：超预算 / 超步数时把回答也拦下，换成说明。
-- **为什么选它**：答案已经产出，拦下只会把它换成一句"超出预算"，白费；记录一条日志即可。三个守卫都对 `pendingActions` 含 `response_user` 的 tick 直接返回。
+- **为什么选它**：同 spec §2。增量：三个守卫都对 `pendingActions` 含 `response_user` 的 tick 直接返回，放行时各记一条日志。
 - **何时重新考虑**：需要硬性费用上限时。
 
 ### 决策 5：守卫顺序 累计用量 → 卡死 → 步数
@@ -70,19 +69,19 @@ flowchart LR
 ### 决策 6：空响应提示追加在对话末尾，两次后判故障
 
 - **备选**：改 system 提醒；第一次空就判故障。
-- **为什么选它**：改 system 会让前缀变化、服务商缓存作废；追加一条 `Observation: [System] …` 在末尾，前缀不动。一次空多半是偶发，两次仍空再判 `No response from model`，整个 run 失败（作业可重试）。
+- **为什么选它**：同 spec §2 与 §4.4。增量：提示是追加在对话末尾的一条 `Observation: [System] …`——改 system 会让前缀变化、服务商缓存作废；两次仍空的失败文案是 `No response from model`。
 - **何时重新考虑**：无。
 
 ### 决策 7：解析失败不进守卫，直接回灌
 
 - **备选**：解析失败也过守卫计数。
-- **为什么选它**：守卫拦的是动作，格式错误没有动作可拦；把 `Error parsing response: …` 回灌给模型，下一步通常就能改。空响应提示与解析错误都 `continue` 到下一 tick，不计入步数。
+- **为什么选它**：同 spec §2。增量：回灌文案 `Error parsing response: …`；空响应提示与解析错误都 `continue` 到下一 tick，不计入步数。
 - **何时重新考虑**：无。
 
 ### 决策 8：控制工具独占由解析层强制
 
 - **备选**：运行时拆开多块响应里的控制工具。
-- **为什么选它**：`response_user` / `ask_user` / `load` / `call_subagents` 决定对话走向，和别的调用同批会让控制流含糊；`parseResponse` 在多块响应里发现控制工具直接抛错，回灌后让模型重发。
+- **为什么选它**：同 spec §2。增量：`parseResponse` 在多块响应里发现控制工具（`response_user` / `ask_user` / `load` / `call_subagents`）直接抛错，回灌后让模型重发。
 - **何时重新考虑**：无。
 
 ### 决策 9：子 agent 复用同一循环，规则段衍生
@@ -289,7 +288,16 @@ sequenceDiagram
 
 ## 7. 测试范围
 
-- **必须覆盖**（已有）：主循环——`tests/server/modules/agent/application/service/react-loop.test.ts`（读并发 / 写栅栏、控制工具独占、加载记录落行、摘要落库、空响应与解析失败路径）；执行器——`agent-run-executor.launch.test.ts`、`agent-run-executor.test.ts`（拉流、终态补发、取消、父信号传播、上报登记）；聚合——`tests/server/modules/agent/domain/model/agent-run.entity.test.ts`（终态守卫、待输入）；守卫——`tests/server/modules/agent/application/hooks/hooks.test.ts`、`cumulative-budget-hook.test.ts`、`max-iterations-hook.test.ts`、`stuck-hook.test.ts`（回答放行、计数、签名）；全链路——`tests/e2e/jobs.upstream-faults.test.ts`（挂死 / 半截 JSON / 首片前 5xx）。
+**必须覆盖**（已有）：
+
+| 场景 / 规则                                                                         | 测试文件                                                                                                                                            |
+| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 主循环：读并发 / 写栅栏、控制工具独占、加载记录落行、摘要落库、空响应与解析失败路径 | `tests/server/modules/agent/application/service/react-loop.test.ts`                                                                                 |
+| 执行器：拉流、终态补发、取消、父信号传播、上报登记                                  | `tests/server/modules/agent/application/service/agent-run-executor.launch.test.ts`、`agent-run-executor.test.ts`                                    |
+| 聚合：终态守卫、待输入                                                              | `tests/server/modules/agent/domain/model/agent-run.entity.test.ts`                                                                                  |
+| 守卫：回答放行、计数、签名                                                          | `tests/server/modules/agent/application/hooks/hooks.test.ts`、`cumulative-budget-hook.test.ts`、`max-iterations-hook.test.ts`、`stuck-hook.test.ts` |
+| 全链路：挂死 / 半截 JSON / 首片前 5xx                                               | `tests/e2e/jobs.upstream-faults.test.ts`                                                                                                            |
+
 - **不测与原因**：模型是否遵守信封格式——属评测范畴；切分器的逐字节行为若有单测以其为准，本文不展开。
 
 ## 8. 风险与待确认
