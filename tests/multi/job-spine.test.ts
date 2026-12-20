@@ -67,23 +67,31 @@ async function api<T = unknown>(
   inst: ServerChild,
   method: string,
   endpoint: string,
-  opts: { body?: unknown } = {},
+  opts: { body?: unknown; headers?: Record<string, string> } = {},
 ): Promise<{ status: number; body: T }> {
   const res = await fetch(`${inst.base}${endpoint}`, {
     method,
-    headers: { 'content-type': 'application/json', cookie },
+    headers: {
+      'content-type': 'application/json',
+      cookie,
+      ...opts.headers,
+    },
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
   });
   const text = await res.text();
   return { status: res.status, body: (text ? JSON.parse(text) : null) as T };
 }
 
-const start = (inst: ServerChild, content: string) =>
+const start = (
+  inst: ServerChild,
+  content: string,
+  headers?: Record<string, string>,
+) =>
   api<{ messageId: string; jobId: string }>(
     inst,
     'POST',
     `/api/chat/start/${conversationId}`,
-    { body: { conversationId, role: 'user', content } },
+    { body: { conversationId, role: 'user', content }, headers },
   );
 const session = () =>
   api<{ job: ActiveJob | null }>(
@@ -223,6 +231,17 @@ describe('作业脊柱 —— 多实例', () => {
     expect((await messages()).body.at(-1)).toMatchObject({
       status: 'cancelled',
     });
+    // 运行记录跟着收敛:用户取消 → cancelled / user
+    const record = await api<{ run: Record<string, unknown> }>(
+      viewer!,
+      'GET',
+      `/api/observability/runs/${job.jobId}`,
+    );
+    expect(record.body.run).toMatchObject({
+      status: 'cancelled',
+      cancelSource: 'user',
+      incomplete: false,
+    });
   }, 60_000);
 
   it('7.3+7.1 跨实例挂流;持有者 kill -9 → 幸存实例看门狗收敛 interrupted,半截保留,重试可用', async () => {
@@ -234,13 +253,22 @@ describe('作业脊柱 —— 多实例', () => {
       ],
       gapMs: 60_000,
     });
-    const started = await start(instances[0]!, 'survive me');
+    const started = await start(instances[0]!, 'survive me', {
+      'x-request-id': 'req_multi_origin',
+    });
     expect(started.status).toBe(201);
     const job = await waitActive(j => j.status === 'running');
     const owner = byOwner(job.owner);
     expect(owner).toBeDefined();
     const viewer = otherThan(owner);
     expect(viewer).toBeDefined();
+    // 两个实例都在健康快照里(采样经 Redis 汇总)
+    const health = await api<{ instances: unknown[] }>(
+      viewer!,
+      'GET',
+      '/api/observability/health',
+    );
+    expect(health.body.instances).toHaveLength(2);
 
     const firstText = deferred();
     const stream = attach(viewer!, 60_000, frame => {
@@ -272,13 +300,25 @@ describe('作业脊柱 —— 多实例', () => {
       status: 'interrupted',
       partial: true,
     });
+    // 幸存实例的看门狗收尾了死掉实例留下的 running 记录:中断、看门狗、不完整,追踪标识还是创建它的那次请求
+    const dead = await api<{ run: Record<string, unknown> }>(
+      viewer!,
+      'GET',
+      `/api/observability/runs/${started.body.jobId}`,
+    );
+    expect(dead.body.run).toMatchObject({
+      status: 'interrupted',
+      cancelSource: 'watchdog',
+      incomplete: true,
+      traceId: 'req_multi_origin',
+    });
 
     fake.turns.push({});
     const retry = await api<{ attempt: number }>(
       viewer!,
       'POST',
       `/api/chat/retry/${conversationId}/${started.body.messageId}`,
-      { body: {} },
+      { body: {}, headers: { 'x-request-id': 'req_multi_retry' } },
     );
     expect(retry.status).toBe(201);
     expect(retry.body.attempt).toBe(2);
@@ -289,6 +329,33 @@ describe('作业脊柱 —— 多实例', () => {
     expect(bubbles.at(-1)).toMatchObject({
       content: 'ok',
       status: 'completed',
+    });
+    // 跨实例接链:重试是新请求、新作业、新运行,记录挂在重试请求的追踪标识下;两次请求同属一轮
+    const traces = await api<{ traces: Array<Record<string, unknown>> }>(
+      viewer!,
+      'GET',
+      `/api/observability/traces?turnId=${started.body.messageId}`,
+    );
+    expect(traces.body.traces.map(t => t.traceId)).toEqual(
+      expect.arrayContaining(['req_multi_origin', 'req_multi_retry']),
+    );
+    const retryTrace = await api<{
+      job: { id: string };
+      runs: Array<{ id: string }>;
+    }>(viewer!, 'GET', '/api/observability/traces/req_multi_retry');
+    expect(retryTrace.body.job.id).not.toBe(started.body.jobId);
+    expect(retryTrace.body.runs.map(r => r.id)).toContain(
+      retryTrace.body.job.id,
+    );
+    const retried = await api<{ run: Record<string, unknown> }>(
+      viewer!,
+      'GET',
+      `/api/observability/runs/${retryTrace.body.job.id}`,
+    );
+    expect(retried.body.run).toMatchObject({
+      status: 'completed',
+      traceId: 'req_multi_retry',
+      incomplete: false,
     });
   }, 120_000);
 });

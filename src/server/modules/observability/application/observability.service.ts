@@ -121,7 +121,12 @@ export class ObservabilityService {
     ]);
     const childCounts = await this.query.countChildren(children.map(c => c.id));
     return {
-      run: toSummary(run, children.length),
+      // 单条带上运行参数与预算：任务类别 × 参数的对照要看它们。
+      run: {
+        ...toSummary(run, children.length),
+        params: run.params,
+        budget: run.budget,
+      },
       steps,
       modelCalls,
       toolCalls,

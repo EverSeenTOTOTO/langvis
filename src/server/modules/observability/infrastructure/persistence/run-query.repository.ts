@@ -87,9 +87,10 @@ export class RunQueryRepository implements RunQueryPort {
     return this.db.getRepository(RunRecordEntity);
   }
 
-  /** 运行表的公共 WHERE：归属 + 时间窗（按结束时间）+ 过滤，参数顺序固定。 */
+  /** 运行表的公共 WHERE：归属 + 时间窗 + 过滤，参数顺序固定。窗口按结束时间取，运行中的行（endedAt 为空）按开始时间算。 */
   private runWhere(userId: string, filters: RunFilters, from: Date, to: Date) {
-    const where = ['r."userId" = $1', 'r."endedAt" >= $2', 'r."endedAt" < $3'];
+    const stamp = `(CASE WHEN r."endedAt" IS NULL THEN r."startedAt" ELSE r."endedAt" END)`;
+    const where = ['r."userId" = $1', `${stamp} >= $2`, `${stamp} < $3`];
     const params: unknown[] = [userId, from, to];
     const eq = (column: string, value: string | null | undefined) => {
       if (!value) return;

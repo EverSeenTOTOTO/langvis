@@ -91,6 +91,17 @@ function deferred() {
   return { promise, resolve };
 }
 
+/** 等上游真的收到请求再动手:取消 / 回退类用例要的是「模型正在出流」;作业刚认领时请求可能还没发出, */
+/** 取消抢先一步,那条 turn 就留在队列里,毒化的是后面用例(断流用例拿到的是别人的 hold)。 */
+async function waitUpstreamReceived(from: number): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  while (fake.requests.length <= from) {
+    if (Date.now() > deadline)
+      throw new Error('upstream never received the request');
+    await new Promise(r => setTimeout(r, 50));
+  }
+}
+
 async function start(
   cookie: string,
   conversationId: string,
@@ -387,9 +398,11 @@ describe('作业脊柱 —— 全链路', () => {
 
   it('取消:运行中取消立即终态、保留终态原因;重复取消幂等', async () => {
     const { cookie, conversationId } = await fixture();
+    const requestFrom = fake.requests.length;
     fake.turns.push({ holdMs: 8000 });
     const started = await start(cookie, conversationId, 'cancel me');
     await waitJobStatus(cookie, conversationId, 'running');
+    await waitUpstreamReceived(requestFrom);
 
     const cancel = () =>
       request(app)
@@ -442,9 +455,11 @@ describe('作业脊柱 —— 全链路', () => {
 
   it('截断守卫:运行中 → 409;结束后 → 删除且快照清空', async () => {
     const { cookie, conversationId } = await fixture();
+    const requestFrom = fake.requests.length;
     fake.turns.push({ holdMs: 6000 });
     const started = await start(cookie, conversationId, 'truncate me');
     await waitJobStatus(cookie, conversationId, 'running');
+    await waitUpstreamReceived(requestFrom);
 
     const rewind = () =>
       request(app)

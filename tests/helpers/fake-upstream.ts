@@ -21,8 +21,8 @@ export const DONE_ENVELOPE = [
   '<tool_call>\n  <tool>response_user</tool>\n  <input>\n    <message>ok</message>\n  </input>\n</tool_call>',
 ];
 
-/** 写片后到断开之间的停顿:让这一片真正送达客户端(紧挨着断开会被内核 reset,客户端一片也收不到)。 */
-const CUT_SETTLE_MS = 50;
+/** 写片后到断开之间的停顿:让这一片真正送达客户端(紧挨着断开会被内核 reset,客户端一片也收不到);留足余量。 */
+const CUT_SETTLE_MS = 150;
 
 /** 默认聊天模型(fake:chat)的窗口;预算随它推导,测试按它取期望值。 */
 export const CHAT_WINDOW = 128_000;
@@ -41,6 +41,15 @@ const chunk = (content: string, finish: string | null = null) =>
 const STALL = { stall: true } as const;
 type ServedTurn = FakeTurn & { stall?: boolean };
 
+const usagePayload = (u: NonNullable<FakeUpstream['reportUsage']>) => ({
+  prompt_tokens: u.promptTokens,
+  completion_tokens: u.completionTokens,
+  total_tokens: u.promptTokens + u.completionTokens,
+  ...(u.cachedTokens !== null && {
+    prompt_tokens_details: { cached_tokens: u.cachedTokens },
+  }),
+});
+
 /** 非流式请求(stream:false,如压缩快照)的脚本:正文与首字节前的等待。 */
 export interface FakeContent {
   /** 返回的正文;缺省 'SNAPSHOT'。 */
@@ -55,6 +64,8 @@ export class FakeUpstream {
   readonly requests: Array<{
     model: string;
     stream: boolean;
+    /** 请求是否带了 stream_options.include_usage(服务商用量的开关)。 */
+    streamOptions: boolean;
     messages: Array<{ role: string; content: string }>;
   }> = [];
   private server: http.Server | undefined;
@@ -67,6 +78,14 @@ export class FakeUpstream {
     status: number;
     headers?: Record<string, string>;
   } | null = null;
+  /** 服务商回报用量:带了 stream_options 的流式请求在末块附带 usage,非流式响应也带;空 = 不回报。 */
+  reportUsage: {
+    promptTokens: number;
+    completionTokens: number;
+    cachedTokens: number | null;
+  } | null = null;
+  /** 不认 stream_options 的服务商:带它的请求回 400(客户端应自动回退、去掉它重发)。 */
+  rejectStreamOptions = false;
   /** 在途等待(hold/gap):stop 时清掉,免得长等待拖住测试进程退出。 */
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -143,12 +162,31 @@ export class FakeUpstream {
       return;
     }
     const body = await readJson(req);
+    const streamOptions =
+      (body.stream_options as { include_usage?: boolean } | undefined)
+        ?.include_usage === true;
     this.requests.push({
       model: String(body.model ?? ''),
       stream: body.stream !== false,
+      streamOptions,
       messages: (body.messages ?? []) as never,
     });
     const gone = () => res.destroyed || res.socket?.destroyed === true;
+    if (this.rejectStreamOptions && streamOptions) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          error: {
+            message:
+              'Unrecognized request argument supplied: stream_options (unknown parameter)',
+            type: 'invalid_request_error',
+            param: 'stream_options',
+            code: 'unknown_parameter',
+          },
+        }),
+      );
+      return;
+    }
     if (this.failNext && this.failNext.times > 0) {
       this.failNext.times -= 1;
       res.writeHead(this.failNext.status, {
@@ -183,6 +221,7 @@ export class FakeUpstream {
                 finish_reason: 'stop',
               },
             ],
+            ...(this.reportUsage && { usage: usagePayload(this.reportUsage) }),
           }),
         );
       };
@@ -217,6 +256,19 @@ export class FakeUpstream {
         }
       }
       res.write(chunk('', 'stop'));
+      // 服务商回报用量在最后一块(choices 为空),只在请求带了 stream_options 时有——与 OpenAI 一致。
+      if (streamOptions && this.reportUsage) {
+        res.write(
+          `data: ${JSON.stringify({
+            id: 'chatcmpl_fake',
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: 'fake-chat',
+            choices: [],
+            usage: usagePayload(this.reportUsage),
+          })}\n\n`,
+        );
+      }
       res.write('data: [DONE]\n\n');
       res.end();
     } catch {
