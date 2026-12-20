@@ -3,9 +3,6 @@
 > 负责人：EverSeen　更新：2026-12-20
 > 对应需求：[spec.md](spec.md)
 > 分层：接口契约 → [tech.api.md](tech.api.md)；前端方案 → [tech.frontend.md](tech.frontend.md)
->
-> 本文 = 概览 + 后端。基线写完整的设计；变更只写改动涉及的部分，且写变更后的完整内容，未变的章节整节删掉。不复述 spec，也不复述其他层文件 — 链接过去。
-> 标「可选」的章节按条件删，没标的是基线必填；变更在此之上再删掉所有未涉及的章节。
 
 ## 1. 概览
 
@@ -32,7 +29,7 @@ flowchart LR
 
 - 除 `@Public()` 路由外，所有 `/api/*` 都经 `AuthGuard`；`@Public()` 只有三处——`AuthProxyController`（整棵 `/api/auth/*`，鉴权由 better-auth 自管）、收信推送、健康探针（`HealthController`）。
 - 会话 cookie 由 better-auth 独家签发与校验；langvis 不解析、不另存会话——`AuthPort` 的所有方法都把 cookie 头原样交给它，入参是字符串，不感知 express。
-- 同一请求内同 cookie 的会话查询只打一次库（`TraceContext.authMemo`）；没有请求上下文（WebSocket 握手、后台事件）时直查、不记忆。
+- 同一请求内同 cookie 的会话查询只打一次库（机制见决策 4）；没有请求上下文（WebSocket 握手、后台事件）时直查、不记忆。
 - 用户表的 schema 归 better-auth 的迁移；应用侧只读，不写、不加列。
 - 未登录访问受保护接口一律 401，body 固定带 `redirect: /login`。
 
@@ -68,16 +65,16 @@ flowchart LR
 - **为什么选它**：偏好已经在 `settings` 表；better-auth 的实体定义不归我们改，加列会在它的迁移与应用迁移之间制造分歧。
 - **何时重新考虑**：需要更多账户属性（那时建自己的表，以 `userId` 关联）。
 
-### 决策 6：会话期限用默认（7 天，每天续期）
+### 决策 6：会话期限用默认（每天续期）
 
 - **备选**：显式配置 `expiresIn`（如 30 天）。
-- **为什么选它**：2026-12-20 拍板——终端的 cookie 持久化在本地文件，7 天内总会有一次使用；不引入一个要维护的数字。
+- **为什么选它**：2026-12-20 拍板——终端的 cookie 持久化在本地文件，默认期限内总会有一次使用；不引入一个要维护的数字（期限数值见 spec 名词表）。
 - **何时重新考虑**：终端经常在不动它的情况下掉登录。
 
 ### 决策 7：模型目录接口归基础设施，与注册表同处
 
-- **备选**：留在 user 模块（原状——它曾是设置页的数据源，顺手放在了那里）；独立成模块。
-- **为什么选它**：它读的是模型注册表本身，归 user 模块只是历史；基础设施模块已经挂着健康探针这个先例，放在注册表旁边不用新开模块，也不再让 user 模块依赖 `MODEL_REGISTRY_PORT`。
+- **备选**：留在 user 模块；独立成模块。
+- **为什么选它**：它读的是模型注册表本身，归 user 模块没有业务依据；基础设施模块已经挂着健康探针这个先例，放在注册表旁边不用新开模块，也不再让 user 模块依赖 `MODEL_REGISTRY_PORT`。
 - **何时重新考虑**：模型目录需要按用户或会话裁剪（那时它有了业务语义，再回到模块里）。
 
 ## 3. 代码地图
@@ -97,7 +94,7 @@ flowchart LR
 | `src/server/middleware/requestId.ts`                                    | `RequestIdMiddleware`（全部 `/api` 路由）：追踪标识只算一次（`req.id` 先定再进 `TraceContext.run`，日志与响应头同一个值）、`getSessionId` 进日志 meta、`X-Request-Id`；访问日志的请求头任何环境都不落 cookie / authorization；请求结束发 `http.response`（可观测性落 request_traces） |
 | `src/server/middleware/ssr.ts`                                          | SSR 首屏：`resolveUser(authService.getUser)` → `RenderContext.user`                                                                                                                                                                                                                   |
 | `src/server/infrastructure/database/datasource-options.ts`              | `entities: [...entities, …]`、`migrations: [...authMigrations, ...appMigrations]`、`migrationsRun: true`                                                                                                                                                                              |
-| `src/server/db-migrations/1788134400002-RestoreAuthUniqueIndexes.ts`    | 补回 synchronize 时代被删的两个唯一索引（`IDX_user_email`、`IDX_session_token`）                                                                                                                                                                                                      |
+| `src/server/db-migrations/1788134400002-RestoreAuthUniqueIndexes.ts`    | 保证 `user` 表两个唯一索引（`IDX_user_email`、`IDX_session_token`）存在的迁移                                                                                                                                                                                                         |
 | `src/client/store/modules/auth.ts`                                      | `AuthStore`：better-auth React 客户端的薄封装（signIn / signOut / getSession）                                                                                                                                                                                                        |
 | `src/client/store/modules/user.ts`                                      | `UserStore.currentUser`（服务端状态，SSR 水合）                                                                                                                                                                                                                                       |
 | `src/client/pages/Login/index.tsx`                                      | 登录页（tech.frontend.md §3.1）                                                                                                                                                                                                                                                       |
@@ -128,7 +125,7 @@ flowchart LR
 | --------------------- | -------------- | ------------------------------------------------- |
 | id                    | text, PK       |                                                   |
 | token                 | text, not null | 唯一索引 `IDX_session_token`；cookie 里带的就是它 |
-| expiresAt             | timestamp      | 建立时 = now + 7 天；续期时更新                   |
+| expiresAt             | timestamp      | 建立时 = now + 默认期限；续期时更新               |
 | ipAddress             | text, null     | 建立时的来源 IP                                   |
 | userAgent             | text, null     | 建立时的 User-Agent                               |
 | userId                | text, not null | → user.id                                         |
@@ -138,7 +135,7 @@ flowchart LR
 
 **关键查询**
 
-**Q1：会话校验**（§5 场景 B）— 由 better-auth 执行：按 cookie 里的 token 查 `session` 并 JOIN `user`，命中 `IDX_session_token`，1 行；过期即视为无会话。每请求最多一次（记忆化）。
+**Q1：会话校验**（§5 场景 B）— 由 better-auth 执行：按 cookie 里的 token 查 `session` 并 JOIN `user`，命中 `IDX_session_token`，1 行；过期即视为无会话。每请求最多一次（决策 4）。
 
 **Q2：用户查询**（`GET /api/users/email/:email`）— 命中 `IDX_user_email`，1 行；`GET /api/users` 全表扫（生产 1 行；开发库因 e2e 夹具有上百行，仍是毫秒级）。
 
@@ -166,7 +163,7 @@ sequenceDiagram
         Store-->>Page: result.error
         Page->>Page: message.error（登录失败: …）
     else 匹配
-        BA->>PG: INSERT session（expiresAt = now + 7 天）
+        BA->>PG: INSERT session（expiresAt = now + 默认期限）
         BA-->>Store: 200 { token, user } + Set-Cookie
         Store->>Store: userStore.currentUser = user
         Store-->>Page: result
@@ -241,56 +238,39 @@ sequenceDiagram
 
 ### 场景 D：终端登录（spec §4.2）
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant CLI as CLI<br/>initializeLangvis（env 邮箱密码）
-    participant Client as LangvisClient<br/>core-shell（fork）
-    participant Proxy as AuthProxyController
-    participant BA as better-auth handler
-    participant FS as ~/.langvis/cookies.json
-
-    CLI->>Client: signIn(LANGVIS_EMAIL, LANGVIS_PASSWORD)
-    Client->>Proxy: POST /api/auth/sign-in/email
-    Proxy->>BA: 透传
-    BA-->>Client: 200 + Set-Cookie
-    Client->>FS: persistCookies()
-    Client-->>CLI: 完成
-    CLI->>Client: 之后每次 API / SSE 请求
-    Client->>Client: ensureFetch：从 cookie 文件装 cookie jar 再发
-```
-
-**要点**：终端与服务端 PTY 宿主场景共用同一个客户端——宿主会注入浏览器会话，此时不落盘、不覆写本地 cookie 文件（`client.ts` 的注入分支）。`sessionUser()` 把登录邮箱缓存在进程里，未登录为 null。
-
-**异常**：凭据错误 → 401，终端提示；本地没有 cookie 文件或已过期 → 启动时若有环境变量就重新登录，否则提示「login required」退出（没有 `/login` 命令，见 [终端](../cli-bridge/spec.md) §7）。
+时序与异常归 [终端桥接](../cli-bridge/tech.md) 场景 A——终端用环境变量里的邮箱密码换同一枚会话 cookie 并持久化到本地文件、宿主注入时不落盘，是同一张图。user 侧的增量：登录后的会话校验与「当前用户」读取走同一个 `LangvisClient`（场景 B）；`sessionUser()` 把登录邮箱缓存在进程里，未登录为 null。
 
 ## 6. 非功能性设计
 
 **安全**：密码由 better-auth 哈希后存 `account`（算法归它）；cookie `HttpOnly`、`SameSite=Lax`，`BETTER_AUTH_URL` 为 https 时名字带 `__Secure-` 前缀并加 `Secure`；跨站请求由 better-auth 按 `BETTER_AUTH_TRUSTED_ORIGINS` 校验 Origin，不在清单的 POST 一律 403；错误凭据不区分邮箱与密码；`SAFE_HEADERS` 白名单保证 cookie 不进访问日志；`get-session` 的响应里带 `session.token`（better-auth 的形状），调用方不要把它落日志。
 
-**性能**：记忆化后每请求 ≤1 次会话查询；better-auth 的续期（`updateAge` 默认 1 天）只在过期过半时写一次库。
+**性能**：会话查询每请求最多一次（决策 4）；better-auth 的续期（`updateAge` 默认 1 天）只在过期过半时写一次库。
 
 **可用性与降级**：数据库不可达时 `isAuthenticated` 回 false → 全部登录态接口 401；没有绕过守卫的降级路径。
 
-**兼容**：`RestoreAuthUniqueIndexes`（迁移 0002）修回 synchronize 时代被删的两个唯一索引——纯迁移链建的库没有列默认值，e2e 夹具要显式给 `user` 的 NOT NULL 字段。
+**兼容**：`user` 表的两个唯一索引由迁移 `RestoreAuthUniqueIndexes`（0002）保证；纯迁移链建的库没有列默认值，e2e 夹具要显式给 `user` 的 NOT NULL 字段。
 
 ## 7. 可观测性与运维
 
 - **日志**：访问日志带 `traceId`、`sessionId`、`userId`（`TraceContext`），不带 cookie；SSR 的 `resolveUser` 失败记 error。
-- **指标与告警**：没有专门的登录指标。
 - **开关与配置**：`BETTER_AUTH_SECRET`（会话签名密钥，换了全员下线）、`BETTER_AUTH_URL`（对外基址，决定 cookie 的 Secure 属性）、`BETTER_AUTH_TRUSTED_ORIGINS`（受信来源，逗号分隔；反代场景必须含公网地址与终端所在的来源）。三者都在 `.env.example` 里有样例。
 - **运维**：建账户 `curl -X POST …/api/auth/sign-up/email`；重置密码没有流程，直接改库；踢人下线 = 删 `session` 行或换密钥。
 
 ## 8. 测试范围
 
-- **必须覆盖**：`UserRepository` 三个查询（`tests/server/modules/user/application/user.service.test.ts`）；`RequestIdMiddleware` 的请求上下文与 `sessionId` 进日志（`tests/server/middleware/requestId.test.ts`）；`AuthGuard` 对 `@Public()` 的放行与未登录 401、`AuthService` 的同 cookie 记忆化——**目前没有单测**，靠 e2e（`tests/e2e/baseline.test.ts` 等经真登录跑全链路）间接盖着，是缺口。
+| 场景 / 规则                                                                     | 测试                                                                                        |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `UserRepository` 三个查询                                                       | `tests/server/modules/user/application/user.service.test.ts`                                |
+| `RequestIdMiddleware` 的请求上下文与 `sessionId` 进日志                         | `tests/server/middleware/requestId.test.ts`                                                 |
+| `AuthGuard` 对 `@Public()` 的放行与未登录 401；`AuthService` 的同 cookie 记忆化 | **目前没有单测**——靠 e2e（`tests/e2e/baseline.test.ts` 等经真登录跑全链路）间接盖着，是缺口 |
+
 - **不测与原因**：better-auth 自身（密码哈希、CSRF、cookie、限流）——它的测试盖着；SSR 水化（`index.server.tsx`）——需要真浏览器，e2e 的 HTML 断言够用。
 
 ## 9. 风险与待确认
 
 - **R1 `GET /api/users*` 三个接口空转**：无调用方，返回含邮箱的全部账户资料；任何登录用户可调——单用户部署无实际影响，spec §7 拍板先留着。
 - **R2 没有密码找回**：密码丢了只能改库——单人部署接受。
-- **R3 终端的 cookie 文件即凭据**：`~/.langvis/cookies.json` 明文存放会话令牌（HttpOnly 只防页面脚本，防不了文件系统）；7 天过期缩小窗口。接受。
+- **R3 终端的 cookie 文件即凭据**：`~/.langvis/cookies.json` 明文存放会话令牌（HttpOnly 只防页面脚本，防不了文件系统）；默认期限过期缩小窗口。接受。
 
 | 问题                     | 影响       | 负责人   | 状态 |
 | ------------------------ | ---------- | -------- | ---- |

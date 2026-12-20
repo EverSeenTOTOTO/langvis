@@ -3,8 +3,8 @@
 > 负责人：EverSeen　更新：2026-12-20
 > 所属方案：[tech.md](tech.md)
 >
-> 这是前后端（及所有调用方）之间的握手：先定契约，两侧再并行开发。基线写完整契约；变更只写新增或变化的接口，写变更后的完整定义。不复述 spec，不写实现。小节标题就是接口清单，不另设摘要。每个接口都有全量字段的出入参示例，不省略。
-> `/api/auth/*` 由 better-auth 直接处理，响应形状是它的（下文按实测照抄，HTTP 状态码是 200 / 401 / 422，不是 Nest 的 `statusCode` 形状）；其余接口未登录一律 401，DTO 校验失败一律 400 `{"error":"Validation failed","details":"<ajv 错误文本>"}`。
+> 这是前后端（及所有调用方）之间的握手。
+> `/api/auth/*` 由 better-auth 直接处理，响应形状是它的（HTTP 状态码是 200 / 401 / 422，不是 Nest 的 `statusCode` 形状）；其余接口未登录一律 401，DTO 校验失败一律 400 `{"error":"Validation failed","details":"<ajv 错误文本>"}`。
 
 ## 1. 接口定义
 
@@ -34,7 +34,7 @@
 
 **会话 cookie**（登录与注册成功时由 `Set-Cookie` 下发，登出时清除）
 
-`better-auth.session_token=<令牌>; Max-Age=604800; Path=/; HttpOnly; SameSite=Lax`——部署在 https 下（`BETTER_AUTH_URL` 为 https）名字带 `__Secure-` 前缀并多一个 `Secure` 属性。Max-Age 604800 即 7 天；持续使用时每天续一次。
+`better-auth.session_token=<令牌>; Max-Age=604800; Path=/; HttpOnly; SameSite=Lax`——部署在 https 下（`BETTER_AUTH_URL` 为 https）名字带 `__Secure-` 前缀并多一个 `Secure` 属性。Max-Age 604800 即默认期限（spec 名词表）；持续使用时每天续一次。
 
 ### 1.1 POST /api/auth/sign-in/email
 
@@ -66,18 +66,11 @@
 ```json
 {
   "redirect": false,
-  "token": "ROrcpYrFN1sYx2uCznPDVKn3nvLTprbA",
-  "user": {
-    "id": "loM9SzLVTU8MUkgJCDM9d8JaDqZGxArZ",
-    "name": "EverSeen",
-    "email": "owner@example.com",
-    "emailVerified": false,
-    "image": null,
-    "createdAt": "2026-12-19T17:57:12.804Z",
-    "updatedAt": "2026-12-19T17:57:12.804Z"
-  }
+  "token": "ROrcpYrFN1sYx2uCznPDVKn3nvLTprbA"
 }
 ```
+
+`user` 的全部字段同 §1 开头的账户对象。
 
 **错误**
 
@@ -124,18 +117,11 @@
 
 ```json
 {
-  "token": "Ck58V0yNMcFkRzBia2ACnwLl1p1w2UyU",
-  "user": {
-    "id": "loM9SzLVTU8MUkgJCDM9d8JaDqZGxArZ",
-    "name": "EverSeen",
-    "email": "owner@example.com",
-    "emailVerified": false,
-    "image": null,
-    "createdAt": "2026-12-19T17:57:12.804Z",
-    "updatedAt": "2026-12-19T17:57:12.804Z"
-  }
+  "token": "Ck58V0yNMcFkRzBia2ACnwLl1p1w2UyU"
 }
 ```
+
+`user` 的全部字段同 §1 开头的账户对象。
 
 **错误**：422 邮箱已存在 `{"code":"USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL","message":"User already exists. Use another email."}`——换邮箱或直接登录；403 / 429 同 §1.1。
 
@@ -191,15 +177,7 @@
     "userAgent": "curl/8.21.0",
     "userId": "loM9SzLVTU8MUkgJCDM9d8JaDqZGxArZ"
   },
-  "user": {
-    "id": "loM9SzLVTU8MUkgJCDM9d8JaDqZGxArZ",
-    "name": "EverSeen",
-    "email": "owner@example.com",
-    "emailVerified": false,
-    "image": null,
-    "createdAt": "2026-12-19T17:57:12.804Z",
-    "updatedAt": "2026-12-19T17:57:12.804Z"
-  }
+  "user": { "…": "字段同 §1 开头的账户对象" }
 }
 ```
 
@@ -219,21 +197,7 @@ null
 
 **请求**：无参数、无 body。
 
-**响应**：200——账户对象数组（目前只有一个账户）
-
-```json
-[
-  {
-    "id": "loM9SzLVTU8MUkgJCDM9d8JaDqZGxArZ",
-    "name": "EverSeen",
-    "email": "owner@example.com",
-    "emailVerified": false,
-    "image": null,
-    "createdAt": "2026-12-19T17:57:12.804Z",
-    "updatedAt": "2026-12-19T17:57:12.804Z"
-  }
-]
-```
+**响应**：200——账户对象数组；元素的全部字段同 §1 开头的账户对象（目前只有一个账户）。
 
 **错误**：401 未登录——body 见 §1.6。
 
@@ -251,7 +215,7 @@ null
 { "id": "loM9SzLVTU8MUkgJCDM9d8JaDqZGxArZ" }
 ```
 
-**响应**：200——§1 开头的账户对象（形状同 §1.5 的数组元素）。
+**响应**：200——§1 开头的账户对象。
 
 **错误**：401 未登录（所有登录态接口同一个 body）；404 账户不存在。
 
@@ -291,7 +255,7 @@ null
 - **鉴权**：登录
 - **幂等**：是
 - **模式**：同步
-- **调用方**：终端（`LangvisClient` 列模型）；曾是的设置页数据源，页面已不存在
+- **调用方**：终端（`LangvisClient` 列模型）
 
 **请求**：查询参数（全部字段；多余的参数被忽略）
 
