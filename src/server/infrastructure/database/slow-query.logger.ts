@@ -2,10 +2,10 @@ import type { Logger as TypeOrmLogger, QueryRunner } from 'typeorm';
 import { signals } from '@/server/shared/signal';
 import { observabilityPolicy } from '@/server/shared/observability-policy';
 
-/** 字面量换成占位、空白压成一格、截到上限：参数值不进记录，语句摘要够认出是哪条查询。 */
+/** 字面量换成占位（含 SQL 的 '' 与反斜杠转义）、空白压成一格、截到上限：参数值不进记录。 */
 function summarize(query: string): string {
   return query
-    .replace(/'(?:[^'\\]|\\.)*'/g, "'?'")
+    .replace(/'(?:[^'\\]|\\.|'')*'/g, "'?'")
     .replace(/\b\d+(?:\.\d+)?\b/g, '?')
     .replace(/\s+/g, ' ')
     .slice(0, observabilityPolicy.slowQuerySqlMaxChars);

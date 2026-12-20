@@ -70,17 +70,20 @@ describe('RequestIdMiddleware（请求上下文 + -> 帧 headers 脱敏）', () 
     );
   });
 
-  it('dev：headers 全量保留（便于调试，含 cookie/authorization）', async () => {
+  it('dev：headers 全量保留便于调试，但凭据照样不落——日志文件经读接口对 agent 可见', async () => {
     await fire({
       cookie: 'session=secret',
       authorization: 'Bearer token',
       'user-agent': 'curl/8',
+      'x-custom': 'debug-hint',
     });
 
     const [, payload] = logInfo.mock.calls[0];
-    expect(Object.keys(payload.headers)).toEqual(
-      expect.arrayContaining(['cookie', 'authorization', 'user-agent']),
-    );
+    const keys = Object.keys(payload.headers);
+    expect(keys).toEqual(expect.arrayContaining(['user-agent', 'x-custom']));
+    expect(keys).not.toContain('cookie');
+    expect(keys).not.toContain('authorization');
+    expect(JSON.stringify(payload)).not.toContain('session=secret');
   });
 });
 

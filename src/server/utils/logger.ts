@@ -70,25 +70,37 @@ const consoleFormat = printf(({ timestamp: time, level, ...meta }) => {
       delete extra.url;
     }
     delete meta.message;
-    const finalMeta = { ...meta, ...extra };
-    result += ` ${chalk.cyan(JSON.stringify(finalMeta))}`;
+    result += renderMeta({ ...meta, ...extra });
   } else if (typeof meta.message === 'string') {
     const message = meta.message;
     delete meta.message;
     result += ` ${message || ''}`;
     if (!isEmpty(meta)) {
-      result += ` ${chalk.cyan(JSON.stringify(meta))}`;
+      result += renderMeta(meta);
     }
   }
 
   return result;
 });
 
+/** 元数据一行 JSON；错误的堆栈另起行原样打印——塞进 JSON 里是没法读的一长串。 */
+function renderMeta(meta: Record<string, any>): string {
+  const error = meta.error;
+  if (error && typeof error === 'object' && typeof error.stack === 'string') {
+    const { stack, ...brief } = error;
+    return ` ${chalk.cyan(JSON.stringify({ ...meta, error: brief }))}\n${chalk.gray(stack)}`;
+  }
+  return ` ${chalk.cyan(JSON.stringify(meta))}`;
+}
+
 /** 文件 transport：单行 JSON，全环境一致——日志条目查询按追踪标识扫这些文件；人读的彩色只在开发环境的控制台。 */
 const jsonFormat = printf(info => {
   const { timestamp: ts, level, message, ...rest } = info;
   return JSON.stringify({ timestamp: ts, level, message, ...rest });
 });
+
+// 日志目录：默认 logs/（日志条目查询也按它扫文件）；LANGVIS_LOG_DIR 可指到别处——测试与部署都用它。
+export const LOG_DIR = process.env.LANGVIS_LOG_DIR ?? 'logs';
 
 // LOG_LEVEL 覆盖默认档（生产排障临时开 debug 不必改码；npm 级别词全收）
 const logLevel =
@@ -97,16 +109,19 @@ const logLevel =
     ? process.env.LOG_LEVEL
     : undefined) ?? (isProd ? 'info' : 'debug');
 
+// 测试默认不落文件（控制台照旧，排障用）；指了日志目录就照常落——日志管道的端到端用例靠它。
+const noFiles = isTest() && !process.env.LANGVIS_LOG_DIR;
+
 const logger = winston.createLogger({
   level: logLevel,
   format: timestamp({
     format: 'YYYY-MM-DD HH:mm:ss',
   }),
-  transports: isTest()
+  transports: noFiles
     ? [new winston.transports.Console({ silent: true })]
     : [
         new winston.transports.DailyRotateFile({
-          filename: 'logs/langvis-%DATE%.log',
+          filename: `${LOG_DIR}/langvis-%DATE%.log`,
           datePattern: 'YYYY-MM-DD-HH',
           zippedArchive: true,
           maxSize: '20m',
@@ -115,7 +130,7 @@ const logger = winston.createLogger({
         }),
         new winston.transports.DailyRotateFile({
           level: 'error',
-          filename: 'logs/langvis-error-%DATE%.log',
+          filename: `${LOG_DIR}/langvis-error-%DATE%.log`,
           datePattern: 'YYYY-MM-DD-HH',
           zippedArchive: true,
           maxSize: '20m',

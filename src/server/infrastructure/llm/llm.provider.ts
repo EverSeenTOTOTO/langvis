@@ -6,6 +6,7 @@ import type {
   ChatCompletionMessageParam,
 } from 'openai/resources/chat/completions';
 import logger from '@/server/utils/logger';
+import { recordErr } from '@/server/utils/record-err';
 import { signals } from '@/server/shared/signal';
 import { estimateTokens } from '@/server/utils/estimateTokens';
 import { classifyError } from '@/server/modules/agent/domain/errors/error-code';
@@ -356,7 +357,8 @@ export class LlmProvider implements LlmPort {
           if (finishReason === 'length') {
             logger.warn('LLM stream truncated: max_tokens limit reached');
           }
-          break;
+          // 用量在 finish_reason 之后的那一块才来（stream_options.include_usage）：要用量就再读一块；不要就到此为止。
+          if (usage || !wantsStreamUsage) break;
         }
       }
 
@@ -427,6 +429,15 @@ export class LlmProvider implements LlmPort {
         status: 'error',
         errorCode: classifyError(err),
         units: null,
+      });
+      // 模型调用是链路上的失败节点：错误体与堆栈只在这里拿得到（事件只带 message / code）。
+      recordErr('model', err, {
+        model: resolved,
+        provider: providerId,
+        kind: 'chat',
+        attempts,
+        durationMs: Date.now() - startedAt,
+        code: classifyError(err),
       });
       throw err;
     }
@@ -505,13 +516,14 @@ export class LlmProvider implements LlmPort {
             });
             return stripThinking(content);
           } catch (err) {
-            const apiError = err as APIError;
-            logger.error('LLM call failed', {
+            // 服务商的错误体随归一化进 error.status / details，这里不再单独摊平。
+            recordErr('model', err, {
               model: resolved,
               provider: providerId,
-              status: apiError?.status ?? 'unknown',
+              kind: 'compaction',
+              attempts,
               durationMs: Date.now() - startedAt,
-              error: apiError?.error ?? apiError?.message ?? String(err),
+              code: classifyError(err),
             });
             throw err;
           }

@@ -6,6 +6,8 @@ export const observabilityPolicy = Object.freeze({
   slowQuerySqlMaxChars: 200,
   /** 解析失败原文的截断上限（字符）。 */
   rawTextMaxChars: 65_536,
+  /** 失败日志里保留的堆栈行数：其余只报条数——agent 读日志时不必吞下整段框架栈。 */
+  errorStackMaxLines: 20,
   /** 终态刷写的等待上限（ms）：超时就放弃剩余行、标 incomplete，作业照常终态。 */
   flushTimeoutMs: 2000,
   samplerIntervalMs: 10_000,

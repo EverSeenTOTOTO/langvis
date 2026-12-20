@@ -37,6 +37,12 @@ export class RunRecordRepository implements RunRecordRepositoryPort {
     return (result.affected ?? 0) > 0;
   }
 
+  async markIncomplete(id: string): Promise<void> {
+    await this.db
+      .getRepository(RunRecordEntity)
+      .update({ id }, { incomplete: true, updatedAt: new Date() });
+  }
+
   async insertSteps(rows: RunStep[]): Promise<void> {
     if (rows.length === 0) return;
     await this.db.getRepository(RunStepEntity).insert(rows);

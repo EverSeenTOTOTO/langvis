@@ -44,6 +44,7 @@ import { noopTelemetry } from '@/server/shared/run-telemetry';
 import type { EnrichedEvent, RunEvent } from '@/shared/types/events';
 import { PERSISTED_EVENT_TYPES } from '@/shared/types/events';
 import { classifyError } from '@/server/modules/agent/domain/errors/error-code';
+import { recordErr } from '@/server/utils/record-err';
 
 export class AgentRunExecutor {
   private readonly logger = Logger.child({ source: 'AgentRunExecutor' });
@@ -224,11 +225,9 @@ export class AgentRunExecutor {
         if (last?.type === 'cancelled') ctx.telemetry.observe(last);
         return;
       }
-      this.logger.error(`Run ${chalk.cyan(run.runId)} failed: ${err}`);
-      const failed = run.fail(
-        (err as Error)?.message ?? String(err),
-        classifyError(err),
-      );
+      const code = classifyError(err);
+      recordErr('run', err, { runId: run.runId, code });
+      const failed = run.fail((err as Error)?.message ?? String(err), code);
       ctx.telemetry.observe(failed);
       yield failed;
     } finally {

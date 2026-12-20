@@ -38,6 +38,7 @@ import {
   type ObservabilityPort,
 } from '@/server/modules/observability/domain/port/observability.port';
 import { forkTraceStore, TraceContext } from '@/server/utils/trace-context';
+import { recordErr } from '@/server/utils/record-err';
 import { signals } from '@/server/shared/signal';
 import { Optional } from '@nestjs/common';
 
@@ -83,7 +84,7 @@ export class JobRunner {
   /** 后台启动(不 await):调度器认领后调用。 */
   start(job: Job): void {
     const done = this.run(job).catch(err => {
-      this.logger.error(`Job ${job.id} runner crashed: ${err}`);
+      recordErr('job', err, { jobId: job.id, phase: 'runner' });
       this.running.delete(job.id);
     });
     this.running.set(job.id, done);
@@ -295,9 +296,9 @@ export class JobRunner {
       }
     } catch (err) {
       const message = (err as Error)?.message ?? String(err);
-      this.logger.error(`Job ${job.id} aborted: ${message}`);
+      const errorCode = classifyError(err);
+      recordErr('job', err, { jobId: job.id, code: errorCode, lost });
       if (!lost) {
-        const errorCode = classifyError(err);
         await this.finalize(job, startedAt, {
           status: INFRA_ERROR_CODES.has(errorCode) ? 'interrupted' : 'failed',
           reason: message,

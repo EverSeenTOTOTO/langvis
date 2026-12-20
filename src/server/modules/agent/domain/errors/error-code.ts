@@ -76,3 +76,14 @@ export function toolFailureCategory(
   if (classifyError(error) === 'timeout') return 'timeout';
   return 'execution';
 }
+
+/** 工具失败的日志级别：执行失败与超时要人看（error）；参数不合法、被拒、取消是预期内的（warn）。 */
+export function toolFailureLevel(
+  category: ToolFailureCategory | undefined,
+): 'error' | 'warn' {
+  return category === 'invalid_input' ||
+    category === 'denied' ||
+    category === 'cancelled'
+    ? 'warn'
+    : 'error';
+}

@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import logger from '../utils/logger';
+import { recordErr } from '../utils/record-err';
 import { isProd } from '../utils/env';
 
 const errorHandler = (
@@ -9,10 +9,7 @@ const errorHandler = (
   next: NextFunction,
 ) => {
   if (err) {
-    logger.error(`Express error: ${err.message}`, {
-      path: req.path,
-      method: req.method,
-    });
+    recordErr('http', err, { path: req.path, method: req.method });
     // 留给请求结束时的链路记录（RequestIdMiddleware 读 res.locals.error）。
     res.locals ??= {};
     res.locals.error = err.message;

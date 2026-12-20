@@ -8,8 +8,9 @@ import { isProd } from '../utils/env';
 import { TraceContext, type TraceStore } from '@/server/utils/trace-context';
 import { signals } from '@/server/shared/signal';
 
-// prod 落日志的 header 白名单——剔除 cookie/authorization 等凭据；dev 保留全量便于调试。
+// prod 落日志的 header 白名单；凭据（cookie / authorization）任何环境都不落——dev 调试也不该把会话令牌写进文件。
 const SAFE_HEADERS = ['user-agent', 'content-type', 'accept', 'x-request-id'];
+const NEVER_LOGGED = new Set(['cookie', 'authorization']);
 
 // 客户端 IP（直连无代理场景）；剥掉 IPv6 映射前缀，供访问日志与 fail2ban 消费。
 const clientIp = (req: Request) => req.ip?.replace('::ffff:', '');
@@ -96,16 +97,17 @@ function requestTrace(req: Request, res: Response): void {
   });
 }
 
+/** 访问日志里的请求头：prod 只留白名单，dev 留全量——两边都不带凭据。 */
+function loggedHeaders(req: Request): Record<string, unknown> {
+  const keys = isProd
+    ? SAFE_HEADERS.filter(k => req.headers[k] != null)
+    : Object.keys(req.headers).filter(k => !NEVER_LOGGED.has(k));
+  return Object.fromEntries(keys.map(k => [k, req.headers[k]]));
+}
+
 /** /api 访问日志：进出各一条（prod header 白名单，不落凭据）。 */
 function accessLog(req: Request, res: Response, next: NextFunction): void {
-  const headers = isProd
-    ? Object.fromEntries(
-        SAFE_HEADERS.filter(k => req.headers[k] != null).map(k => [
-          k,
-          req.headers[k],
-        ]),
-      )
-    : req.headers;
+  const headers = loggedHeaders(req);
 
   req.log.info(`-> ${req.method} ${req.originalUrl}`, {
     type: '->',

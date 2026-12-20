@@ -1,9 +1,9 @@
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
-import Logger from '@/server/utils/logger';
 import { generateId } from '@/shared/utils';
 import { signals } from '@/server/shared/signal';
 import { TraceContext } from '@/server/utils/trace-context';
 import { observabilityEnabled } from '@/server/shared/observability-flag';
+import { recordErr } from '@/server/utils/record-err';
 import type {
   LlmCallRecord,
   RunModelCall,
@@ -23,7 +23,6 @@ function usageSourceOf(record: LlmCallRecord): UsageSource {
 /** 订阅 llm.call：按 TraceContext 把每次对服务商的调用归到运行 / 步 / 工具调用，写 run_model_calls。 */
 @Injectable()
 export class UsageRecorder implements OnModuleDestroy {
-  private readonly logger = Logger.child({ source: 'UsageRecorder' });
   private readonly off: () => void;
 
   constructor(
@@ -97,8 +96,6 @@ export class UsageRecorder implements OnModuleDestroy {
     // 运行之外的调用（语音转写接口等）：直接写，归属只有会话与追踪标识。
     void this.repo
       .insertModelCalls([row])
-      .catch(err =>
-        this.logger.error('Model call record lost', { error: err }),
-      );
+      .catch(err => recordErr('record', err, { kind: 'modelCall' }));
   }
 }

@@ -15,6 +15,7 @@ import { initializeTransactionalContext } from 'typeorm-transactional';
 import { AppModule } from './app.module';
 import errorHandler from './middleware/errorHandler';
 import logger from './utils/logger';
+import { recordErr } from './utils/record-err';
 import { TerminalServer } from '@/server/terminal/terminal.server';
 
 logger.info(
@@ -124,7 +125,7 @@ async function startMain(): Promise<void> {
       .close()
       .then(() => gracefulClose(server, 0))
       .catch((err: Error) => {
-        logger.error('Error during shutdown:', err);
+        recordErr('system', err, { phase: 'shutdown' });
         gracefulClose(server, 1);
       });
   };
@@ -134,11 +135,11 @@ async function startMain(): Promise<void> {
   // 进程级兜底：未 catch 的 rejection/exception 在 Node≥15 默认静默崩进程——
   // 此处记日志后硬退，使崩溃有痕可溯（状态已不确定，不走 graceful）。
   process.on('unhandledRejection', reason => {
-    logger.error('Unhandled rejection:', reason);
+    recordErr('system', reason, { phase: 'unhandledRejection' });
     process.exit(1);
   });
   process.on('uncaughtException', err => {
-    logger.error('Uncaught exception:', err);
+    recordErr('system', err, { phase: 'uncaughtException' });
     process.exit(1);
   });
 }

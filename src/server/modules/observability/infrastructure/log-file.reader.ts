@@ -2,6 +2,7 @@ import { createReadStream, existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { createGunzip } from 'node:zlib';
 import { observabilityPolicy } from '@/server/shared/observability-policy';
+import { LOG_DIR } from '@/server/utils/logger';
 
 export interface LogEntry {
   timestamp: string;
@@ -43,7 +44,7 @@ const CORRELATED = new Set([
 
 /** 日志文件按小时切（winston DailyRotateFile）：按窗口选文件、流式扫、按追踪标识过滤——全环境单行 JSON。 */
 export class LogFileReader {
-  constructor(private readonly logDir: string = 'logs') {}
+  constructor(private readonly logDir: string = LOG_DIR) {}
 
   private hoursBetween(from: Date, to: Date): Date[] {
     const hours: Date[] = [];

@@ -1,7 +1,6 @@
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import Logger from '@/server/utils/logger';
 import { generateId } from '@/shared/utils';
 import { signals } from '@/server/shared/signal';
 import { TraceContext } from '@/server/utils/trace-context';
@@ -20,11 +19,14 @@ import { SETTINGS_REPOSITORY } from '@/server/modules/settings/settings.di-token
 import type { SettingsRepositoryPort } from '@/server/modules/settings/domain/port/settings.repository.port';
 import { INFRA_ERROR_CODES, type EnrichedEvent } from '@/shared/types/events';
 import { ToolIds } from '@/shared/constants';
+import { recordErr } from '@/server/utils/record-err';
+import { toolFailureLevel } from '@/server/modules/agent/domain/errors/error-code';
 import type {
   GuardGate,
   RunCompaction,
   RunModelCall,
   RunRecord,
+  RunStatus,
   RunStep,
   RunToolCall,
   SlowQuery,
@@ -87,7 +89,20 @@ interface RunState {
   stoppedBySystem: boolean;
   firstChunkAt: Date | null;
   outcome: RunOutcome | null;
+  /** 已有失败日志的节点（log.failure 登记）：兜底只补没人记的。 */
+  logged: Set<string>;
+  toolLogged: Set<string>;
+  /** 终态 error 事件的原话与取消原因：兜底日志的理由。 */
+  endError: string | null;
+  cancelReason: string | null;
   chain: Promise<void>;
+}
+
+/** 由事件原话合成的错误：栈只会指向记录器，去掉——兜底日志要的是原因，不是自己的调用栈。 */
+function eventError(message: string): Error {
+  const err = new Error(message);
+  err.stack = undefined;
+  return err;
 }
 
 /** 目录类型按路径约定判一次（基线决策 8）：归档目录 / 系统临时目录 / 含 .git 的代码仓 / 其他。 */
@@ -107,10 +122,11 @@ function classifyWorkdir(path: string | null | undefined): WorkdirType {
 /** 「终态即完整」靠执行器在生成器 finally 里 await finalize，运行器才会走到作业终态。 */
 @Injectable()
 export class RunRecorder implements ObservabilityPort, OnModuleDestroy {
-  private readonly logger = Logger.child({ source: 'RunRecorder' });
   private readonly runs = new Map<string, RunState>();
   private readonly unsubscribes: Array<() => void> = [];
   recordsLost = 0;
+  /** 终态刷写超过 flushTimeoutMs 的次数：记录标了 incomplete，健康快照暴露它。 */
+  flushTimeouts = 0;
   lastFlushMs: number | null = null;
 
   constructor(
@@ -144,6 +160,13 @@ export class RunRecorder implements ObservabilityPort, OnModuleDestroy {
         ) {
           state.step.slowQueries.push({ ms, sql });
         }
+      }),
+      // 失败日志的登记（recordErr 发）：工具按 callId 记，其余按层记。
+      signals.on('log.failure', ({ scope, runId, callId }) => {
+        const state = runId ? this.runs.get(runId) : undefined;
+        if (!state) return;
+        if (scope === 'tool' && callId) state.toolLogged.add(callId);
+        else state.logged.add(scope);
       }),
     );
   }
@@ -222,6 +245,10 @@ export class RunRecorder implements ObservabilityPort, OnModuleDestroy {
       stoppedBySystem: false,
       firstChunkAt: null,
       outcome: null,
+      logged: new Set(),
+      toolLogged: new Set(),
+      endError: null,
+      cancelReason: null,
       chain: Promise.resolve(),
     };
     this.runs.set(info.runId, state);
@@ -251,6 +278,7 @@ export class RunRecorder implements ObservabilityPort, OnModuleDestroy {
       steps: record.steps,
       updatedAt: new Date(now),
     });
+    this.ensureFailureLog(state, status, final.endErrorCode);
     // 传副本：TypeORM 的 insert/update 会回写默认值到传入对象，活记录不能交给它。
     this.enqueue(state, () =>
       this.repo.updateRunIfRunning(runId, { ...record }),
@@ -275,6 +303,7 @@ export class RunRecorder implements ObservabilityPort, OnModuleDestroy {
         incomplete: true,
         updatedAt: now,
       });
+      this.ensureFailureLog(state, 'interrupted', errorCode);
       this.enqueue(state, () =>
         this.repo.updateRunIfRunning(runId, { ...state.record }),
       );
@@ -415,7 +444,22 @@ export class RunRecorder implements ObservabilityPort, OnModuleDestroy {
       state.guardGate = info.guardGate ?? null;
     }
     if (info.emptyResponse) state.record.emptyResponses += 1;
-    if (info.parseFailed) state.record.parseFailures += 1;
+    if (info.parseFailed) {
+      state.record.parseFailures += 1;
+      // 循环在现场记了；没记（或观测关着）就补一条——解析失败是模型的锅，warn 足够。
+      if (!state.logged.has('parse')) {
+        recordErr(
+          'parse',
+          info.parseError ?? 'parse failed',
+          {
+            stepSeq: state.step.seq,
+            rawTextChars: info.rawText?.length ?? 0,
+            backfill: true,
+          },
+          { level: 'warn' },
+        );
+      }
+    }
   }
 
   private onEvent(state: RunState, event: EnrichedEvent): void {
@@ -434,6 +478,24 @@ export class RunRecorder implements ObservabilityPort, OnModuleDestroy {
         const open = state.openToolCalls.get(event.callId);
         const failed = event.type === 'tool_error';
         state.record.toolCalls += 1;
+        if (failed && !state.toolLogged.has(event.callId)) {
+          // 不是经 ToolCall.execute 失败的（别的发出点）：现场没记，这里补。
+          const category =
+            (event as { category?: ToolFailureCategory }).category ??
+            'execution';
+          recordErr(
+            'tool',
+            eventError(event.error),
+            {
+              callId: event.callId,
+              tool: event.toolName,
+              code: event.code ?? null,
+              category,
+              backfill: true,
+            },
+            { level: toolFailureLevel(category) },
+          );
+        }
         state.pendingToolCalls.push({
           id: event.callId,
           runId: state.info.runId,
@@ -511,9 +573,11 @@ export class RunRecorder implements ObservabilityPort, OnModuleDestroy {
         };
         return;
       case 'cancelled':
+        state.cancelReason = event.reason;
         state.outcome = this.cancelOutcome(event.reason);
         return;
       case 'error':
+        state.endError = event.error;
         state.outcome = {
           status:
             event.code && INFRA_ERROR_CODES.has(event.code)
@@ -527,10 +591,39 @@ export class RunRecorder implements ObservabilityPort, OnModuleDestroy {
     }
   }
 
+  /** 「失败节点必有日志」的机械保证：失败 / 中断的运行到了终态还没人记过原因（执行器、运行器、看门狗），这里补一条。 */
+  private ensureFailureLog(
+    state: RunState,
+    status: RunStatus,
+    endErrorCode: string | null,
+  ): void {
+    if (status !== 'failed' && status !== 'interrupted') return;
+    if (state.logged.has('run') || state.logged.has('job')) return;
+    recordErr(
+      'run',
+      // 兜底的错误不是在现场抛的，栈只会指向记录器——去掉，别误导排查。
+      eventError(
+        state.endError ??
+          state.cancelReason ??
+          `run ended ${status} without a logged cause`,
+      ),
+      { runId: state.info.runId, status, endErrorCode, backfill: true },
+      { level: status === 'failed' ? 'error' : 'warn' },
+    );
+  }
+
+  /** 取消来源三类：看门狗（租约丢失 → 中断；进程关停 → 系统替收）、父运行、用户。 */
   private cancelOutcome(reason: string): RunOutcome {
     if (/lease lost/i.test(reason)) {
       return {
         status: 'interrupted',
+        endErrorCode: null,
+        cancelSource: 'watchdog',
+      };
+    }
+    if (/shutting down/i.test(reason)) {
+      return {
+        status: 'cancelled',
         endErrorCode: null,
         cancelSource: 'watchdog',
       };
@@ -635,21 +728,32 @@ export class RunRecorder implements ObservabilityPort, OnModuleDestroy {
       .catch(err => this.onLoss(state.info.runId, err));
   }
 
+  /** 等写链落完，上限 flushTimeoutMs；超时作业照常终态——记录标 incomplete（链上的行进程活着就 eventual），这是「记录允许丢」的痕迹。 */
   private async flush(state: RunState): Promise<void> {
     const startedAt = Date.now();
     let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<void>(resolve => {
-      timer = setTimeout(resolve, observabilityPolicy.flushTimeoutMs);
+    const timeout = new Promise<true>(resolve => {
+      timer = setTimeout(
+        () => resolve(true),
+        observabilityPolicy.flushTimeoutMs,
+      );
     });
-    await Promise.race([state.chain, timeout]);
+    const done = state.chain.then(
+      () => false as const,
+      () => false as const,
+    );
+    if (await Promise.race([done, timeout])) {
+      state.record.incomplete = true;
+      this.flushTimeouts += 1;
+      // 排在链尾：等剩余行写完再标，不与它们抢同一条连接。
+      this.enqueue(state, () => this.repo.markIncomplete(state.info.runId));
+    }
     clearTimeout(timer);
     this.lastFlushMs = Date.now() - startedAt;
   }
 
   private onLoss(runId: string, err: unknown): void {
     this.recordsLost += 1;
-    this.logger.error(`Observability record lost (run ${runId})`, {
-      error: err,
-    });
+    recordErr('record', err, { kind: 'run', runId });
   }
 }

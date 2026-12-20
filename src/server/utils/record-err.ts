@@ -1,0 +1,98 @@
+import type { ErrRecord, ErrScope } from '@/shared/types/observability';
+import { observabilityPolicy } from '@/server/shared/observability-policy';
+import { signals } from '@/server/shared/signal';
+import Logger from '@/server/utils/logger';
+import { TraceContext } from '@/server/utils/trace-context';
+
+const LABEL: Record<ErrScope, string> = {
+  run: 'Run',
+  tool: 'Tool call',
+  parse: 'Parse',
+  model: 'Model call',
+  job: 'Job',
+  http: 'Request',
+  record: 'Record write',
+  system: 'System',
+};
+
+const str = (v: unknown): string | null =>
+  typeof v === 'string' && v ? v : typeof v === 'number' ? String(v) : null;
+
+function safeStringify(v: unknown): string {
+  try {
+    return JSON.stringify(v) ?? String(v);
+  } catch {
+    return String(v);
+  }
+}
+
+function clipStack(stack: string | null): string | null {
+  if (!stack) return null;
+  const lines = stack.split('\n');
+  if (lines.length <= observabilityPolicy.errorStackMaxLines) return stack;
+  const kept = lines.slice(0, observabilityPolicy.errorStackMaxLines);
+  return `${kept.join('\n')}\n    … (+${lines.length - kept.length} more)`;
+}
+
+/** 错误归一化：Error、服务商的错误体、裸字符串都收成同一形态——日志里永远有 message 可读。 */
+export function normalizeErr(err: unknown): ErrRecord {
+  const e = (typeof err === 'object' && err !== null ? err : {}) as {
+    name?: unknown;
+    message?: unknown;
+    stack?: unknown;
+    code?: unknown;
+    status?: unknown;
+    cause?: unknown;
+    error?: unknown;
+  };
+  const cause = e.cause;
+  const details = e.error;
+  return {
+    name: str(e.name) ?? 'Error',
+    message:
+      str(e.message) ?? (typeof err === 'string' ? err : safeStringify(err)),
+    code: str(e.code),
+    status: typeof e.status === 'number' ? e.status : null,
+    details:
+      details && typeof details === 'object' && !Array.isArray(details)
+        ? (details as Record<string, unknown>)
+        : null,
+    stack: clipStack(str(e.stack)),
+    cause:
+      cause instanceof Error
+        ? { name: cause.name, message: cause.message }
+        : null,
+  };
+}
+
+export interface RecordErrOptions {
+  /** 预期内的失败（参数不合法、被拒、取消、看门狗收回）记 warn，其余 error。 */
+  level?: 'error' | 'warn';
+}
+
+/** 失败节点的统一日志入口（spec §5.5「不漏」）：持有错误对象的现场调它——归一化后的错误与节点键 */
+/** （callId / jobId / stepSeq）并列成一行，追踪标识由日志自动带；同时发 log.failure 让记录器核对、缺了它补。 */
+export function recordErr(
+  scope: ErrScope,
+  err: unknown,
+  meta: Record<string, unknown> = {},
+  { level = 'error' }: RecordErrOptions = {},
+): void {
+  const error = normalizeErr(err);
+  const rest = { ...meta };
+  delete rest.error;
+  const trace = TraceContext.get();
+  const message = `${LABEL[scope]} failed: ${error.message}`;
+  try {
+    if (level === 'warn')
+      Logger.warn(message, { source: scope, scope, ...rest, error });
+    else Logger.error(message, { source: scope, scope, ...rest, error });
+  } finally {
+    signals.emit('log.failure', {
+      scope,
+      level,
+      runId: trace?.runId ?? str(meta.runId),
+      callId: str(meta.callId),
+    });
+  }
+}

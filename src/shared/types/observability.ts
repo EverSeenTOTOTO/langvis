@@ -50,6 +50,31 @@ export interface SlowQuerySignal {
   sql: string;
 }
 
+/** 失败节点所在的层——与链路上的节点一一对应，查日志时按它定位是哪一层出的错。 */
+export type ErrScope =
+  | 'run'
+  | 'tool'
+  | 'parse'
+  | 'model'
+  | 'job'
+  | 'http'
+  | 'record'
+  | 'system';
+
+/** 错误归一化后的形态（recordErr 写进日志、读接口原样带回）。 */
+export interface ErrRecord {
+  name: string;
+  message: string;
+  code: string | null;
+  /** 服务商错误的 HTTP 状态；没有就空。 */
+  status: number | null;
+  /** 服务商回的错误体（OpenAI SDK 的 APIError.error）；没有就空。 */
+  details: Record<string, unknown> | null;
+  /** 截到上限的堆栈；没有堆栈就空。 */
+  stack: string | null;
+  cause: { name: string; message: string } | null;
+}
+
 export type ConversationSource = 'cli' | 'web' | 'email';
 export type WorkdirType = 'repo' | 'archive' | 'temp' | 'other';
 export type RunStatus =

@@ -10,7 +10,9 @@ import type { Tool } from './tool.base';
 import {
   classifyError,
   toolFailureCategory,
+  toolFailureLevel,
 } from '@/server/modules/agent/domain/errors/error-code';
+import { recordErr } from '@/server/utils/record-err';
 
 /** ToolCall — 一次工具调用的完整业务流程（聚合内实体）。 */
 export class ToolCall extends Entity<string> {
@@ -105,14 +107,29 @@ export class ToolCall extends Entity<string> {
       };
     } catch (error) {
       const errMsg = (error as Error)?.message ?? String(error);
+      const code = classifyError(error);
+      const category = toolFailureCategory(error, this.ctx.signal.aborted);
+      // 失败节点必有日志（spec §5.5）：这里持有错误对象，堆栈只能从这里来；记录器只补没人记的。
+      recordErr(
+        'tool',
+        error,
+        {
+          callId: this.id,
+          tool: this.toolName,
+          code,
+          category,
+          durationMs: this.duration,
+        },
+        { level: toolFailureLevel(category) },
+      );
       this.fail(errMsg);
       yield {
         type: 'tool_error',
         callId: this.id,
         toolName: this.toolName,
         error: errMsg,
-        code: classifyError(error),
-        category: toolFailureCategory(error, this.ctx.signal.aborted),
+        code,
+        category,
       };
     }
 

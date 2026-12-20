@@ -16,7 +16,6 @@ import type {
 import { CONVERSATION_SERVICE } from '@/server/modules/conversation/contracts';
 import { JOB_REPOSITORY } from '@/server/modules/conversation/conversation.di-tokens';
 import { extractPartial } from './job-runner';
-import Logger from '@/server/utils/logger';
 import { jobPolicy } from '../domain/job-policy';
 import { jobHealth } from '@/server/shared/job-health';
 import { OBSERVABILITY_PORT } from '@/server/modules/observability/observability.di-tokens';
@@ -26,12 +25,12 @@ import {
 } from '@/server/modules/observability/domain/port/observability.port';
 import { signals } from '@/server/shared/signal';
 import { TraceContext } from '@/server/utils/trace-context';
+import { recordErr } from '@/server/utils/record-err';
 
 // 看门狗:租约过期的 running 作业原子收敛(worker 死亡/失联)。带取消标记 → cancelled,否则 interrupted。
 // 每个实例都在跑,收敛是带守卫的 UPDATE——谁先到谁处理,天然只发生一次。
 @Injectable()
 export class JobWatchdog implements OnApplicationShutdown {
-  private readonly logger = Logger.child({ source: 'JobWatchdog' });
   private timer: ReturnType<typeof setInterval> | undefined;
 
   constructor(
@@ -61,9 +60,7 @@ export class JobWatchdog implements OnApplicationShutdown {
       try {
         await this.close(job);
       } catch (err) {
-        this.logger.error(
-          `reclaimed job ${job.id} closeout failed: ${(err as Error)?.message ?? err}`,
-        );
+        recordErr('job', err, { jobId: job.id, phase: 'closeout' });
       }
     }
   }
@@ -71,7 +68,18 @@ export class JobWatchdog implements OnApplicationShutdown {
   private async close(job: Job): Promise<void> {
     // reclaimExpired 只返回终态行(cancelled / interrupted)。
     const status = job.status as JobTerminalStatus;
-    this.logger.warn(`Job ${job.id} reclaimed → ${status} (${job.reason})`);
+    // 收回是系统替作业收尾：warn；带上作业的追踪标识与运行 id，日志与记录器都挂到那次请求上。
+    recordErr(
+      'job',
+      new Error(job.reason ?? status),
+      {
+        jobId: job.id,
+        runId: job.id,
+        status,
+        ...(job.traceId && { traceId: job.traceId }),
+      },
+      { level: 'warn' },
+    );
     const partial =
       status === 'interrupted'
         ? await extractPartial(this.stream, job.id)

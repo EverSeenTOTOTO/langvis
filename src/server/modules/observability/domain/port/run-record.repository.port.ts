@@ -15,6 +15,9 @@ export interface RunRecordRepositoryPort {
   /** 终态或看门狗收尾：仅 running → 目标状态（守卫 UPDATE），返回是否生效。 */
   updateRunIfRunning(id: string, patch: Partial<RunRecord>): Promise<boolean>;
 
+  /** 刷写超时后补标 incomplete：不看状态（终态已写），排在写链尾。 */
+  markIncomplete(id: string): Promise<void>;
+
   insertSteps(rows: RunStep[]): Promise<void>;
 
   insertModelCalls(rows: RunModelCall[]): Promise<void>;

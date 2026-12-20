@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type {
+  ErrScope,
   HttpRequestTrace,
   LlmCallRecord,
   SlowQuerySignal,
@@ -29,6 +30,13 @@ export interface SignalMap {
   'job.reclaimed': { jobId: string; status: string };
   /** 作业到达终态（运行器发）：健康快照按状态计数。 */
   'job.ended': { jobId: string; status: string };
+  /** 一条失败日志写出（recordErr 发）——记录器据此核对「每个失败节点都有日志」。 */
+  'log.failure': {
+    scope: ErrScope;
+    level: 'error' | 'warn';
+    runId: string | null;
+    callId: string | null;
+  };
 }
 
 // 轻量类型化信号:同进程、即发即忘(不替代跨实例通道,后者走 Redis)。

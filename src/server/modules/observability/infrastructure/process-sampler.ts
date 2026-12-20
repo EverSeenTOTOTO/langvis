@@ -31,6 +31,8 @@ export interface InstanceSnapshot {
   };
   observability: {
     recordsLost: number;
+    /** 终态刷写超过 flushTimeoutMs 的次数：持续 > 0 就是库在拖作业终态。 */
+    flushTimeouts: number;
     lastFlushMs: number | null;
     runningOrphans: number;
   };
@@ -125,6 +127,7 @@ export class ProcessSampler
       },
       observability: {
         recordsLost: this.recorder.recordsLost,
+        flushTimeouts: this.recorder.flushTimeouts,
         lastFlushMs: this.recorder.lastFlushMs,
         runningOrphans: await this.repo
           .countRunningOrphans(new Date(Date.now() - 3600_000))
