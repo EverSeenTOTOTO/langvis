@@ -17,7 +17,10 @@ import type {
   RunStep,
 } from '@/shared/types/observability';
 import type { RunToolCall } from '@/shared/entities/RunToolCall';
-import type { RunTelemetry } from '@/server/shared/run-telemetry';
+import {
+  noopTelemetry,
+  type RunTelemetry,
+} from '@/server/shared/run-telemetry';
 
 // 运行记录器的记账规则：「失败节点必有日志」的兜底、慢查询入步、子运行挂父、看门狗收尾、刷写超时。
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -357,6 +360,33 @@ describe('RunRecorder —— 失败节点必有日志', () => {
       incomplete: true,
     });
     expect(warnLog).not.toHaveBeenCalled();
+  });
+
+  it('开关关着：记录器没有状态、不登记也不兜底，现场的失败日志照常写出', async () => {
+    enabled = false;
+    const telemetry = await recorder.runStarted(startInfo('run_off'));
+    expect(telemetry).toBe(noopTelemetry);
+    await TraceContext.run(
+      { traceId: 'req_t1', runId: 'run_off' },
+      async () => {
+        recordErr('tool', new Error('boom'), {
+          callId: 'tc_1',
+          category: 'execution',
+        });
+        telemetry.observe(
+          ev({ type: 'error', error: 'No response from model' }, 'run_off'),
+        );
+      },
+    );
+    await recorder.finalize('run_off', COMPLETED);
+    // 只有现场那一条；没有记录器，就没有登记也没有补记，也没有任何行
+    expect(errorLog).toHaveBeenCalledTimes(1);
+    expect(errorLog.mock.calls[0]![1]).toMatchObject({
+      scope: 'tool',
+      callId: 'tc_1',
+    });
+    expect(errorLog.mock.calls[0]![1]).not.toHaveProperty('backfill');
+    expect(repo.runs).toEqual([]);
   });
 });
 

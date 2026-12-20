@@ -8,9 +8,11 @@ import { isProd } from '../utils/env';
 import { TraceContext, type TraceStore } from '@/server/utils/trace-context';
 import { signals } from '@/server/shared/signal';
 
-// prod 落日志的 header 白名单；凭据（cookie / authorization）任何环境都不落——dev 调试也不该把会话令牌写进文件。
+// prod 落日志的 header 白名单；凭据任何环境都不落——日志文件经读接口对 agent 可见，dev 调试也不该把令牌写进去。
 const SAFE_HEADERS = ['user-agent', 'content-type', 'accept', 'x-request-id'];
-const NEVER_LOGGED = new Set(['cookie', 'authorization']);
+// dev 留全量，但名字像凭据的一律剔除（cookie / authorization / x-api-key / proxy-authorization / 自定义 token）。
+const NEVER_LOGGED =
+  /cookie|authoriz|token|secret|api[-_]?key|session|credential/i;
 
 // 客户端 IP（直连无代理场景）；剥掉 IPv6 映射前缀，供访问日志与 fail2ban 消费。
 const clientIp = (req: Request) => req.ip?.replace('::ffff:', '');
@@ -97,11 +99,11 @@ function requestTrace(req: Request, res: Response): void {
   });
 }
 
-/** 访问日志里的请求头：prod 只留白名单，dev 留全量——两边都不带凭据。 */
+/** 访问日志里的请求头：prod 只留白名单，dev 留全量但剔除像凭据的——两边都不带凭据。 */
 function loggedHeaders(req: Request): Record<string, unknown> {
   const keys = isProd
     ? SAFE_HEADERS.filter(k => req.headers[k] != null)
-    : Object.keys(req.headers).filter(k => !NEVER_LOGGED.has(k));
+    : Object.keys(req.headers).filter(k => !NEVER_LOGGED.test(k));
   return Object.fromEntries(keys.map(k => [k, req.headers[k]]));
 }
 

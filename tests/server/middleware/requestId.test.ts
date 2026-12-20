@@ -74,6 +74,9 @@ describe('RequestIdMiddleware（请求上下文 + -> 帧 headers 脱敏）', () 
     await fire({
       cookie: 'session=secret',
       authorization: 'Bearer token',
+      'proxy-authorization': 'Basic abc',
+      'x-api-key': 'sk-live-123',
+      'x-session-token': 'st_456',
       'user-agent': 'curl/8',
       'x-custom': 'debug-hint',
     });
@@ -81,9 +84,25 @@ describe('RequestIdMiddleware（请求上下文 + -> 帧 headers 脱敏）', () 
     const [, payload] = logInfo.mock.calls[0];
     const keys = Object.keys(payload.headers);
     expect(keys).toEqual(expect.arrayContaining(['user-agent', 'x-custom']));
-    expect(keys).not.toContain('cookie');
-    expect(keys).not.toContain('authorization');
-    expect(JSON.stringify(payload)).not.toContain('session=secret');
+    for (const name of [
+      'cookie',
+      'authorization',
+      'proxy-authorization',
+      'x-api-key',
+      'x-session-token',
+    ]) {
+      expect(keys).not.toContain(name);
+    }
+    const text = JSON.stringify(payload);
+    for (const secret of [
+      'session=secret',
+      'Bearer token',
+      'Basic abc',
+      'sk-live-123',
+      'st_456',
+    ]) {
+      expect(text).not.toContain(secret);
+    }
   });
 });
 

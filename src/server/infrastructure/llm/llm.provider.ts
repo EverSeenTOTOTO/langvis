@@ -436,7 +436,6 @@ export class LlmProvider implements LlmPort {
         provider: providerId,
         kind: 'chat',
         attempts,
-        durationMs: Date.now() - startedAt,
         code: classifyError(err),
       });
       throw err;
@@ -522,7 +521,6 @@ export class LlmProvider implements LlmPort {
               provider: providerId,
               kind: 'compaction',
               attempts,
-              durationMs: Date.now() - startedAt,
               code: classifyError(err),
             });
             throw err;

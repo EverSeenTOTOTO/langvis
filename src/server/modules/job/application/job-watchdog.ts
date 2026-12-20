@@ -25,7 +25,7 @@ import {
 } from '@/server/modules/observability/domain/port/observability.port';
 import { signals } from '@/server/shared/signal';
 import { TraceContext } from '@/server/utils/trace-context';
-import { recordErr } from '@/server/utils/record-err';
+import { recordErr, stripStack } from '@/server/utils/record-err';
 
 // 看门狗:租约过期的 running 作业原子收敛(worker 死亡/失联)。带取消标记 → cancelled,否则 interrupted。
 // 每个实例都在跑,收敛是带守卫的 UPDATE——谁先到谁处理,天然只发生一次。
@@ -68,17 +68,20 @@ export class JobWatchdog implements OnApplicationShutdown {
   private async close(job: Job): Promise<void> {
     // reclaimExpired 只返回终态行(cancelled / interrupted)。
     const status = job.status as JobTerminalStatus;
-    // 收回是系统替作业收尾：warn；带上作业的追踪标识与运行 id，日志与记录器都挂到那次请求上。
+    // 收回是系统替作业收尾，不是失败：warn，文案照实；带上作业的追踪标识与运行 id，日志与记录器都挂到那次请求上。
     recordErr(
       'job',
-      new Error(job.reason ?? status),
+      stripStack(new Error(job.reason ?? status)),
       {
         jobId: job.id,
         runId: job.id,
         status,
         ...(job.traceId && { traceId: job.traceId }),
       },
-      { level: 'warn' },
+      {
+        level: 'warn',
+        message: `Job ${job.id} reclaimed → ${status} (${job.reason ?? ''})`,
+      },
     );
     const partial =
       status === 'interrupted'

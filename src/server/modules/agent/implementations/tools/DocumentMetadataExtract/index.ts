@@ -120,7 +120,7 @@ ${wrapUntrusted(truncatedContent)}`;
     try {
       parsed = JSON.parse(responseContent);
     } catch {
-      this.logger.error('Failed to parse LLM response:', responseContent);
+      // 失败日志由工具管线统一记（ToolCall.execute → recordErr('tool')）：这里只抛带预览的原因，不再把整段回包另写一行。
       throw new Error(
         `Failed to parse LLM response as JSON. ` +
           `The LLM may have returned malformed output. ` +

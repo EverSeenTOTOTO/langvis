@@ -88,9 +88,13 @@ export class RunQueryRepository implements RunQueryPort {
   }
 
   /** 运行表的公共 WHERE：归属 + 时间窗 + 过滤，参数顺序固定。窗口按结束时间取，运行中的行（endedAt 为空）按开始时间算。 */
+  /** 写成两支可走索引的谓词而不是包一层 CASE：`idx_run_records_ended`（endedAt，非 running）正是给第一支用的。 */
   private runWhere(userId: string, filters: RunFilters, from: Date, to: Date) {
-    const stamp = `(CASE WHEN r."endedAt" IS NULL THEN r."startedAt" ELSE r."endedAt" END)`;
-    const where = ['r."userId" = $1', `${stamp} >= $2`, `${stamp} < $3`];
+    const where = [
+      'r."userId" = $1',
+      `((r."status" <> 'running' AND r."endedAt" >= $2 AND r."endedAt" < $3)
+        OR (r."status" = 'running' AND r."startedAt" >= $2 AND r."startedAt" < $3))`,
+    ];
     const params: unknown[] = [userId, from, to];
     const eq = (column: string, value: string | null | undefined) => {
       if (!value) return;

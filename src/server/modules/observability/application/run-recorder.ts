@@ -19,7 +19,7 @@ import { SETTINGS_REPOSITORY } from '@/server/modules/settings/settings.di-token
 import type { SettingsRepositoryPort } from '@/server/modules/settings/domain/port/settings.repository.port';
 import { INFRA_ERROR_CODES, type EnrichedEvent } from '@/shared/types/events';
 import { ToolIds } from '@/shared/constants';
-import { recordErr } from '@/server/utils/record-err';
+import { recordErr, stripStack } from '@/server/utils/record-err';
 import { toolFailureLevel } from '@/server/modules/agent/domain/errors/error-code';
 import type {
   GuardGate,
@@ -96,13 +96,6 @@ interface RunState {
   endError: string | null;
   cancelReason: string | null;
   chain: Promise<void>;
-}
-
-/** 由事件原话合成的错误：栈只会指向记录器，去掉——兜底日志要的是原因，不是自己的调用栈。 */
-function eventError(message: string): Error {
-  const err = new Error(message);
-  err.stack = undefined;
-  return err;
 }
 
 /** 目录类型按路径约定判一次（基线决策 8）：归档目录 / 系统临时目录 / 含 .git 的代码仓 / 其他。 */
@@ -485,7 +478,7 @@ export class RunRecorder implements ObservabilityPort, OnModuleDestroy {
             'execution';
           recordErr(
             'tool',
-            eventError(event.error),
+            stripStack(new Error(event.error)),
             {
               callId: event.callId,
               tool: event.toolName,
@@ -601,11 +594,13 @@ export class RunRecorder implements ObservabilityPort, OnModuleDestroy {
     if (state.logged.has('run') || state.logged.has('job')) return;
     recordErr(
       'run',
-      // 兜底的错误不是在现场抛的，栈只会指向记录器——去掉，别误导排查。
-      eventError(
-        state.endError ??
-          state.cancelReason ??
-          `run ended ${status} without a logged cause`,
+      // 兜底的错误由事件原话合成，栈只会指向记录器——去掉，别误导排查。
+      stripStack(
+        new Error(
+          state.endError ??
+            state.cancelReason ??
+            `run ended ${status} without a logged cause`,
+        ),
       ),
       { runId: state.info.runId, status, endErrorCode, backfill: true },
       { level: status === 'failed' ? 'error' : 'warn' },

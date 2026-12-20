@@ -110,16 +110,11 @@ export class ToolCall extends Entity<string> {
       const code = classifyError(error);
       const category = toolFailureCategory(error, this.ctx.signal.aborted);
       // 失败节点必有日志（spec §5.5）：这里持有错误对象，堆栈只能从这里来；记录器只补没人记的。
+      // 时长在记录行里（run_tool_calls.durationMs），日志不重打。
       recordErr(
         'tool',
         error,
-        {
-          callId: this.id,
-          tool: this.toolName,
-          code,
-          category,
-          durationMs: this.duration,
-        },
+        { callId: this.id, tool: this.toolName, code, category },
         { level: toolFailureLevel(category) },
       );
       this.fail(errMsg);

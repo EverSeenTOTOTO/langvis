@@ -23,7 +23,7 @@ import {
 } from '@/server/modules/agent/domain/model/hook';
 import { mergeGenerators } from '@/server/utils/mergeGenerators';
 import Logger from '@/server/utils/logger';
-import { recordErr } from '@/server/utils/record-err';
+import { recordErr, stripStack } from '@/server/utils/record-err';
 
 const logger = Logger.child({ source: 'ReactLoop' });
 
@@ -172,10 +172,10 @@ export async function* runReactLoop(
         actions = parseResponse(content);
       } catch (error) {
         const parseError = (error as Error)?.message ?? String(error);
-        // 解析失败是模型的锅、可恢复：warn；原文留在步记录里，这里只记原因与长度。
+        // 解析失败是模型的锅、可恢复：warn，去掉我们自己解析器的栈；原文留在步记录里，这里只记原因与长度。
         recordErr(
           'parse',
-          error,
+          stripStack(error),
           { rawTextChars: content.length },
           { level: 'warn' },
         );
