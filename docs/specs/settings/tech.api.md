@@ -3,7 +3,7 @@
 > 负责人：EverSeen　更新：2026-12-20
 > 所属方案：[tech.md](tech.md)
 >
-> 这是前后端（及所有调用方）之间的握手：先定契约，两侧再并行开发。基线写完整契约；变更只写新增或变化的接口，写变更后的完整定义。不复述 spec，不写实现。小节标题就是接口清单，不另设摘要。每个接口都有全量字段的出入参示例，不省略。两个接口都要求登录（全局 AuthGuard），未登录 401 `{"error":"Unauthorized","redirect":"/login","message":"Authentication required"}`；DTO 校验失败 400 `{"error":"Validation failed","details":"<ajv 错误文本>"}`。
+> 这是前后端（及所有调用方）之间的握手。两个接口都要求登录（全局 AuthGuard），未登录 401 `{"error":"Unauthorized","redirect":"/login","message":"Authentication required"}`；DTO 校验失败 400 `{"error":"Validation failed","details":"<ajv 错误文本>"}`。
 
 ## 1. 接口定义
 

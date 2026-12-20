@@ -2,13 +2,10 @@
 
 > 负责人：EverSeen　更新：2026-12-20
 > 所属方案：[tech.md](tech.md)　接口：[tech.api.md](tech.api.md)
->
-> 基线写完整的前端设计；变更只写改动涉及的部分，且写变更后的完整内容，未变的章节整节删掉。不复述 spec，引用它的章节号。
-> 按功能点组织：一个功能点 = 一个页面或一个交互，对应 spec §4.x，它的组件、状态、接口、UI 状态、交互全在这一节里。跨功能点的东西只在 §1 写一次。
 
 ## 1. 全局
 
-**路由表**：没有自己的页面——控件挂在所有带顶栏的页面上（除 `/login` 外全部，见 [用户与登录](../user/tech.frontend.md) §1）。
+**路由表**：没有自己的页面——控件挂在所有带顶栏的页面上（除 `/login` 外全部，见 [用户与登录](../user/tech.frontend.md) §1）。可观测性开关没有前端：只能手工调 `PUT /api/settings { "observabilityEnabled": … }`（tech.api.md §1.2）；界面待可观测性模块定（tech.md §9 R2）。
 
 **组件树**
 
@@ -49,7 +46,7 @@ App (src/client/App.tsx)
 
 ### 决策 3：语言选项与显示名都从服务端来，前端不维护清单
 
-- **备选**：前端写一张语言表（原状：`SUPPORTED_LOCALES`）。
+- **备选**：前端写一张语言表（`SUPPORTED_LOCALES`）。
 - **为什么选它**：文案目录在服务端，清单只能在那里是对的；显示名由语言代码经 `Intl.DisplayNames` 推出，连一张对照表都省了。代价：推不出时显示代码本身。
 - **何时重新考虑**：需要自定义显示名。
 
@@ -125,10 +122,6 @@ sequenceDiagram
     Store->>I18n: addResourceBundle + changeLanguage
     I18n-->>U: 全部文案切到中文
 ```
-
-### 3.2 可观测性开关（spec §4.3）
-
-没有前端：只能手工调 `PUT /api/settings { "observabilityEnabled": … }`（tech.api.md §1.2）。界面待可观测性模块定（tech.md §9 R6）。
 
 ## 4. 测试范围
 

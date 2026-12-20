@@ -3,9 +3,6 @@
 > 负责人：EverSeen　更新：2026-12-20
 > 对应需求：[spec.md](spec.md)
 > 分层：接口契约 → [tech.api.md](tech.api.md)；前端方案 → [tech.frontend.md](tech.frontend.md)
->
-> 本文 = 概览 + 后端。基线写完整的设计；变更只写改动涉及的部分，且写变更后的完整内容，未变的章节整节删掉。不复述 spec，也不复述其他层文件 — 链接过去。
-> 标「可选」的章节按条件删，没标的是基线必填；变更在此之上再删掉所有未涉及的章节。
 
 ## 1. 概览
 
@@ -71,7 +68,7 @@ flowchart LR
 
 ### 决策 6：支持的语言由文案目录决定，不另列清单
 
-- **备选**：服务端与客户端各写一张语言清单（原状）；配置文件。
+- **备选**：服务端与客户端各写一张语言清单；配置文件。
 - **为什么选它**：一份文案就是一个目录，目录本身就是清单——加一种语言只需加目录，少的是三处要同步的硬编码（服务端清单、客户端清单、dayjs 的二选一导入）。显示名由代码本身推出（`Intl.DisplayNames`），也不维护。唯一的例外是 dayjs 的日期本地化：locale 文件要静态 import 才能被打包，所以留一张可选的登记表（`DAYJS_LOCALES`），没登记的语言照常可用，只是日期格式不本地化。
 - **何时重新考虑**：需要按部署裁剪语言清单——那时在配置里列要排除的，而不是回头写死要包含的。
 
@@ -123,8 +120,6 @@ flowchart LR
 **Q2：建行**（§5 场景 A）— `INSERT … ON CONFLICT ("userId") DO NOTHING` 后再按主键读回；并发首读时后到的那次插入被忽略，两边都读到同一行。
 
 ## 5. 核心流程
-
-没有状态字段，无状态机。
 
 ### 场景 A：读取偏好与文案（spec §4.4）
 
@@ -192,7 +187,7 @@ sequenceDiagram
 
 ### 场景 C：关掉可观测性开关（spec §4.3）
 
-触发：手工 `PUT /api/settings { "observabilityEnabled": false }`。链路与场景 B 相同；差别在信号的消费方——`observability-flag` 收到 `settings.updated` 后删掉该用户的缓存，下一次 `observabilityEnabled(userId)` 读不到缓存就按「开着」处理并异步补读，补回来的值是 false；运行开始时的 `loadObservabilityFlag` 直接以库里的值为准。细则见 [可观测性](../observability/tech.md)。
+触发：手工 `PUT /api/settings { "observabilityEnabled": false }`。链路与场景 B 相同；差别只在信号的消费方——`observability-flag` 的按用户缓存与失效由 [可观测性](../observability/tech.md) 实现（决策 4），本模块只负责发出 `settings.updated`。
 
 ### 场景 D：首屏的偏好（spec §4.4）
 
@@ -224,7 +219,7 @@ sequenceDiagram
 
 **性能与容量**：读与改各一次主键查询；文案包 125 条随接口一次给齐；登录用户的每次页面加载多一次自请求（决策 7）。
 
-**缓存**：文案在服务进程内（`LocaleService`，首次读后）；可观测性开关按用户缓存在 `observability-flag`，改设置即失效。
+**缓存**：文案在服务进程内（`LocaleService`，首次读后）；可观测性开关的缓存与失效归 [可观测性](../observability/tech.md)（决策 4）。
 
 **一致性与并发**：没有事务。`updateSettings` 是「保行 → UPDATE → 读回」三步，并发改同一用户的不同字段可能读到对方的中间态，但每一步都是按主键的整列写，不会写坏。并发首读建行由 `ON CONFLICT DO NOTHING` 兜住（Q2）。
 
@@ -234,14 +229,18 @@ sequenceDiagram
 
 ## 7. 可观测性与运维
 
-- **日志**：SSR 取偏好失败记 error；没有专门的日志。
-- **指标与告警**：没有。
+- **日志**：SSR 取偏好失败记 error。
 - **开关与配置**：没有环境变量；支持的语言由文案目录决定。
 - **运维**：加一种语言 → 新建 `src/server/locales/<locale>/translation.json` → `make build`（拷进 `dist/server/locales`）→ 重启；要日期也本地化再在 `SettingStore.DAYJS_LOCALES` 登记一行 import。改文案同理。重置某人的偏好 → `delete from settings where "userId" = …`，下次读按默认重建。
 
 ## 8. 测试范围
 
-- **必须覆盖**：`LocaleService` 从目录推出清单、不认识的语言不算支持（`tests/server/modules/settings/locale.service.test.ts`）；`SettingsService` 的默认建行、改前保行、清单外语言拒绝、库里清单外语言回退默认、改后发信号（`settings.service.test.ts`）；仓储在真库上并发建行不撞主键、已有行不被覆盖（`tests/e2e/settings.repository.test.ts`）。
+| 场景 / 规则                                                                                | 测试                                                     |
+| ------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| `LocaleService` 从目录推出清单、不认识的语言不算支持                                       | `tests/server/modules/settings/locale.service.test.ts`   |
+| `SettingsService` 的默认建行、改前保行、清单外语言拒绝、库里清单外语言回退默认、改后发信号 | `tests/server/modules/settings/settings.service.test.ts` |
+| 仓储在真库上并发建行不撞主键、已有行不被覆盖                                               | `tests/e2e/settings.repository.test.ts`                  |
+
 - **不测与原因**：i18next 与 antd 算法（第三方）；开关缓存的失效行为归可观测性模块的测试；SSR 的自请求（e2e 的 HTML 断言够用）。
 
 ## 9. 风险与待确认
