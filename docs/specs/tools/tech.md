@@ -72,7 +72,7 @@ flowchart LR
 ### 决策 6：输出管线三段，审查留接入点不预置实现
 
 - **备选**：每个工具自己处理产出。
-- **为什么选它**：observe（转文本、untrusted 包装、超限落盘留桩）、digest（结构化摘要）、report（span 与时长）对所有工具一致，新增工具不必重写；内容审查是横切关注点，接入点在 `report` 之前，目前没有合规要求所以不预置空实现。
+- **为什么选它**：observe（转文本、untrusted 包装、超限落盘留桩）、digest（结构化摘要）、report（收口；时长由可观测性按 tool_call → tool_result 的事件时间差记）对所有工具一致，新增工具不必重写；内容审查是横切关注点，接入点在 `report` 之前，目前没有合规要求所以不预置空实现。
 - **何时重新考虑**：合规要求出现。
 
 ### 决策 7：守卫是三相 hook 管线的唯一幸存者，收敛为一个 `review` 接缝
@@ -189,17 +189,17 @@ sequenceDiagram
     Note over Exec: 预设关掉的、编造的名字 → 抛错，整个作业失败
     Exec->>Call: new ToolCall(tc_…) → execute()
     Call--)Runner: tool_call（callId、工具名、入参）
-    Call->>Pipe: report：开 tool.call span，包住工具自己的事件流
+    Call->>Pipe: report：收口，包住工具自己的事件流
     Pipe->>Tool: call（入参先按 schema 校验）
     alt 正常返回
         Tool->>Tool: 起子进程，边跑边收输出
         Tool--)Runner: tool_progress（stdout / stderr 预览，至多 8KB）
         Tool-->>Pipe: { exitCode, stdout, stderr }
-        Pipe-->>Call: 产出，span 结束并记时延
+        Pipe-->>Call: 产出，工具事件原样透出
     else 抛错
         Tool--xPipe: 入参不合法、授权被拒、命令起不来…
         Pipe-->>Call: 异常上抛
-        Note over Call: 记为 failed，流出 tool_error（错误信息与分类码）
+        Note over Call: 记为 failed，流出 tool_error（错误信息、分类码、失败类别 category）
     end
     Call->>Pipe: digest：结构化摘要
     Pipe-->>Call: { cmd, exitCode }（失败时带 failed: true）

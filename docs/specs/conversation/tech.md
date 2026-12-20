@@ -89,14 +89,15 @@ flowchart LR
 
 **conversations**
 
-| 字段          | 类型               | 说明                                                     |
-| ------------- | ------------------ | -------------------------------------------------------- |
-| id            | varchar(16) PK     | `conv_` 前缀                                             |
-| name          | varchar(255)       | 占位 `New chat`，首条消息后改摘要（客户端发起更新）      |
-| config        | json null          | 会话配置：模型、能力预设、授权模式、上下文选项、守卫阈值 |
-| userId        | uuid               | 归属                                                     |
-| workspacePath | varchar(1024) null | 工作目录                                                 |
-| createdAt     | timestamp          | 应用层给值（无库默认）                                   |
+| 字段          | 类型               | 说明                                                        |
+| ------------- | ------------------ | ----------------------------------------------------------- |
+| id            | varchar(16) PK     | `conv_` 前缀                                                |
+| name          | varchar(255)       | 占位 `New chat`，首条消息后改摘要（客户端发起更新）         |
+| config        | json null          | 会话配置：模型、能力预设、授权模式、上下文选项、守卫阈值    |
+| userId        | uuid               | 归属                                                        |
+| workspacePath | varchar(1024) null | 工作目录                                                    |
+| source        | varchar(16)        | 会话来源 cli / web / email——可观测性的任务类别（迁移 0013） |
+| createdAt     | timestamp          | 应用层给值（无库默认）                                      |
 
 索引：`idx_conversations_user_workspace (userId, workspacePath)`。
 
@@ -141,7 +142,7 @@ sequenceDiagram
     else 还没有
         CLI->>Client: createConversation('New chat', 当前目录)
         Client->>API: POST /api/conversation
-        API->>CS: create({ name, config, workspacePath })
+        API->>CS: create({ name, config, workspacePath, source: 'cli' })
         CS->>PG: INSERT conversation
         PG-->>CS: 新会话
         CS-->>API: 新会话
@@ -165,14 +166,14 @@ sequenceDiagram
     participant PG as Postgres
 
     Web->>API: POST /api/conversation（无 workspacePath）
-    API->>CS: create({ name, config })
+    API->>CS: create({ name, config, source: 'web' })
     CS->>WS: generateEphemeralPath()
     WS-->>CS: 临时目录
     CS->>PG: INSERT conversation（临时目录）
     CS-->>API: 新会话
     API-->>Web: 201
     Note over ES: 邮件页点"归档"：不走 HTTP，直接调应用服务
-    ES->>CS: create({ name: 归档邮件: 主题, config: 默认模型, workspacePath: archiveDirectory() })
+    ES->>CS: create({ name: 归档邮件: 主题, config: 默认模型, workspacePath: archiveDirectory(), source: 'email' })
     CS->>WS: archiveDirectory()：<工作区根>/email-archive，不存在则建
     CS->>PG: INSERT conversation（归档目录）
     CS-->>ES: 新会话

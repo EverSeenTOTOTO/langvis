@@ -23,7 +23,7 @@ AppContainer (packages/cli/src/ui/AppContainer.tsx)
 └── StatusRow (packages/cli/src/ui/components/StatusRow.tsx)
     ├── ContextUsageDisplay                      → 上下文占用（既有）
     └── LangvisStatusLine (packages/cli/src/ui/components/LangvisStatusLine.tsx)
-        └── TurnUsageLine（新建，packages/cli/src/ui/components/TurnUsageLine.tsx） → §3.1 本轮用量行
+        └── TurnUsageDisplay（新建，packages/cli/src/ui/components/TurnUsageDisplay.tsx） → §3.1 本轮用量行
 
 useAgentStream (packages/cli/src/ui/hooks/useAgentStream.ts)        ← 作业流帧 → 状态
 langvis/types.ts · agent-protocol.ts (packages/core-shell/src/langvis/) ← 帧类型与解析
@@ -51,7 +51,7 @@ langvis/types.ts · agent-protocol.ts (packages/core-shell/src/langvis/) ← 帧
 
 一轮结束时，状态行显示这一轮的 token 用量——输入、输出、缓存命中——并标明是服务商回报还是估算。入口见 §1。
 
-**组件**：`TurnUsageLine`（新建），挂在 `LangvisStatusLine` 的上下文占用之后（`LangvisStatusLine.tsx:104–106` 渲染上下文百分比的位置之后）。
+**组件**：`TurnUsageDisplay`（新建，与 `ContextUsageDisplay` 同一命名风格），挂在 `LangvisStatusLine` 的上下文占用之后（`LangvisStatusLine.tsx:104–106` 渲染上下文百分比的位置之后）。
 
 **帧契约**（对 jobs 接口契约里 `conversation_usage` 帧的新增字段，additive；服务端 `usageFrame` 按 `rootJobId` 汇总本作业全部运行，含子运行）
 
@@ -63,10 +63,10 @@ langvis/types.ts · agent-protocol.ts (packages/core-shell/src/langvis/) ← 帧
 
 **状态**
 
-| 状态                         | 类型   | 放哪                                       | 失效 / 更新时机                                                      |
-| ---------------------------- | ------ | ------------------------------------------ | -------------------------------------------------------------------- |
-| `conversationUsage.runUsage` | 服务端 | `useAgentStream` → `UIStateContext`        | 收到终态后的 `conversation_usage` 帧时更新；用户发送下一条消息时清空 |
-| 行是否可见                   | 客户端 | `TurnUsageLine` 内部（由 `runUsage` 推导） | 随 `runUsage`                                                        |
+| 状态                         | 类型   | 放哪                                          | 失效 / 更新时机                                                      |
+| ---------------------------- | ------ | --------------------------------------------- | -------------------------------------------------------------------- |
+| `conversationUsage.runUsage` | 服务端 | `useAgentStream` → `UIStateContext`           | 收到终态后的 `conversation_usage` 帧时更新；用户发送下一条消息时清空 |
+| 行是否可见                   | 客户端 | `TurnUsageDisplay` 内部（由 `runUsage` 推导） | 随 `runUsage`                                                        |
 
 **数据流**
 
@@ -76,7 +76,7 @@ flowchart LR
     AP --> HOOK[useAgentStream<br/>setConversationUsage]
     HOOK --> CTX[UIStateContext]
     CTX --> LINE[LangvisStatusLine]
-    LINE --> TUL[TurnUsageLine]
+    LINE --> TUL[TurnUsageDisplay]
     SEND[用户发送下一条消息] -. 清空 .-> HOOK
 ```
 
@@ -88,9 +88,9 @@ flowchart LR
 
 **UI 状态**
 
-- **服务商回报**（`source = provider`）：`本轮用量 输入 48,210 · 输出 3,011 · 缓存 21,000`
-- **估算**（`source = estimate`）：同上格式，末尾加 `（估算）`；`cachedTokens` 为 `null` 时不显示缓存一段
-- **部分估算**（`source = mixed`）：末尾加 `（部分估算）`
+- **服务商回报**（`source = provider`）：`Turn 48,210 in · 3,011 out · cache 21,000`（千分位，与状态行其余文案同为英文）
+- **估算**（`source = estimate`）：同上格式，末尾加 ` (est.)`；`cachedTokens` 为 `null` 时不显示缓存一段
+- **部分估算**（`source = mixed`）：末尾加 ` (partly est.)`
 - **没有用量**（`source = none`，或 `runUsage` 为 `null`）：整行不显示——与今天一致，也是旧服务端与观测开关关着时的表现
 - **新轮次开始**：清空，直到下一轮终态
 
@@ -109,7 +109,7 @@ sequenceDiagram
     API-)Hook: conversation_usage 帧（used / total / runUsage）
     Hook->>Hook: setConversationUsage({ used, total, runUsage })
     Hook->>Line: UIStateContext 更新
-    Line->>Line: TurnUsageLine 按 source 选文案
+    Line->>Line: TurnUsageDisplay 按 source 选文案
     Line-->>U: 状态行显示本轮用量
     U->>Hook: 发送下一条消息
     Hook->>Hook: 清空 runUsage
@@ -124,10 +124,10 @@ sequenceDiagram
 
 ## 5. 国际化与无障碍
 
-- **i18n**：文案走 CLI 既有的本地化约定——「本轮用量」「估算」「部分估算」三个词条。
+- **i18n**：状态行其余文案是英文（`Context …`），本行同为英文——`Turn … in · … out · cache …`、`(est.)`、`(partly est.)`；不走本地化表。
 - **a11y**：状态行是文本，终端读屏可读；不依赖颜色区分来源，用文字标注。
 
 ## 6. 测试范围
 
-- **必须覆盖**：`agent-protocol.ts` 对带 / 不带 `runUsage` 的帧的解析；`TurnUsageLine` 三种 `source` 的文案与 `cachedTokens = null` 的省略；`runUsage` 为 `null` 时整行不渲染；发送新消息后清空、重连首帧的 `null` 不覆盖。
+- **必须覆盖**：`agent-protocol.ts` 对带 / 不带 `runUsage` 的帧的解析；`TurnUsageDisplay` 三种 `source` 的文案与 `cachedTokens = null` 的省略；`runUsage` 为 `null` 时整行不渲染；发送新消息后清空、重连首帧的 `null` 不覆盖。
 - **不测与原因**：千分位格式化（工具函数行为）。

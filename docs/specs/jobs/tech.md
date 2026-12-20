@@ -31,11 +31,11 @@ flowchart LR
 
 **分工**
 
-| 模块            | 拥有                                                                             | 不管                   |
-| --------------- | -------------------------------------------------------------------------------- | ---------------------- |
-| `conversation/` | 会话、事件日志（历史）、`jobs` 记录；turn 的建立 / 认领 / 重试 / 取消 / 终态事务 | 怎么执行、怎么传输     |
-| `agent/`        | 纯引擎（AgentRun + 工具 + hooks），经 `AGENT_ENGINE` 端口对外                    | 持久化、传输、会话簿记 |
-| `job/`          | 调度、运行、看门狗、控制面（取消 / HITL）、流端点、指标                          | 业务规则               |
+| 模块            | 拥有                                                                                             | 不管                   |
+| --------------- | ------------------------------------------------------------------------------------------------ | ---------------------- |
+| `conversation/` | 会话、事件日志（历史）、`jobs` 记录；turn 的建立 / 认领 / 重试 / 取消 / 终态事务                 | 怎么执行、怎么传输     |
+| `agent/`        | 纯引擎（AgentRun + 工具 + hooks），经 `AGENT_ENGINE` 端口对外                                    | 持久化、传输、会话簿记 |
+| `job/`          | 调度、运行、看门狗、控制面（取消 / HITL）、流端点；队列深度等进程健康值在 `shared/job-health.ts` | 业务规则               |
 
 依赖方向：`job → conversation, agent`；`conversation` 不依赖 `agent` / `job`；`agent` 不依赖 `conversation`。
 
@@ -174,7 +174,7 @@ I8 是其余读侧逻辑（气泡投影、LLM 上下文、折叠、rewind）都�
 | leaseExpiresAt                     | timestamp null              | 租约到期；心跳每 3s 续到 now + 10s                                                                                                                                     |
 | cancelRequested                    | boolean，默认 false         | 运行中被请求取消的标记                                                                                                                                                 |
 | clientRequestId                    | varchar(64) null            | 幂等键                                                                                                                                                                 |
-| ttftMs / tokens                    | int null / jsonb null       | 首片耗时与用量                                                                                                                                                         |
+| ttftMs / traceId                   | int null / varchar(64) null | 首片耗时；创建它的请求的追踪标识，另一实例认领后凭它接链路（用量在运行记录里，见可观测性）                                                                             |
 | upstreamResponseId                 | varchar(128) null           | 上游 responseId（I4）                                                                                                                                                  |
 | errorCode                          | varchar(32) null            |                                                                                                                                                                        |
 | createdAt / startedAt / finishedAt | timestamp                   | 全部由应用层给值（应用时钟）——库的 `now()` 是库时钟，与应用给的时间差一个时区                                                                                          |
@@ -793,7 +793,7 @@ sequenceDiagram
 - 透明的门槛：这次请求在我们这边等于没发生过——流式调用尚无首片、非流式调用结果原子，重发不可能重复产出。首片之后的失败一律不重试：落 `interrupted`，由人 `/retry`（I4）。
 - 只重试瞬时失败：连接失败（请求没送到 / 被重置）、408、429、5xx，以及上游明说 `x-should-retry: true`。至多 3 次，退避 1s / 2s / 4s，遵守 `Retry-After` 但单次等待封顶 5s。
 - 不重试：超时、其余 4xx、`x-should-retry: false`、调用方已放弃。超时等多久只由 `LLM_REQUEST_TIMEOUT_MS` 决定——它是"到响应头"的期限，不限制生成本身能跑多久（深度思考不受影响）；重发只会把这笔钱再花一次。
-- 可见：每次重发先往作业流里放一条 `upstream_retry{attempt, max, code, delayMs}`（经 react-loop 透传，客户端可据此提示"上游重连 2/3"），再计指标 `langvis.llm.transparent_retries` 与一条带模型 / provider 的日志。
+- 可见：每次重发先往作业流里放一条 `upstream_retry{attempt, max, code, delayMs}`（经 react-loop 透传，客户端可据此提示"上游重连 2/3"），再写一条带模型 / provider 的 warn 日志（重试次数随模型调用进运行记录）。
 
 ## 7. 非功能性设计
 

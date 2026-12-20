@@ -98,7 +98,7 @@ flowchart LR
 
 **grants.json**（`<workDir>/.langvis/grants.json`）：`string[]`，元素为已授权的路径键；经 `store.readSection(workDir, 'grants')` 读写。
 
-**控制消息**（`JobChannels`）：`{ kind: 'submit_input', jobId, data, action, requestId? }`，请求/应答，超时 3s。
+**控制消息**（`JobChannels`）：`{ kind: 'submit_input', jobId, data, action, requestId? }`，请求/应答，超时 3s。提交时引擎发 `hitl.submitted`（目标 run 与提交人），运行记录据此标 `ask_user` 调用行的「谁答的」。
 
 **流事件**：`tool_progress { callId, data: { status: 'awaiting_input', message, schema, source? } }`，`source` 仅越级上报时有（`{ childRunId, brief }`）。
 

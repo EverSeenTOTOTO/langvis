@@ -158,12 +158,7 @@
 ```
 
 ```json
-{
-  "statusCode": 400,
-  "message": "Validation failed",
-  "error": "Validation failed",
-  "details": "pageSize must be <= 100"
-}
+{ "error": "Validation failed", "details": "pageSize must be <= 100" }
 ```
 
 ### 1.2 GET /api/observability/runs/\:runId
@@ -829,12 +824,7 @@
 | Validation failed | 400  | 缺 `traceId` 或窗口超 7 天 | 补参数 / 收窄窗口，不重试 |
 
 ```json
-{
-  "statusCode": 400,
-  "message": "Validation failed",
-  "error": "Validation failed",
-  "details": "time window must be <= 7 days"
-}
+{ "error": "Validation failed", "details": "time window must be <= 7 days" }
 ```
 
 ### 1.6 GET /api/observability/stats
@@ -922,7 +912,7 @@
       "tool": "bash",
       "calls": 310,
       "failures": 48,
-      "failureRate": 0.155,
+      "failure_rate": 0.155,
       "invalidInput": 21,
       "execution": 20,
       "timeout": 5,
@@ -933,7 +923,7 @@
       "tool": "document_store",
       "calls": 40,
       "failures": 0,
-      "failureRate": 0,
+      "failure_rate": 0,
       "invalidInput": 0,
       "execution": 0,
       "timeout": 0,
@@ -957,12 +947,12 @@
       "model": "localhost:qwen3.5-9b",
       "preset": "coding",
       "steps": 412,
-      "parseFailures": 27,
-      "parseFailureRate": 0.066,
-      "emptyResponses": 2,
-      "postCompactionSteps": 96,
-      "postCompactionParseFailures": 11,
-      "postCompactionParseFailureRate": 0.115
+      "parse_failures": 27,
+      "parse_failure_rate": 0.066,
+      "empty_responses": 2,
+      "post_compaction_steps": 96,
+      "post_compaction_failures": 11,
+      "post_compaction_parse_failure_rate": 0.115
     }
   ]
 }
@@ -977,9 +967,14 @@
   "to": "2026-12-19T00:00:00.000Z",
   "groupBy": ["gate"],
   "rows": [
-    { "gate": "budget", "runs": 2, "guardAnswers": 2, "guardAnswerRate": 1 },
-    { "gate": "stuck", "runs": 5, "guardAnswers": 5, "guardAnswerRate": 1 },
-    { "gate": "iterations", "runs": 0, "guardAnswers": 0, "guardAnswerRate": 0 }
+    { "gate": "budget", "runs": 2, "guard_answers": 2, "guard_answer_rate": 1 },
+    { "gate": "stuck", "runs": 5, "guard_answers": 5, "guard_answer_rate": 1 },
+    {
+      "gate": "iterations",
+      "runs": 0,
+      "guard_answers": 0,
+      "guard_answer_rate": 0
+    }
   ]
 }
 ```
@@ -1122,8 +1117,6 @@
 
 ```json
 {
-  "statusCode": 400,
-  "message": "Validation failed",
   "error": "Validation failed",
   "details": "groupBy tool is not available for metric queueWait"
 }
