@@ -1,10 +1,9 @@
 # 可观测性 · 前端方案
 
-> 负责人：EverSeen　更新：2026-12-19
+> 负责人：EverSeen　更新：2026-12-20
 > 所属方案：[tech.md](tech.md)　接口：[tech.api.md](tech.api.md)
 >
-> 基线写完整的前端设计；变更只写改动涉及的部分，且写改动后的完整内容，未变的章节整节删掉。不复述 spec，引用它的章节号。
-> 按功能点组织：一个功能点 = 一个页面或一个交互，对应 spec §5.x，它的组件、状态、接口、UI 状态、交互全在这一节里。跨功能点的东西只在 §1 写一次。
+> 本文是可观测性基线的前端方案，按功能点组织——一个功能点对应 spec §5.x，它的组件、状态、接口、UI 状态、交互全在这一节里；跨功能点的东西只在 §1 写一次。
 
 这一层的客户端是终端 CLI（`langvis-cli` 仓库，gemini-cli 的衍生），不是网页端；路径都相对 `langvis-cli` 仓库根。网页端不做任何仪表盘（spec §2）。读接口（[tech.api.md](tech.api.md)）没有前端消费者——它们给 agent 与排查用。
 
@@ -31,9 +30,9 @@ langvis/types.ts · agent-protocol.ts (packages/core-shell/src/langvis/) ← 帧
 
 **共享状态**
 
-| 状态                | 类型   | 放哪                                                                    | 谁用                                         |
-| ------------------- | ------ | ----------------------------------------------------------------------- | -------------------------------------------- |
-| `conversationUsage` | 服务端 | `useAgentStream` 的 state（:104–108），经 `UIStateContext` 下发（:970） | `LangvisStatusLine` 的上下文占用与本轮用量行 |
+| 状态                | 类型   | 放哪                                                | 谁用                                         |
+| ------------------- | ------ | --------------------------------------------------- | -------------------------------------------- |
+| `conversationUsage` | 服务端 | `useAgentStream` 的 state，经 `UIStateContext` 下发 | `LangvisStatusLine` 的上下文占用与本轮用量行 |
 
 **约定**：帧的类型在 `packages/core-shell/src/langvis/types.ts`，解析在 `agent-protocol.ts`——先改这两处，CLI 层只消费解析后的事件；数字千分位，不缩写。
 
@@ -51,7 +50,7 @@ langvis/types.ts · agent-protocol.ts (packages/core-shell/src/langvis/) ← 帧
 
 一轮结束时，状态行显示这一轮的 token 用量——输入、输出、缓存命中——并标明是服务商回报还是估算。入口见 §1。
 
-**组件**：`TurnUsageDisplay`（新建，与 `ContextUsageDisplay` 同一命名风格），挂在 `LangvisStatusLine` 的上下文占用之后（`LangvisStatusLine.tsx:104–106` 渲染上下文百分比的位置之后）。
+**组件**：`TurnUsageDisplay`（新建，与 `ContextUsageDisplay` 同一命名风格），挂在 `LangvisStatusLine` 渲染上下文百分比的位置之后。
 
 **帧契约**（对 jobs 接口契约里 `conversation_usage` 帧的新增字段，additive；服务端 `usageFrame` 按 `rootJobId` 汇总本作业全部运行，含子运行）
 

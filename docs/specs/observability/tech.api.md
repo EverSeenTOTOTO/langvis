@@ -3,7 +3,7 @@
 > 负责人：EverSeen　更新：2026-12-20
 > 所属方案：[tech.md](tech.md)
 >
-> 这是所有调用方（负责人、外部 agent、日后的 langvis 自省工具）与读接口之间的握手。基线写完整契约；变更只写新增或变化的接口，写变更后的完整定义。不复述 spec，不写实现。小节标题就是接口清单，不另设摘要。每个接口都有全量字段的出入参示例，不省略。
+> 这是所有调用方（负责人、外部 agent、日后的 langvis 自省工具）与读接口之间的握手；小节标题就是接口清单，每个接口都有全量字段的出入参示例，不省略。
 
 ## 1. 接口定义
 
@@ -96,48 +96,11 @@
       },
       "childRuns": 1,
       "incomplete": false
-    },
-    {
-      "id": "run_01J8Z3K9R7",
-      "conversationId": "conv_01J8Z3K9Q0",
-      "rootJobId": "job_01J8Z3K9Q4",
-      "jobId": null,
-      "parentRunId": "job_01J8Z3K9Q4",
-      "traceId": "req_01J8Z3K9T1",
-      "status": "completed",
-      "endErrorCode": null,
-      "cancelSource": null,
-      "guardGate": null,
-      "source": "cli",
-      "preset": "coding",
-      "workdirType": "repo",
-      "modelId": "localhost:qwen3.5-9b",
-      "serviceVersion": "e7cab935",
-      "submittedAt": null,
-      "startedAt": "2026-12-18T14:02:50.000Z",
-      "firstChunkAt": "2026-12-18T14:02:51.310Z",
-      "endedAt": "2026-12-18T14:03:02.000Z",
-      "queueWaitMs": null,
-      "durationMs": 12000,
-      "steps": 4,
-      "toolCalls": 4,
-      "parseFailures": 0,
-      "emptyResponses": 0,
-      "usage": {
-        "promptTokens": 9100,
-        "completionTokens": 640,
-        "cachedTokens": 0,
-        "estPromptTokens": 9800,
-        "estCompletionTokens": 590,
-        "source": "provider"
-      },
-      "childRuns": 0,
-      "incomplete": false
     }
   ],
   "page": 1,
   "pageSize": 50,
-  "total": 2
+  "total": 1
 }
 ```
 
@@ -564,7 +527,7 @@
 
 **请求**：路径参数 `traceId`；无查询参数。
 
-**响应**：200（全部字段）。`job` 是该请求创建或操作的作业；`runs[]` 是作业拉起的运行（子运行各一条），`stepList[]` 的字段同 1.2 的 `steps[]`（示例只展示部分行），`modelCalls` 与 `toolCalls` 不在此展开——按 1.2 取。
+**响应**：200（全部字段）。`job` 是该请求创建或操作的作业；`runs[]` 是作业拉起的运行（子运行各一条），各条的 run 字段同 1.2 的 `run`，另嵌 `stepList[]`（字段同 1.2 的 `steps[]`，示例只展示部分行）；`modelCalls` 与 `toolCalls` 不在此展开——按 1.2 取。
 
 ```json
 {
@@ -651,71 +614,6 @@
           "pushMs": 20,
           "otherMs": 0,
           "viewTokens": 2210,
-          "viewWindowTokens": 8192,
-          "stepsSinceCompaction": 0,
-          "emptyResponse": false,
-          "parseFailed": false,
-          "parseError": null,
-          "rawText": null,
-          "guardDecision": "pass",
-          "guardGate": null,
-          "slowQueries": []
-        }
-      ]
-    },
-    {
-      "id": "run_01J8Z3K9R7",
-      "conversationId": "conv_01J8Z3K9Q0",
-      "rootJobId": "job_01J8Z3K9Q4",
-      "jobId": null,
-      "parentRunId": "job_01J8Z3K9Q4",
-      "traceId": "req_01J8Z3K9T1",
-      "status": "completed",
-      "endErrorCode": null,
-      "cancelSource": null,
-      "guardGate": null,
-      "source": "cli",
-      "preset": "coding",
-      "workdirType": "repo",
-      "modelId": "localhost:qwen3.5-9b",
-      "serviceVersion": "e7cab935",
-      "submittedAt": null,
-      "startedAt": "2026-12-18T14:02:50.000Z",
-      "firstChunkAt": "2026-12-18T14:02:51.310Z",
-      "endedAt": "2026-12-18T14:02:52.310Z",
-      "queueWaitMs": null,
-      "loadMs": null,
-      "durationMs": 2310,
-      "steps": 1,
-      "toolCalls": 0,
-      "parseFailures": 0,
-      "emptyResponses": 0,
-      "usage": {
-        "promptTokens": 2260,
-        "completionTokens": 160,
-        "cachedTokens": 0,
-        "estPromptTokens": 2450,
-        "estCompletionTokens": 150,
-        "source": "provider"
-      },
-      "childRuns": 0,
-      "incomplete": false,
-      "stepList": [
-        {
-          "runId": "run_01J8Z3K9R7",
-          "seq": 1,
-          "startedAt": "2026-12-18T14:02:50.100Z",
-          "totalMs": 2200,
-          "projectMs": 3,
-          "chatTtftMs": 1210,
-          "chatStreamMs": 900,
-          "parseMs": 1,
-          "guardMs": 0,
-          "toolsMs": 0,
-          "persistMs": 86,
-          "pushMs": 0,
-          "otherMs": 0,
-          "viewTokens": 2100,
           "viewWindowTokens": 8192,
           "stepsSinceCompaction": 0,
           "emptyResponse": false,
