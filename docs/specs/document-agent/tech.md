@@ -1,11 +1,10 @@
 # 文档归档与检索 · 技术方案
 
-> 负责人：EverSeen　更新：2026-12-19
+> 负责人：EverSeen　更新：2026-12-20
 > 对应需求：[spec.md](spec.md)
 > 分层：接口契约 → [tech.api.md](tech.api.md) · 前端方案 → [tech.frontend.md](tech.frontend.md)
 >
-> 本文 = 概览 + 后端。基线写完整的设计；变更只写改动涉及的部分，且写改动后的完整内容，未变的章节整节删掉。不复述 spec，也不复述其他层文件 — 链接过去。
-> 标「可选」的章节按条件删，没标的是基线必填；变更在此之上再删掉所有未涉及的章节。
+> 本文是「文档归档与检索」的基线技术方案（概览 + 后端），细节增量于 [spec.md](spec.md)。
 
 ## 1. 概览
 
@@ -43,20 +42,20 @@ flowchart LR
 
 ### 决策 1：向量模型用自托管 bge-m3（1024 维），不用托管 API
 
-- **备选**：302AI / OpenAI text-embedding-ada-002（1536 维）——最初的做法。
-- **为什么选它**：`eb7d1270` 把对话、向量、语音一并迁到自托管服务，去掉外部付费接口与网络依赖（spec §5）；bge-m3 多语言，对中文语料友好。
+- **备选**：302AI / OpenAI text-embedding-ada-002（1536 维）。
+- **为什么选它**：把对话、向量、语音一并放在自托管服务，去掉外部付费接口与网络依赖（spec §5）；bge-m3 多语言，对中文语料友好。
 - **何时重新考虑**：自托管质量跟不上，或需要更长上下文的向量模型。
 
 ### 决策 2：分块默认按段落（1000 / 200 字符），固定切分作备选，语义分块不做
 
-- **备选**：固定长度切分；按语义边界切分（旧文档列为后续扩展，未实现）。
+- **备选**：固定长度切分；按语义边界切分。
 - **为什么选它**（推断，待负责人确认）：段落边界保住语义完整性，命中的是一段可读的话；固定切分会把句子拦腰截断，只适合结构化文本。尾块不足 200 字符并入前块，避免无意义的碎向量。
 - **何时重新考虑**：spec §2 的条件——命中明显偏碎或上下文不完整。
 
 ### 决策 3：分块与向量在 `DocumentStore` 内部完成，调用方只传 `document`
 
-- **备选**：模型分别调用 content_chunk、embedding_generate、document_store，自己搬运 chunks 和 embeddings（旧设计）。
-- **为什么选它**：代码注释记的理由——`number[][]` 不进模型循环，省上下文也少一类参数错误；分块参数是存储层的内部细节，不暴露给模型。工具间复用走 `ToolService.resolve`。
+- **备选**：模型分别调用 content_chunk、embedding_generate、document_store，自己搬运 chunks 和 embeddings。
+- **为什么选它**：`number[][]` 不进模型循环，省上下文也少一类参数错误；分块参数是存储层的内部细节，不暴露给模型。工具间复用走 `ToolService.resolve`。
 - **何时重新考虑**：需要让模型按文档类型选不同分块策略时。
 
 ### 决策 4：大原文走落盘文件，工具自读，不回流上下文
@@ -65,11 +64,11 @@ flowchart LR
 - **为什么选它**：`web_fetch` 与邮件的大输出在写入时已被卸载为工作目录里的文件，工具按 `rawFile` 名从 `workDir` 读全文，原文不经过模型上下文。`rawFile` 优先于 `rawContent`；两者都缺明确报错。
 - **何时重新考虑**：卸载机制改变时。
 
-### 决策 5：元数据由对话模型提取，JSON 模式，只看前 8000 字符
+### 决策 5：元数据由对话模型提取，JSON 模式，只看原文开头一段
 
 - **备选**：对全部分块 map-reduce 提取再合并；人工填写。
-- **为什么选它**：一次调用、成本可控；8000 字符足以判断多数文档的标题与分类。`summary` 截到 50 字、`category` 缺失归 `other`、关键词容错（字符串或数组皆可）。
-- **何时重新考虑**：spec §8 待办——长文摘要与分类不准时改为分段提取。
+- **为什么选它**：一次调用、成本可控；开头一段足以判断多数文档的标题与分类（长度上限同 spec §2）。`summary` 截到 50 字、`category` 缺失归 `other`、关键词容错（字符串或数组皆可）。
+- **何时重新考虑**：spec §7 待办——长文摘要与分类不准时改为分段提取。
 
 ### 决策 6：HNSW 余弦索引由启动钩子幂等补建，不走 ORM 迁移
 
@@ -225,29 +224,9 @@ sequenceDiagram
 
 ### 场景 C：邮件页归档 → 会话 → agent
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant U as 用户
-    participant EP as Emails 页
-    participant EC as EmailController
-    participant ES as EmailService
-    participant CS as ConversationService
-    participant A as agent
+标记、建会话、起 turn 的完整时序归 [邮件收件箱](../email/tech.md) §5 场景 B（`archiveToConversation`），本文不重画。会话落在归档目录（conversation 的 `archiveDirectory()`，`<工作区根>/email-archive`），在那个目录启动 CLI 就能列出全部归档会话；作业被调度器认领后，agent 在其中跑 `document_archive` 技能，向用户 `ask_user` 全文 / 链接 / 取消。
 
-    U->>EP: 点"归档"
-    EP->>EC: POST /api/email/archive/:id
-    EC->>ES: archiveToConversation(emailId, userId)
-    ES->>ES: markArchived, conversation.create(归档邮件: 主题)
-    ES->>CS: startTurn(prompt) — void, 不等待
-    ES-->>EC: emailId + conversationId
-    EC-->>EP: 200
-    Note over CS,A: 作业被调度器认领后执行
-    CS->>A: /document_archive 归档邮件…
-    A->>U: ask_user 全文 / 链接 / 取消
-```
-
-**要点**：邮件状态在 HTTP 返回前就置为 `archived`（表示"已交给 agent"，spec §4.2）；正文由 `htmlToMarkdown` 转换，仅在此处清洗；会话落在归档目录（conversation 的 `archiveDirectory()`，`<工作区根>/email-archive`），在那个目录启动 CLI 就能列出全部归档会话。
+**要点**：邮件状态在 HTTP 返回前就置为 `archived`（表示"已交给 agent"，[邮件收件箱](../email/spec.md) §4.3）；正文由 `htmlToMarkdown` 转换，仅在此处清洗。
 
 **异常**：`archiveFlow` 被 `void` 调用，失败只记日志，HTTP 已返回 200——用户在会话里看到失败；邮件 ID 不存在 → `EmailNotFoundError`。
 
@@ -255,7 +234,7 @@ sequenceDiagram
 
 **性能与容量**：个人规模——千级文档、万级分块；HNSW 毫秒级；列表 `LIKE '%kw%'` 全表扫描可接受；向量按 32 条一批调用。
 
-**一致性与并发**：单库单事务，无跨服务写；入库原子靠 `tx.transaction`；删除靠外键级联。没有并发归档守卫——同一来源并发归档会产生重复（spec §8 待办的一部分）。
+**一致性与并发**：单库单事务，无跨服务写；入库原子靠 `tx.transaction`；删除靠外键级联。没有并发归档守卫——同一来源并发归档会产生重复（spec §7 待办的一部分）。
 
 **可用性**：向量或对话模型不可用时归档明确失败，不降级为无向量入库；HNSW 索引在启动时补建，库不可达则启动失败。
 
