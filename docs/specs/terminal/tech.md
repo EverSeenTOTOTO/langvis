@@ -4,7 +4,7 @@
 > 对应需求：[spec.md](spec.md)
 > 分层：前端方案 → [tech.frontend.md](tech.frontend.md)。没有接口契约文件：唯一的服务端面是一条 WebSocket（`GET /api/terminal/ws`），形状在 §3 一句话说清。
 >
-> 本文 = 概览 + 后端。基线写完整的设计；变更只写改动涉及的部分，且写变更后的完整内容，未变的章节整节删掉。
+> 本文是「网页终端」的基线技术方案（概览 + 后端）。
 
 ## 1. 概览
 
@@ -26,18 +26,18 @@ flowchart LR
 
 - 未通过会话校验的升级请求一律 401，且不启动任何进程；鉴权在 `upgrade` 处理器里手动做——express 中间件与 Nest 守卫都不覆盖 upgrade。
 - 一条 WebSocket = 一个 PTY = 一个终端程序进程；断开、出错、退出三者任一发生即结束进程并清理会话表。
-- 注入的 cookie 只走环境变量，不落盘：终端程序的 cookie 层在 `LANGVIS_SESSION_COOKIE` 命中时不读写 `~/.langvis/cookies.json`（见 [终端桥接](../cli-bridge/tech.md) 决策 8）。
+- 注入的 cookie 只走环境变量，不落盘：终端程序的 cookie 层在 `LANGVIS_SESSION_COOKIE` 命中时不读写 `~/.langvis/cookies.json`（见 [终端桥接](../cli-bridge/tech.md) 决策 9）。
 - `__Secure-` 前缀的 cookie 注入时必须补 `; Secure`：浏览器 Cookie 头不带属性，而终端程序的 tough-cookie 按 RFC6265bis 拒存无 Secure 属性的 `__Secure-` 名。
 - 终端程序的 `LANGVIS_SERVER_URL` 必须与浏览器同协议（`X-Forwarded-Proto`），否则 https 下 Secure cookie 无法存取，终端程序裸奔 401。
 - 关停时必须显式 `closeAll()`：upgraded socket 不被 `httpServer.closeAllConnections()` 追踪，Nest 的 dispose 又先于 shutdown 钩子——不先终结它们，整个关停链卡死。
-- 终端程序缺失在升级前判定：升级后先送一行人话、再以约定码 `4004`（`TERMINAL_WS_CLOSE_CLI_MISSING`）关闭；浏览器据此停止重连并显示原因，普通 close 一律重连。
+- 终端程序缺失在升级前判定：升级后先送一行人话、再以约定码 `TERMINAL_WS_CLOSE_CLI_MISSING`（值见 §3）关闭；浏览器据此停止重连并显示原因，普通 close 一律重连。
 
 ## 2. 决策与取舍
 
 ### 决策 1：终端程序跑在服务器的 PTY 里，浏览器只做画布
 
 - **备选**：浏览器内跑终端程序（Ink 的 web 渲染 / xterm 的 web 方案 / 自研 react-reconciler）；网页保留消息式对话界面。
-- **为什么选它**：2026-07-31 与 2026-08-02 两次调研的结论——Ink 在浏览器里要 polyfill 地狱、node-pty 在 bun 下会被 SIGHUP 杀子进程、自研 reconciler 等于重写渲染层；而"服务器跑同一个终端程序 + xterm 画布"让网页与本地零差异，对话界面的维护只剩一处。代价：每个打开的页面占一个服务器进程。
+- **为什么选它**：两次调研的结论——Ink 在浏览器里要 polyfill 地狱、node-pty 在 bun 下会被 SIGHUP 杀子进程、自研 reconciler 等于重写渲染层；而"服务器跑同一个终端程序 + xterm 画布"让网页与本地零差异，对话界面的维护只剩一处。代价：每个打开的页面占一个服务器进程。
 - **何时重新考虑**：需要离线可用的网页终端，或单机要承载数百个并发终端。
 
 ### 决策 2：升级请求上手动鉴权，不走中间件
@@ -55,7 +55,7 @@ flowchart LR
 ### 决策 4：工作目录每服务进程一个临时目录，除非显式配置
 
 - **备选**：固定目录（如 `~/langvis-workspace`）。
-- **为什么选它**：终端程序按目录绑定会话，固定目录意味着同一台机器上所有部署实例（本地 dev、e2e、服务器）都往同一个会话链上写——曾导致实例间互串。每进程一个 `/tmp/langvis-workspace/ws_<id>` 把它们隔开；`LANGVIS_CLI_CWD` 显式指定时优先（重启不换新，终端重连 resume 同一会话）。代价：服务重启后网页终端落在新会话上，旧会话经终端的会话浏览器找回。
+- **为什么选它**：终端程序按目录绑定会话，固定目录意味着同一台机器上所有部署实例（本地 dev、e2e、服务器）都往同一个会话链上写——实例间会互串。每进程一个 `/tmp/langvis-workspace/ws_<id>` 把它们隔开；`LANGVIS_CLI_CWD` 显式指定时优先（重启不换新，终端重连 resume 同一会话）。代价：服务重启后网页终端落在新会话上，旧会话经终端的会话浏览器找回。
 - **何时重新考虑**：多用户或一个用户要多个固定工作区。
 
 ### 决策 5：cookie 注入，而不是让终端在 PTY 里登录
@@ -101,8 +101,6 @@ flowchart LR
 没有表。进程内状态只有 `TerminalServer.sessions`（活跃 ws ⇄ PTY）与 `defaultCliCwd`（首次解析后缓存的目录 Promise）。磁盘上只有临时工作目录（`/tmp/langvis-workspace/ws_<id>`，不清理，随系统重启消失）。
 
 ## 5. 核心流程
-
-没有持久化状态字段，无状态机。
 
 ### 场景 A：建立终端（spec §4.1）
 
@@ -164,7 +162,7 @@ sequenceDiagram
     TS->>PTY: proc.resize(cols, rows)
 ```
 
-**要点**：控制帧用前缀 `{"type":"resize"` 快速判定再解析，其余一律当输入——终端程序自己输出的 JSON 不会被误判（方向不同）。PTY 已退出后到达的 resize（master fd 已关）会抛 EBADF，必须吞掉：冒泡成 uncaughtException 会崩整个服务进程，曾连带掐死在飞的模型请求。
+**要点**：控制帧用前缀 `{"type":"resize"` 快速判定再解析，其余一律当输入——终端程序自己输出的 JSON 不会被误判（方向不同）。PTY 已退出后到达的 resize（master fd 已关）会抛 EBADF，必须吞掉：冒泡成 uncaughtException 会崩整个服务进程。
 
 **异常**：ws 非 OPEN 时丢弃 PTY 输出；resize 失败只记不抛。
 
@@ -191,7 +189,7 @@ sequenceDiagram
 
 **要点**：重连是全新的进程与画布状态（xterm 实例保留，输出续写）；终端程序的恢复能力决定用户看到什么——历史靠消息快照重放，进行中的输出靠作业流回放。
 
-**异常**：连续重连失败一直退避到 15 秒一次，不放弃；登录过期 → 每次重连 401，画布反复提示重连，直到用户去登录页。
+**异常**：连续重连失败一直按退避重试，不放弃；登录过期 → 每次重连 401，画布反复提示重连，直到用户去登录页。
 
 ### 场景 D：服务关停
 
@@ -231,7 +229,18 @@ sequenceDiagram
 
 ## 8. 测试范围
 
-- **必须覆盖**：`tests/server/terminal/terminal.server.test.ts`——未认证 upgrade 401 且不 spawn；终端程序缺失 → 红字提示 + 关闭码 4004 且不 spawn；cwd 缺省临时目录与 `LANGVIS_CLI_CWD` 覆盖；认证通过后 spawn 并注入 env、输入直传、resize 控制帧、断开即杀；PTY 输出回传与退出关 ws。改注入 env、cwd 策略、控制帧格式的任何一条都要先改这里。
+- **必须覆盖**：
+
+| 场景 / 规则                                                    | 测试                                            |
+| -------------------------------------------------------------- | ----------------------------------------------- |
+| 未认证 upgrade 401 且不 spawn                                  | `tests/server/terminal/terminal.server.test.ts` |
+| 终端程序缺失 → 红字提示 + 约定关闭码且不 spawn                 | `tests/server/terminal/terminal.server.test.ts` |
+| cwd：缺省临时目录与 `LANGVIS_CLI_CWD` 覆盖                     | `tests/server/terminal/terminal.server.test.ts` |
+| 认证通过后 spawn 并注入 env；输入直传；resize 控制帧；断开即杀 | `tests/server/terminal/terminal.server.test.ts` |
+| PTY 输出回传与退出关 ws                                        | `tests/server/terminal/terminal.server.test.ts` |
+
+改注入 env、cwd 策略、控制帧格式的任何一条都要先改这里。
+
 - **不测与原因**：浏览器画布（xterm 与重连逻辑是薄 UI，手验）；关停顺序（需要真进程，靠 `timeout 10 make dev` 与部署时的关停日志观察）。
 
 ## 9. 风险与待确认

@@ -3,8 +3,7 @@
 > 负责人：EverSeen　更新：2026-12-20
 > 所属方案：[tech.md](tech.md)
 >
-> 基线写完整的前端设计；变更只写改动涉及的部分，且写变更后的完整内容，未变的章节整节删掉。不复述 spec，引用它的章节号。
-> 按功能点组织：一个功能点 = 一个页面或一个交互，对应 spec §4.x，它的组件、状态、接口、UI 状态、交互全在这一节里。跨功能点的东西只在 §1 写一次。
+> 本文是「网页终端」的基线前端方案。按功能点组织：一个功能点 = 一个页面或一个交互，对应 spec §4.x，它的组件、状态、接口、UI 状态、交互全在这一节里；跨功能点的东西只在 §1 写一次。
 
 ## 1. 全局
 
@@ -91,22 +90,22 @@ flowchart LR
     WS --> X2[xterm write]
     RO[ResizeObserver / onResize] -->|resize 帧| WS
     X3[onTitleChange] --> T[document.title]
-    WS -- onclose --> RC[退避重连 1s·2ⁿ ≤ 15s]
+    WS -- onclose --> RC[退避重连]
     RC --> WS
 ```
 
 **接口消费**：契约见 tech.md §3
 
-| 接口                                      | 触发                     | loading 表现                         | 失败处理                                                                                                                      | 重试                        |
-| ----------------------------------------- | ------------------------ | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| WS `/api/terminal/ws?cols&rows`（cookie） | 画布尺寸就绪后；每次重连 | 首条输出前显示「starting terminal…」 | close → 画布写一行黄色「connection lost, reconnecting…」；close 码 `4004`（终端程序缺失）→ 不重连，整块换成原因与 reload 按钮 | 自动退避重连；`4004` 不重连 |
-| resize 帧 `{"type":"resize"}`             | `fit()` 后、`onResize`   | —                                    | 服务端吞掉；浏览器无感                                                                                                        | 下一次尺寸变化              |
+| 接口                                      | 触发                     | loading 表现                         | 失败处理                                                                                                                           | 重试                           |
+| ----------------------------------------- | ------------------------ | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| WS `/api/terminal/ws?cols&rows`（cookie） | 画布尺寸就绪后；每次重连 | 首条输出前显示「starting terminal…」 | close → 画布写一行黄色「connection lost, reconnecting…」；约定关闭码（终端程序缺失，见状态表）→ 不重连，整块换成原因与 reload 按钮 | 自动退避重连；约定关闭码不重连 |
+| resize 帧 `{"type":"resize"}`             | `fit()` 后、`onResize`   | —                                    | 服务端吞掉；浏览器无感                                                                                                             | 下一次尺寸变化                 |
 
 **UI 状态**
 
 - **加载中**：首条 PTY 输出前，画布中央一个呼吸点 + 「starting terminal…」（终端程序冷启动 1–3 秒黑屏无反馈）。
 - **空数据**：不适用。
-- **错误**：连接断开 → 画布内一行黄色提示 + 自动重连；致命错误（xterm 加载失败、服务端的终端程序缺失——以约定码 `4004` 关闭）→ 整块替换为「terminal failed: <原因>」与 reload 按钮；登录过期 → 每次 resize/重连都被 401，画布反复提示重连，直到用户去登录页。
+- **错误**：连接断开 → 画布内一行黄色提示 + 自动重连；致命错误（xterm 加载失败、服务端的终端程序缺失——判定见状态表）→ 整块替换为「terminal failed: <原因>」与 reload 按钮；登录过期 → 每次 resize/重连都被 401，画布反复提示重连，直到用户去登录页。
 - **无权限**：未登录不会走到这里——路由守卫先送登录页（见 [用户与登录](../user/tech.frontend.md) §3.2）。
 
 **交互**
@@ -114,7 +113,7 @@ flowchart LR
 - 输入：xterm `onData` 原样发；连接未 OPEN 时丢弃。
 - 输出：`onmessage` 原样 `write`；OSC 0/2 标题 → `document.title`（终端程序设的窗口标题成为标签页标题）。
 - 尺寸：建连前 `requestAnimationFrame` 轮询到容器非零 → `fit()` → 带 `cols/rows` 建连；`onopen` 再发一次当前尺寸；`ResizeObserver` 在容器尺寸变化时 `fit()`（显隐切换后恢复、窗口调整、全屏）。
-- 重连：`onclose` → 提示 → `min(1000·2^n, 15000)` 后重新 `connect()`；xterm 实例保留，输出续写。例外：关闭码 `TERMINAL_WS_CLOSE_CLI_MISSING`（4004）是服务端在说「终端程序不在」——重连只会得到同一句，直接进致命错误态。
+- 重连：`onclose` → 提示 → `min(1000·2^n, 15000)` 后重新 `connect()`；xterm 实例保留，输出续写。例外：关闭码 `TERMINAL_WS_CLOSE_CLI_MISSING`（值见 tech.md §3）是服务端在说「终端程序不在」——重连只会得到同一句，直接进致命错误态。
 - 全屏：右上角按钮 → `requestFullscreen()` 整个终端层 + `keyboard.lock(['KeyW','KeyT','KeyN','KeyR'])`；退出（含 Esc）→ `keyboard.unlock()`；按钮图标随 `fullscreenchange` 切换，tooltip 走 `tr`。
 - 显隐：`visible = pathname === '/terminal' || startsWith('/terminal/')`；不可见时 `display: none` + `pointerEvents: none`，连接保持。
 
