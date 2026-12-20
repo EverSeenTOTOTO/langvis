@@ -1,11 +1,10 @@
 # 工具与技能 · 技术方案
 
-> 负责人：EverSeen　更新：2026-12-19
+> 负责人：EverSeen　更新：2026-12-20
 > 对应需求：[spec.md](spec.md)
 > 分层：无独立 HTTP 契约（工具由模型调用，事件进作业流，帧见 jobs 的接口契约）；无客户端代码
 >
-> 本文 = 概览 + 后端。基线写完整的设计；变更只写改动涉及的部分，且写改动后的完整内容，未变的章节整节删掉。不复述 spec，也不复述其他层文件 — 链接过去。
-> 标「可选」的章节按条件删，没标的是基线必填；变更在此之上再删掉所有未涉及的章节。
+> 本文是「工具与技能」的基线技术方案（概览 + 后端），细节增量于 [spec.md](spec.md)。
 
 ## 1. 概览
 
@@ -31,18 +30,18 @@ flowchart LR
 - 固定段由预设决定、会话内不变；两段 system 在会话内不换，服务商前缀缓存才成立（context 的技术方案依赖这一点）。
 - `control` 组恒内联；`internal` 组不在任何预设里、也不能被 `load`，只供 `document_store` 内部调用。
 - 控制工具必须是一次响应里唯一的动作；连续读并发，写是栅栏。
-- 守卫是唯一能拦动作的地方，顺序固定；在解析之后、执行之前。
-- 加载记录 `resource { handle }` 是落库工件：镜像行与落库行一一对应——`PERSISTED_EVENT_TYPES` 两处（`agent-run-executor.ts`、`job-runner.ts`）与 JobRunner 的落库分支要一起改。
-- 工具抛错不终止本轮；预设关掉的、编造的工具名 → 抛错，整个作业失败。
+- 守卫是唯一能拦动作的地方，在解析之后、执行之前——三道闸与作业共享用量池的口径见 spec §4.8，顺序与实现见 [ReAct 循环](../react-loop/tech.md) 决策 5。
+- 加载记录 `resource { handle }` 是落库工件：镜像行与落库行一一对应——名单 `PERSISTED_EVENT_TYPES` 在 `src/shared/types/events.ts` 单处定义，执行器与运行器共用。
+- 工具抛错不终止本轮（spec §4.3、[ReAct 循环](../react-loop/tech.md) §5.2）；预设关掉的、编造的工具名 → 抛错，整个作业失败。
 - 子 agent 的提问与审批越级上报到人，父 agent 不介入。
-- bash 命令先过分类器：只读白名单 + 工作目录子树内 + 不碰敏感路径才直放，其余整条一次授权；`auto` 模式只多放文件读写，命令照问。
+- bash 命令先过分类器：只读白名单 + 工作目录子树内 + 不碰敏感路径才直放，其余整条一次授权；审批三档（default / auto / yolo）见 [人机协同](../hitl/spec.md)。
 
 ## 2. 决策与取舍
 
 ### 决策 1：预设驱动的固定段，不做硬编码的内置清单
 
 - **备选**：所有工具 schema 硬编码在提示词里；逐会话自选工具集。
-- **为什么选它**：`12d72c2a`——预设是一份"组 → 呈现方式"的映射，`AgentService.prefix()` 按它渲染固定段并按内容缓存（`WeakMap<Prompt>` 与 `${preset}:${exclude}` 键）；固定段会话内不变，前缀缓存才成立。逐会话自选会让固定段组合爆炸、难以命名。
+- **为什么选它**：产品取舍同 spec §2。实现上：预设是一份"组 → 呈现方式"的映射，`AgentService.prefix()` 按它渲染固定段并按内容缓存（`WeakMap<Prompt>` 与 `${preset}:${exclude}` 键）；固定段会话内不变，前缀缓存才成立。
 - **何时重新考虑**：spec §2——预设多到难以命名。
 
 ### 决策 2：单一 `load` 工具按句柄懒加载，正文不随日志走
@@ -66,7 +65,7 @@ flowchart LR
 ### 决策 5：授权按路径持久，命令每次问
 
 - **备选**：全部持久；全部每次问。
-- **为什么选它**：`edit-path` 的路径键有复用价值——同一文件反复编辑不必反复问；`exec-cmd` 的精确命令键复用弱，持久反而危险。grant 的真相源是 `<workDir>/.langvis/grants.json`，跨 run、跨子 agent 继承。审批模式 `yolo` 全放、`auto` 文件读写放、`default` 都问。
+- **为什么选它**：路径持久与命令每次问的产品取舍同 spec §2。grant 的真相源是 `<workDir>/.langvis/grants.json`，跨 run、跨子 agent 继承；审批三档（default / auto / yolo）见 [人机协同](../hitl/spec.md)。
 - **何时重新考虑**：spec §2 的条件。
 
 ### 决策 6：输出管线三段，审查留接入点不预置实现
@@ -78,7 +77,7 @@ flowchart LR
 ### 决策 7：守卫是三相 hook 管线的唯一幸存者，收敛为一个 `review` 接缝
 
 - **备选**：`pre-llm` / `post-llm` / `post-observation` 三相 hook 管线（被放弃，见 context 的技术方案决策 8）。
-- **为什么选它**：需要拦动作的位置只有一个——解析出动作之后、执行之前；三道闸（累计用量、卡死检测、步数上限）依次过，阈值在会话配置 `guard` 里。
+- **为什么选它**：需要拦动作的位置只有一个——解析出动作之后、执行之前；三道闸与阈值的产品口径同 spec §4.8，顺序与实现见 [ReAct 循环](../react-loop/tech.md) 决策 5。
 - **何时重新考虑**：同 context 决策 1。
 
 ### 决策 8：工具 schema 准则——扁平、≤ 5 个参数、不嵌套
@@ -98,7 +97,7 @@ flowchart LR
 | `src/server/modules/agent/domain/model/tool-call.entity.ts`           | `ToolCall`：执行、事件、失败分类                                                          |
 | `src/server/modules/agent/domain/model/tool-output-pipeline.ts`       | observe → digest → report                                                                 |
 | `src/server/modules/agent/domain/offload/offload-stub.ts`             | 超限产出落盘与桩                                                                          |
-| `src/server/modules/agent/implementations/tools/*/`                   | 20 个工具实现，`config.ts` 声明 `kind`、`group`、schema                                   |
+| `src/server/modules/agent/implementations/tools/*/`                   | 19 个工具实现，`config.ts` 声明 `kind`、`group`、schema                                   |
 | `src/server/modules/agent/implementations/tools/Load/`                | `load`：句柄校验、回长度                                                                  |
 | `src/server/modules/agent/implementations/tools/Bash/classifier.ts`   | 命令分类器：只读白名单、flag 黑名单、敏感路径、子树包含、管道逐段、变量折中               |
 | `src/server/modules/agent/implementations/tools/CallSubagents/`       | 派生子 agent、越级上报登记                                                                |
@@ -119,7 +118,7 @@ flowchart LR
 | inputSchema? / outputSchema? | JSON schema         |                                                                     |
 | untrustedOutput?             | boolean             | 产出需包标签                                                        |
 
-**工具清单**（按组；括号内为读写属性）
+**组 → 工具 id 与读写属性**（成员的业务口径见 spec §4.2）
 
 - control：`response_user`（写）、`ask_user`（写）、`load`（读）、`call_subagents`（写）
 - core：`bash`（写）、`tasks`（写）、`read_file`（读）、`write_file`（写）、`edit_file`（写）、`web_fetch`（读）、`links_extract`（读）
@@ -131,7 +130,13 @@ flowchart LR
 
 **grants.json**（`<workDir>/.langvis/grants.json`）：字符串数组，元素为已授权的路径键；经 `store.readSection(workDir, 'grants')` 读写。
 
-**命令分类器**（`Bash/classifier.ts`，工具侧判定——auth 层对 workDir 一无所知）：`classifyBashCommand(command, workDir)` → `safe` 直放不调 auth；`sensitive` 整条一次 `ensureApproved('exec-cmd')`。safe 的条件：命令在只读白名单内（`rg`、`grep`、`cat`、`head`、`ls`、`find`、`wc`、`stat`、`tree`、`which`、`pwd`、`date`、`printenv`……）且不带写副作用 flag（如 `find -exec`、`git branch -d/-m/-u`）；路径解析到绝对路径后落在工作目录子树内（`~` 先展开，不展开会误判 safe）；不碰敏感路径（`.env*`、`*credentials*`、`id_rsa` 等私钥、`*.pem`、`*.key`、`secrets/` 目录）；管道与 `&&` / `||` / `;` 逐段判定，任一段 sensitive 整条 sensitive；未引号的 shell 元字符（`| & ; ( ) < >` 反引号、反斜杠、换行）即 sensitive；变量引用：`$PWD` / `$HOME` 可静态求值则代入后照常判路径，良性非路径变量免路径检查，其余未知变量 → sensitive。
+**命令分类器**（`Bash/classifier.ts` 的 `classifyBashCommand(command, workDir)`，工具侧判定——auth 层对 workDir 一无所知）：`safe` 直放不调 auth；`sensitive` 整条一次 `ensureApproved('exec-cmd')`。
+
+| 判定                    | 规则                                                                                                                                                                                                                                                                            |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| safe（直放）            | 命令在只读白名单内（`rg`、`grep`、`cat`、`head`、`ls`、`find`、`wc`、`stat`、`tree`、`which`、`pwd`、`date`、`printenv`……）且不带写副作用 flag（如 `find -exec`、`git branch -d/-m/-u`）；路径解析到绝对路径后落在工作目录子树内（`~` 先展开，不展开会误判 safe）；不碰敏感路径 |
+| 管道与变量              | 管道与 `&&` / `\|\|` / `;` 逐段判定，任一段 sensitive 整条 sensitive；`$PWD` / `$HOME` 可静态求值则代入后照常判路径，良性非路径变量免路径检查                                                                                                                                   |
+| 其余问审批（sensitive） | 敏感路径（`.env*`、`*credentials*`、`id_rsa` 等私钥、`*.pem`、`*.key`、`secrets/` 目录）；未引号的 shell 元字符（`\| & ; ( ) < >`、反引号、反斜杠、换行）；未知变量                                                                                                             |
 
 **后台任务**：`bash { background: true }` 注册即返回 taskId；未读输出进入下一个作业的 trailer。注册表是进程内存（`BackgroundTaskRegistry` 的 `Map`）——多实例下实例 A 起的任务实例 B 看不到，未读输出也只在 A（§9）。
 
@@ -172,7 +177,7 @@ sequenceDiagram
     end
 ```
 
-要点：守卫是唯一能拦动作的地方，顺序固定——累计 token 用量、卡死检测、步数上限；阈值在会话配置的 `guard` 里。累计用量是整个作业共享的池（父 + 全部子 agent，经 `ctx.usagePool` 传递），打转与步数按每个 agent 自己计。模型已经在回答的那一步不会被拦。空响应不走守卫：主循环直接回灌一句提示让模型重发；连续三次都空才判定模型故障。
+要点：三道闸、作业共享用量池、回答不被拦的口径同 spec §4.8；空响应不走守卫同 spec §4.3。顺序与实现见 [ReAct 循环](../react-loop/tech.md) 决策 5，空响应的判定见其决策 6。
 
 ### T2 执行——以 `bash` 为例，命令被判为安全、不需要人确认
 
@@ -206,7 +211,7 @@ sequenceDiagram
     Call-->>Exec: { observation, status, output, digest }
 ```
 
-要点：工具抛错不终止本轮——模型下一步看到的是一句「Error executing tool …」，自己纠正。命令以非零码退出不算抛错，bash 照常返回，账本里记一次失败。`bash` 的后台模式注册即返回，未读输出随下一个作业垫在视图末尾。
+要点：工具抛错不终止本轮（口径同 spec §4.3，机制见 [ReAct 循环](../react-loop/tech.md) §5.2）。`bash` 的后台模式注册即返回，未读输出随下一个作业垫在视图末尾。
 
 ### T3 产出限流——工具正常返回之后，产出在写进上下文之前先过一道上限
 
@@ -320,19 +325,24 @@ sequenceDiagram
 ## 8. 测试范围
 
 - **必须覆盖**（已有）：
-  - 预设与固定段：`tests/server/modules/agent/application/service/agent.service.test.ts`。
-  - 调度与信封：`tests/server/modules/agent/application/service/react-loop.test.ts`（读并发 / 写栅栏、控制工具独占、加载记录落行、摘要落库）。
-  - 加载器：`tests/server/modules/agent/implementations/tools/Load/index.test.ts`；保留区：`view.test.ts`、`run-context-projector.test.ts`；账本：`tests/server/shared/compaction/ledger.test.ts`。
-  - 管线：`tests/server/modules/agent/domain/model/tool-output-pipeline.test.ts`。
-  - 上报路由：`tests/server/modules/agent/implementations/tools/CallSubagents/index.test.ts`、`tests/server/modules/agent/application/service/agent-run-executor.launch.test.ts`、`tests/server/modules/job/application/job-control.test.ts`、`HumanInputController.test.ts`。
-  - 全链路（真 PG + Redis + 假上游）：`tests/e2e/context.test.ts`。
+
+| 场景 / 规则                                                         | 测试                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 预设与固定段                                                        | `tests/server/modules/agent/application/service/agent.service.test.ts`                                                                                                                                                                                                                 |
+| 调度与信封（读并发 / 写栅栏、控制工具独占、加载记录落行、摘要落库） | `tests/server/modules/agent/application/service/react-loop.test.ts`                                                                                                                                                                                                                    |
+| 加载器                                                              | `tests/server/modules/agent/implementations/tools/Load/index.test.ts`                                                                                                                                                                                                                  |
+| 保留区                                                              | `tests/server/shared/context/view.test.ts`、`tests/server/modules/agent/application/service/run-context-projector.test.ts`                                                                                                                                                             |
+| 压缩执行账本                                                        | `tests/server/shared/compaction/ledger.test.ts`                                                                                                                                                                                                                                        |
+| 产出管线                                                            | `tests/server/modules/agent/domain/model/tool-output-pipeline.test.ts`                                                                                                                                                                                                                 |
+| 越级上报路由                                                        | `tests/server/modules/agent/implementations/tools/CallSubagents/index.test.ts`、`tests/server/modules/agent/application/service/agent-run-executor.launch.test.ts`、`tests/server/modules/job/application/job-control.test.ts`、`tests/server/controller/HumanInputController.test.ts` |
+| 全链路（真 PG + Redis + 假上游）                                    | `tests/e2e/context.test.ts`                                                                                                                                                                                                                                                            |
+
 - **不测与原因**：工具内容质量（模型是否选对工具）——属评测范畴。
 
 ## 9. 风险与待确认
 
-- **`PERSISTED_EVENT_TYPES` 分两处**：`agent-run-executor.ts` 与 `job-runner.ts` 各有一份，加新落库工件时漏改一处就会丢行——没有类型系统兜底。
 - **内容审查接入点空置**：管线留了位置，但没有任何实现；工具产出直通模型。
 - **`grants.json` 以工作目录为真相源**：换目录或清理工作区会丢授权，用户会被重新问一遍——可接受，但没有提示。
 - **后台任务输出只进下一个作业的 trailer**：当前作业内看不到后台任务的后续输出，只能靠 `tasks wait`。
-- **`auto` 模式放得太少**（待办）：现在只多放文件读写；项目内的构建 / 测试命令（`pnpm test`、`make`）仍每次确认。负责人意向：auto 应放更多。
+- **`auto` 模式放得太少**（待办）：项目内的构建 / 测试命令（`pnpm test`、`make`）仍每次确认（三档口径见 [人机协同](../hitl/spec.md)）。负责人意向：auto 应放更多。
 - **后台任务注册表是进程内存**（待办）：多实例部署下应共享（Redis 或落库），让任何实例都能 list / wait / kill。
