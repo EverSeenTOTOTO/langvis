@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import http from 'node:http';
+import { promises as fs } from 'node:fs';
 import WebSocket from 'ws';
+import { TERMINAL_WS_CLOSE_CLI_MISSING } from '@/shared/constants';
 
 vi.mock('@lydell/node-pty', () => {
   const spawns: Array<{
@@ -108,9 +110,11 @@ function startServer(): Promise<{
 }
 
 describe('terminal.server（PTY 托管）', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     spawns.length = 0;
     mockedPty.mockClear();
+    // 终端程序入口要先存在（缺失时服务端拒绝拉起 PTY），测试用一个空文件占位
+    await fs.writeFile('/tmp/fake-cli.js', '');
     process.env.LANGVIS_CLI_PATH = '/tmp/fake-cli.js';
     process.env.LANGVIS_SERVER_URL = 'http://test-origin';
   });
@@ -144,6 +148,24 @@ describe('terminal.server（PTY 托管）', () => {
     ws2.close();
     delete process.env.LANGVIS_CLI_CWD;
     await second.close();
+  });
+
+  it('终端程序缺失：发一行可读提示并以约定码关闭，不 spawn', async () => {
+    fakeAuth({ id: 'user_1' });
+    process.env.LANGVIS_CLI_PATH = '/tmp/langvis-cli-does-not-exist.js';
+    const { port, close } = await startServer();
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/api/terminal/ws`);
+    const got = await new Promise<{ text: string; code: number }>(res => {
+      let text = '';
+      ws.on('message', (d: WebSocket.RawData) => {
+        text += d.toString();
+      });
+      ws.on('close', code => res({ text, code }));
+    });
+    expect(got.text).toContain('terminal program not found');
+    expect(got.code).toBe(TERMINAL_WS_CLOSE_CLI_MISSING);
+    expect(spawns).toHaveLength(0);
+    await close();
   });
 
   it('认证通过：spawn CLI 并注入会话 env；输入直传、resize 走控制帧、断开即杀', async () => {

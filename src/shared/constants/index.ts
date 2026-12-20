@@ -35,6 +35,7 @@ export const UNGROUPED_GROUP_NAME = 'Ungrouped';
 export const LANGVIS_DIR = '.langvis';
 
 export { DEFAULT_UPLOAD_CONFIG } from './upload';
+export * from './terminal';
 export * from './tool-presets';
 export {
   TTS_VOICES,

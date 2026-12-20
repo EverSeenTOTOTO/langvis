@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { Button, Typography } from 'antd';
 import { FullscreenOutlined, FullscreenExitOutlined } from '@ant-design/icons';
 import { useStore } from '@/client/store';
+import { TERMINAL_WS_CLOSE_CLI_MISSING } from '@/shared/constants';
 import '@xterm/xterm/css/xterm.css';
 
 const { Text } = Typography;
@@ -119,7 +120,14 @@ const TerminalCanvas = () => {
           setPtyAlive(true);
           term?.write(event.data as string);
         };
-        ws.onclose = () => {
+        ws.onclose = (event: CloseEvent) => {
+          // 终端程序缺失：服务端以约定码关闭，重连只会得到同一句——显示原因，不再重连
+          if (event.code === TERMINAL_WS_CLOSE_CLI_MISSING) {
+            setFatal(
+              'terminal program not found on the server — build it in langvis-cli (make build && make bundle) or set LANGVIS_CLI_PATH',
+            );
+            return;
+          }
           if (disposed) return;
           term?.write(
             '\r\n\x1b[33m(connection lost, reconnecting…)\x1b[0m\r\n',

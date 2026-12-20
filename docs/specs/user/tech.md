@@ -82,27 +82,27 @@ flowchart LR
 
 ## 3. 代码地图
 
-| 位置                                                                    | 职责                                                                                                                                                                                                                           |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `src/server/modules/user/infrastructure/auth.service.ts`                | `AuthService implements AuthPort`：构造 better-auth 实例（TypeORM 适配器、邮箱密码、受信来源）；`getSessionData` 按请求记忆化                                                                                                  |
-| `src/server/modules/user/auth-proxy.controller.ts`                      | `@Public() @Controller('auth')`：`@All('*path')` 把 raw req/res 交给 `toNodeHandler(handler)`                                                                                                                                  |
-| `src/server/modules/user/domain/port/auth.port.ts`                      | `AuthPort`：`getSession` / `getSessionId` / `getUser` / `getUserId` / `isAuthenticated` / `handler`                                                                                                                            |
-| `src/server/modules/user/user.controller.ts`                            | `GET /api/users`、`/:id`、`/email/:email`（只读查询，无调用方）                                                                                                                                                                |
-| `src/server/modules/user/application/user.service.ts`                   | `UserService`：转发 `UserRepositoryPort` 三个查询                                                                                                                                                                              |
-| `src/server/modules/user/infrastructure/persistence/user.repository.ts` | `UserRepository`：better-auth 实体（`entities[2]`）的 find / findOneBy                                                                                                                                                         |
-| `src/server/infrastructure/model-registry/models.controller.ts`         | `GET /api/models?type=`：`ModelRegistryPort.getGroupedModelsByType`；挂在 `InfraModule`（决策 7）                                                                                                                              |
-| `src/server/infrastructure/health/health.controller.ts`                 | `@Public()` 健康探针——公开路由的第三处                                                                                                                                                                                         |
-| `src/server/modules/user/user.module.ts`                                | 装配控制器与 `USER_REPOSITORY`；`AUTH_PORT` 在 `infra.module.ts` 以 `useExisting: AuthService` 提供                                                                                                                            |
-| `src/server/guards/auth.guard.ts`                                       | 全局 `AuthGuard`：`@Public()` 放行 → `isAuthenticated` → `getUser` → `req.user`、`TraceContext.userId`                                                                                                                         |
-| `src/server/middleware/requestId.ts`                                    | `RequestIdMiddleware`（全部 `/api` 路由）：追踪标识只算一次（`req.id` 先定再进 `TraceContext.run`，日志与响应头同一个值）、`getSessionId` 进日志 meta、`X-Request-Id`；请求结束发 `http.response`（可观测性落 request_traces） |
-| `src/server/middleware/ssr.ts`                                          | SSR 首屏：`resolveUser(authService.getUser)` → `RenderContext.user`                                                                                                                                                            |
-| `src/server/infrastructure/database/datasource-options.ts`              | `entities: [...entities, …]`、`migrations: [...authMigrations, ...appMigrations]`、`migrationsRun: true`                                                                                                                       |
-| `src/server/db-migrations/1788134400002-RestoreAuthUniqueIndexes.ts`    | 补回 synchronize 时代被删的两个唯一索引（`IDX_user_email`、`IDX_session_token`）                                                                                                                                               |
-| `src/client/store/modules/auth.ts`                                      | `AuthStore`：better-auth React 客户端的薄封装（signIn / signOut / getSession）                                                                                                                                                 |
-| `src/client/store/modules/user.ts`                                      | `UserStore.currentUser`（服务端状态，SSR 水合）                                                                                                                                                                                |
-| `src/client/pages/Login/index.tsx`                                      | 登录页（tech.frontend.md §3.1）                                                                                                                                                                                                |
-| `src/client/components/ProtectedRoute/index.tsx`                        | 路由守卫（tech.frontend.md §3.2）                                                                                                                                                                                              |
-| 终端 `packages/core-shell/src/langvis/client.ts`（fork）                | `signIn` → `/api/auth/sign-in/email`；cookie 持久化到 `~/.langvis/cookies.json`；`sessionUser` 查登录态                                                                                                                        |
+| 位置                                                                    | 职责                                                                                                                                                                                                                                                                                  |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/server/modules/user/infrastructure/auth.service.ts`                | `AuthService implements AuthPort`：构造 better-auth 实例（TypeORM 适配器、邮箱密码、受信来源）；`getSessionData` 按请求记忆化                                                                                                                                                         |
+| `src/server/modules/user/auth-proxy.controller.ts`                      | `@Public() @Controller('auth')`：`@All('*path')` 把 raw req/res 交给 `toNodeHandler(handler)`                                                                                                                                                                                         |
+| `src/server/modules/user/domain/port/auth.port.ts`                      | `AuthPort`：`getSession` / `getSessionId` / `getUser` / `getUserId` / `isAuthenticated` / `handler`                                                                                                                                                                                   |
+| `src/server/modules/user/user.controller.ts`                            | `GET /api/users`、`/:id`、`/email/:email`（只读查询，无调用方）                                                                                                                                                                                                                       |
+| `src/server/modules/user/application/user.service.ts`                   | `UserService`：转发 `UserRepositoryPort` 三个查询                                                                                                                                                                                                                                     |
+| `src/server/modules/user/infrastructure/persistence/user.repository.ts` | `UserRepository`：better-auth 实体（`entities[2]`）的 find / findOneBy                                                                                                                                                                                                                |
+| `src/server/infrastructure/model-registry/models.controller.ts`         | `GET /api/models?type=`：`ModelRegistryPort.getGroupedModelsByType`；挂在 `InfraModule`（决策 7）                                                                                                                                                                                     |
+| `src/server/infrastructure/health/health.controller.ts`                 | `@Public()` 健康探针——公开路由的第三处                                                                                                                                                                                                                                                |
+| `src/server/modules/user/user.module.ts`                                | 装配控制器与 `USER_REPOSITORY`；`AUTH_PORT` 在 `infra.module.ts` 以 `useExisting: AuthService` 提供                                                                                                                                                                                   |
+| `src/server/guards/auth.guard.ts`                                       | 全局 `AuthGuard`：`@Public()` 放行 → `isAuthenticated` → `getUser` → `req.user`、`TraceContext.userId`                                                                                                                                                                                |
+| `src/server/middleware/requestId.ts`                                    | `RequestIdMiddleware`（全部 `/api` 路由）：追踪标识只算一次（`req.id` 先定再进 `TraceContext.run`，日志与响应头同一个值）、`getSessionId` 进日志 meta、`X-Request-Id`；访问日志的请求头任何环境都不落 cookie / authorization；请求结束发 `http.response`（可观测性落 request_traces） |
+| `src/server/middleware/ssr.ts`                                          | SSR 首屏：`resolveUser(authService.getUser)` → `RenderContext.user`                                                                                                                                                                                                                   |
+| `src/server/infrastructure/database/datasource-options.ts`              | `entities: [...entities, …]`、`migrations: [...authMigrations, ...appMigrations]`、`migrationsRun: true`                                                                                                                                                                              |
+| `src/server/db-migrations/1788134400002-RestoreAuthUniqueIndexes.ts`    | 补回 synchronize 时代被删的两个唯一索引（`IDX_user_email`、`IDX_session_token`）                                                                                                                                                                                                      |
+| `src/client/store/modules/auth.ts`                                      | `AuthStore`：better-auth React 客户端的薄封装（signIn / signOut / getSession）                                                                                                                                                                                                        |
+| `src/client/store/modules/user.ts`                                      | `UserStore.currentUser`（服务端状态，SSR 水合）                                                                                                                                                                                                                                       |
+| `src/client/pages/Login/index.tsx`                                      | 登录页（tech.frontend.md §3.1）                                                                                                                                                                                                                                                       |
+| `src/client/components/ProtectedRoute/index.tsx`                        | 路由守卫（tech.frontend.md §3.2）                                                                                                                                                                                                                                                     |
+| 终端 `packages/core-shell/src/langvis/client.ts`（fork）                | `signIn` → `/api/auth/sign-in/email`；cookie 持久化到 `~/.langvis/cookies.json`；`sessionUser` 查登录态                                                                                                                                                                               |
 
 **约定**：`@Public()` 必须带注释说明为什么公开；`AuthPort` 方法入参是 cookie 头字符串；401 的形状由 `AuthGuard` 一处决定；账户 id 是 better-auth 生成的 32 位随机串，不是 `generateId`；日志的请求头白名单（`SAFE_HEADERS`）不含 cookie。
 
@@ -244,13 +244,13 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     autonumber
-    participant CLI as CLI<br/>langvis login
+    participant CLI as CLI<br/>initializeLangvis（env 邮箱密码）
     participant Client as LangvisClient<br/>core-shell（fork）
     participant Proxy as AuthProxyController
     participant BA as better-auth handler
     participant FS as ~/.langvis/cookies.json
 
-    CLI->>Client: signIn(email, password)
+    CLI->>Client: signIn(LANGVIS_EMAIL, LANGVIS_PASSWORD)
     Client->>Proxy: POST /api/auth/sign-in/email
     Proxy->>BA: 透传
     BA-->>Client: 200 + Set-Cookie
@@ -262,7 +262,7 @@ sequenceDiagram
 
 **要点**：终端与服务端 PTY 宿主场景共用同一个客户端——宿主会注入浏览器会话，此时不落盘、不覆写本地 cookie 文件（`client.ts` 的注入分支）。`sessionUser()` 把登录邮箱缓存在进程里，未登录为 null。
 
-**异常**：凭据错误 → 401，终端提示；本地没有 cookie 文件或已过期 → 任何请求得 401，终端提示 `langvis login` 或直接调登录接口。
+**异常**：凭据错误 → 401，终端提示；本地没有 cookie 文件或已过期 → 启动时若有环境变量就重新登录，否则提示「login required」退出（没有 `/login` 命令，见 [终端](../cli-bridge/spec.md) §7）。
 
 ## 6. 非功能性设计
 

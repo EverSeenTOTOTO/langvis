@@ -9,6 +9,7 @@ import type { AuthPort } from '@/server/modules/user/domain/port/auth.port';
 import { AUTH_PORT } from '@/server/modules/user/user.di-tokens';
 import type { WorkspacePort } from '@/server/infrastructure/workspace/workspace.port';
 import { WORKSPACE_PORT } from '@/server/infrastructure/workspace/workspace.port';
+import { TERMINAL_WS_CLOSE_CLI_MISSING } from '@/shared/constants';
 import Logger from '@/server/utils/logger';
 
 const logger = Logger.child({ source: 'TerminalServer' });
@@ -121,8 +122,20 @@ export class TerminalServer implements OnApplicationShutdown {
         return;
       }
 
+      // 终端程序缺失要在升级前知道：PTY 启动即退，浏览器只会看到无限「connection lost」——
+      // 升级后先送一行人话再以约定码关闭，浏览器据此停止重连。
+      const cliMissing = !(await fs.access(cliEntry()).then(
+        () => true,
+        () => false,
+      ));
+      if (cliMissing) {
+        logger.error(
+          `Terminal program not found at ${cliEntry()} (set LANGVIS_CLI_PATH or build langvis-cli)`,
+        );
+      }
+
       wss.handleUpgrade(req, socket, head, ws => {
-        this.handleConnection(ws, req, cwd);
+        this.handleConnection(ws, req, cwd, cliMissing);
       });
     });
 
@@ -145,7 +158,16 @@ export class TerminalServer implements OnApplicationShutdown {
     ws: WebSocket,
     req: IncomingMessage,
     cwd: string,
+    cliMissing: boolean,
   ): void {
+    if (cliMissing) {
+      ws.send(
+        `\r\n\x1b[31mlangvis: terminal program not found: ${cliEntry()}\x1b[0m\r\nbuild it in langvis-cli (make build && make bundle) or point LANGVIS_CLI_PATH at it.\r\n`,
+      );
+      ws.close(TERMINAL_WS_CLOSE_CLI_MISSING, 'terminal program not found');
+      return;
+    }
+    const entry = cliEntry();
     const { cols, rows } = resolveColsRows(req);
     // CLI 的 serverBase 须与浏览器同协议：https 下 cookie 带 Secure 标志，
     // tough-cookie 拒向 http URL 存取 Secure cookie → CLI 裸奔 401 login required。
@@ -167,7 +189,7 @@ export class TerminalServer implements OnApplicationShutdown {
       TERM: 'xterm-256color',
     } as Record<string, string>;
 
-    const proc = pty.spawn(process.execPath, [cliEntry()], {
+    const proc = pty.spawn(process.execPath, [entry], {
       name: 'xterm-256color',
       cols,
       rows,

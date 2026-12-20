@@ -42,7 +42,7 @@
 - **鉴权**：公开
 - **幂等**：否——每次成功都新建一个会话（多端登录互不影响）
 - **模式**：同步
-- **调用方**：登录页（tech.frontend.md §3.1，经 better-auth 的 React 客户端）；终端 `langvis login`（`LangvisClient.login`）
+- **调用方**：登录页（tech.frontend.md §3.1，经 better-auth 的 React 客户端）；终端首次启动（fork 的 `core/auth.ts` `initializeLangvis`，邮箱与密码来自 `LANGVIS_EMAIL` / `LANGVIS_PASSWORD`）
 
 **请求**（全部字段）
 
