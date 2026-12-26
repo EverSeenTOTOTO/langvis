@@ -21,6 +21,13 @@ import { RedisService } from './redis/redis.service';
 import { REDIS_PORT } from './redis/redis.port';
 import { HealthController } from './health/health.controller';
 import { HealthService } from './health/health.service';
+import { KnowledgeRepoService } from './knowledge-repo/knowledge-repo.service';
+import { KNOWLEDGE_REPO_PORT } from './knowledge-repo/knowledge-repo.port';
+import { ArchiveLock } from './knowledge-repo/archive-lock';
+import { BlobStoreService } from './blob-store/blob-store.service';
+import { BLOB_PORT } from './blob-store/blob-store.port';
+import { ImageAssetsService } from './blob-store/image-assets.service';
+import { IMAGE_ASSETS_PORT } from './blob-store/image-assets.port';
 import { HEALTH_PORT } from './health/health.port';
 
 // 基础设施模块（全局）：跨 BC 端口绑定 + 全局 filter/guard;声明序即 onModuleInit 序(DB 最先,关停池最后)。
@@ -45,6 +52,13 @@ import { HEALTH_PORT } from './health/health.port';
     WorkspaceLocalStore,
     WorkspaceService,
     { provide: WORKSPACE_PORT, useExisting: WorkspaceService },
+    KnowledgeRepoService,
+    { provide: KNOWLEDGE_REPO_PORT, useExisting: KnowledgeRepoService },
+    ArchiveLock,
+    BlobStoreService,
+    { provide: BLOB_PORT, useExisting: BlobStoreService },
+    ImageAssetsService,
+    { provide: IMAGE_ASSETS_PORT, useExisting: ImageAssetsService },
     TerminalServer,
     SsrMountHook,
     { provide: APP_FILTER, useClass: HttpExceptionFilter },
@@ -59,6 +73,10 @@ import { HEALTH_PORT } from './health/health.port';
     LLM_PORT,
     MODEL_REGISTRY_PORT,
     WORKSPACE_PORT,
+    KNOWLEDGE_REPO_PORT,
+    ArchiveLock,
+    BLOB_PORT,
+    IMAGE_ASSETS_PORT,
     WorkspaceLocalStore,
     TerminalServer,
     SsrMountHook,

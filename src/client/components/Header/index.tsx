@@ -43,9 +43,11 @@ const Header = () => {
       label: settingStore.tr('Terminal'),
     },
     {
-      key: '/documents',
+      // 知识库是服务端静态挂载的目录（非 SPA 路由），整页跳转
+      key: '/kb',
+      href: '/kb',
       icon: <FileTextOutlined />,
-      label: settingStore.tr('Documents'),
+      label: settingStore.tr('Knowledge base'),
     },
     {
       key: '/emails',
@@ -138,16 +140,28 @@ const Header = () => {
         </Typography.Title>
 
         <Flex gap={4} className="nav-links">
-          {navItems.map(item => (
-            <Button
-              key={item.key}
-              type={location.pathname === item.key ? 'primary' : 'text'}
-              icon={item.icon}
-              onClick={() => navigate(item.key)}
-            >
-              {item.label}
-            </Button>
-          ))}
+          {navItems.map(item =>
+            'href' in item ? (
+              <Button
+                key={item.key}
+                type="text"
+                icon={item.icon}
+                href={item.href}
+                target="_blank"
+              >
+                {item.label}
+              </Button>
+            ) : (
+              <Button
+                key={item.key}
+                type={location.pathname === item.key ? 'primary' : 'text'}
+                icon={item.icon}
+                onClick={() => navigate(item.key)}
+              >
+                {item.label}
+              </Button>
+            ),
+          )}
         </Flex>
 
         <span className="header-divider" />

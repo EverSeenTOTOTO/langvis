@@ -10,6 +10,7 @@ import type { INestApplication } from '@nestjs/common';
 import type { Server } from 'http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { existsSync } from 'node:fs';
 import 'reflect-metadata';
 import { initializeTransactionalContext } from 'typeorm-transactional';
 import { AppModule } from './app.module';
@@ -17,6 +18,13 @@ import errorHandler from './middleware/errorHandler';
 import logger from './utils/logger';
 import { recordErr } from './utils/record-err';
 import { TerminalServer } from '@/server/terminal/terminal.server';
+import { AUTH_PORT } from '@/server/modules/user/user.di-tokens';
+import { BLOB_PORT } from '@/server/infrastructure/blob-store/blob-store.port';
+import { resolveKnowledgeRepoDir } from '@/server/infrastructure/knowledge-repo/knowledge-repo.service';
+import {
+  mountKnowledgeBase,
+  mountKnowledgeBaseUnavailable,
+} from '@/server/infrastructure/knowledge-base/knowledge-base.mount';
 
 logger.info(
   `Starting with environment: ${isProd ? 'production' : 'development'}`,
@@ -45,6 +53,8 @@ export const createServer = async (): Promise<BootedApp> => {
   // express 标准件（无 DI，注册序先于 Nest 路由）：静态资源 + 解析器。
   mountStatic(app);
   mountParsers(app);
+  // 知识库只读浏览：必须抢在 init 里的 SSR catch-all 之前注册；鉴权端口延迟到首个请求再取。
+  mountKnowledgeBaseRoutes(app, nestApp);
 
   await nestApp.init();
 
@@ -52,6 +62,21 @@ export const createServer = async (): Promise<BootedApp> => {
   app.use(errorHandler);
 
   return { app, nestApp };
+};
+
+/** 知识库：仓库目录在就挂「登录校验 → 目录列表 → 静态文件」，不在就只挂 503（目录就绪后重启即恢复）。 */
+const mountKnowledgeBaseRoutes = (app: Express, nestApp: INestApplication) => {
+  const rootDir = resolveKnowledgeRepoDir();
+  if (!existsSync(rootDir)) {
+    mountKnowledgeBaseUnavailable(app, rootDir);
+    return;
+  }
+  mountKnowledgeBase(
+    app,
+    rootDir,
+    () => nestApp.get(AUTH_PORT),
+    () => nestApp.get(BLOB_PORT),
+  );
 };
 
 /** 静态资源：/assets immutable 长缓存（产物带内容 hash），dist 协商缓存。文件区（upload/）不在这里直出——读取一律走 /api/files/* 的登录态。 */

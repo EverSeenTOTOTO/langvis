@@ -1,27 +1,59 @@
 ---
 name: 文档归档与检索
-description: Archive web pages and emails to vector database with metadata extraction, chunking, and embeddings. Use when user wants to save, archive, or store web content or emails for later retrieval, or mentions archiving documents, saving links, or building a knowledge base.
+description: Archive web pages and emails into the personal knowledge base (a markdown git repo organised by category folders), and search it by keyword. Use when the user wants to save, archive, or store web content or emails, mentions archiving documents, saving links, building a knowledge base, or asks what was archived about a topic.
 group: documents
 ---
 
+## 这个知识库是什么
+
+知识库是一个 markdown 仓库：服务器上有一份工作副本，目录路径在环境变量 `LANGVIS_DOCUMENT_REPO_DIR` 里。**分类就是文件夹**（最多三层），**一篇文档就是一个 markdown 文件**（开头一段 frontmatter，之后是原文全文）。浏览页直接读这份副本，用户也会去仓库界面翻它——所以文件名要是人看得懂的标题，目录要是人看得懂的分类。
+
+资料从哪来：网页是 `web_fetch` 抓到的正文；邮件是收件箱里清洗过的正文；也可能是一段文本。归档完的内容以后靠 **关键词搜索** 找回——没有向量、没有语义检索，模型记得不算数，只有仓库里有才算有。所以归档时想清楚「以后我会用什么词来找它」，比想摘要更有用。
+
 ## 关键规则
 
-1. **rawContent / rawFile 必须指向完整原文**，绝不能是摘要、链接简介、或模型自己概括的文字。邮件内容归档时原文即邮件全文；网页归档时原文即 web_fetch 返回的内容。
-2. **每条链接是独立文档**。从邮件提取多个链接时，每个链接单独执行 web_fetch → 归档管线，各自存入一条 Document 记录。不要把多个链接的内容混淆到一起。
-3. **大内容用 rawFile 透传文件名，不要把原文搬回上下文**。当一条 web_fetch/email 的 Observation 已被系统落盘（你会看到 `[offloaded to file <文件名>]` 的桩），直接把那个**文件名**作为工具入参的 `rawFile` 字段传入（`document_metadata_extract` 和 `document_store` 都支持 `rawFile`），**不要**用 bash `cat`/`rg` 把原文读回上下文。仅当内容很短、本就在上下文里时才用 `content`/`rawContent` 传完整字符串。
+1. **原文必须是全文**，绝不是摘要、链接简介或你自己的概括。`web_fetch` 的 Observation 被系统落盘时（看到 `[offloaded to file <文件名>]`），把那个**文件名**作为 `rawFile` 传给 `document_archive`，不要用 bash 把原文读回上下文。
+2. **一份内容一个文件**。从邮件提取多个链接时，每个链接单独走「抓取 → 归档」，不要把几个链接的内容混进一个文件。
+3. **优先复用现有分类**。归档前先看目录树（下面「选分类」），现有分类里有装得下的就用，哪怕只是近似。只有所有现有分类都明显不合适时才新建，新建前确认没有同义的分类（「技术」「技术文章」「技术开发」是同一个）。新建必须在 `newCategoryReason` 里说明为什么现有分类都装不下——用户靠它核对分类有没有膨胀。
+4. **同一来源只有一个文件**：`sourceId` 相同就覆盖（网页用规范化 URL，邮件用邮件 id）。
+5. **分类最多三层**；一篇文档只属于一个分类（它所在的文件夹）。除主分类外还归属别的分类，写进 `alsoBelongs`，不要建第二个文件。
+6. **大内容用 `rawFile` 透传文件名**，短内容才用 `content` 传完整字符串。
 
-## 入口判断
+## 选分类
 
-根据用户提供的来源类型，进入对应工作流：
+用 bash 看一眼现有目录树（只读，不会改任何东西）：
 
-- 用户提供了 URL → **网页归档**（直接 web_fetch 获取内容）
-- 用户提供了邮件内容 → **邮件归档**（先确认归档方式）
+```bash
+find "$LANGVIS_DOCUMENT_REPO_DIR" -maxdepth 3 -type d -not -path '*/.git*'
+```
 
-## 邮件归档工作流
+按这条树选分类：先定顶层（互斥的大类），再往下细分。`document_archive` 在分类不存在而没给 `newCategoryReason` 时会把完整分类树回给你，照着重选即可。
 
-### Step 0: 理解内容并确认
+## 网页归档
 
-阅读邮件内容，调用 `ask_user` 让用户选择归档方式：
+用户给一个网址要保存：
+
+1. `web_fetch` 取全文（要 markdown 正文；抓不到完整内容就不归档，不要用摘要或页面简介代替）。
+2. 选分类（见上）。
+3. `document_archive`：
+
+```json
+{
+  "title": "<文章标题>",
+  "rawFile": "<落盘文件名；内容短则改用 content 传全文>",
+  "sourceType": "web",
+  "sourceId": "<规范化后的 URL>",
+  "sourceUrl": "<原始 URL>",
+  "originalTime": "<发布时间，ISO 8601；拿不到就省略>",
+  "category": "技术/前端"
+}
+```
+
+归档的确认由工具的审批门承担（default 档位会弹给用户），不要再单独问一次「归档此网页？」。
+
+## 邮件归档
+
+用户在对话里给出邮件内容时，先 `ask_user` 三选一：
 
 ```json
 {
@@ -40,75 +72,30 @@ group: documents
 }
 ```
 
-根据用户选择：
+- **archive_email**：邮件正文（清洗后的 HTML 转 markdown）作为原文，`sourceType = "email"`，`sourceId` 用邮件 id，带上 `sender`、`originalTime`（发送时间）与 `attachments`（只记文件名，不存内容）；执行归档。
+- **archive_links**：`links_extract` 提取链接 → 筛选：侧重文章、教程、深度内容，排除推广、版本发布通知、产品更新等轻量链接 → `ask_user` 多选确认 → 按下文「多链接并发」归档每个选中链接。
+- **cancel**：不归档。
 
-- **archive_email**: 邮件原文作为 content，sourceType = "email"，直接执行下方「归档管线」
-- **archive_links**: 调用 `links_extract` 提取链接 → 筛选：侧重文章、教程、深度内容类链接，排除推广、版本发布通知、产品更新等轻量链接 → `ask_user` 多选确认要归档哪些链接 → 按下文「批量归档（多链接并发）」用 `call_subagents` 并发归档每个选中链接
-- **cancel**: 返回 `final_answer` 取消
+邮件页的「归档」按钮也会开一个归档会话，把邮件内容交给你——按 `archive_email` 处理即可。
 
-## 网页归档工作流
+## 多链接并发
 
-### Step 0: 确认归档
+多个链接用 `call_subagents` 并发：每个链接一个子 agent，各自独立完成「`web_fetch` → 选分类 → `document_archive`」，避免单循环里的上下文混淆与部分失败。`brief` 里带上「关键规则」与「选分类」两段；`query` 写「归档此链接：<url>」。全部结束后汇总：成功 X 条、失败 Y 条及原因。**单个链接不派子 agent**。
 
-调用 `ask_user` 让用户确认：
+## 检索
 
-```json
-{
-  "type": "object",
-  "properties": {
-    "action": {
-      "type": "string",
-      "enum": [
-        { "label": "确认归档", "value": "archive" },
-        { "label": "取消", "value": "cancel" }
-      ],
-      "title": "确认归档此网页？"
-    }
-  }
-}
+用户问库里的内容（「我之前存过的关于 X 的文章说了什么」）时，用 bash 在仓库里搜：
+
+```bash
+# 全库搜正文
+rg -n --glob '*.md' '<关键词>' "$LANGVIS_DOCUMENT_REPO_DIR"
+# 按来源反查
+rg -l --glob '*.md' '^sourceId: .*<id>' "$LANGVIS_DOCUMENT_REPO_DIR"
+# 某个分类下有哪些文件
+ls "$LANGVIS_DOCUMENT_REPO_DIR/技术/前端"
 ```
 
-确认后，调用 `web_fetch` 获取网页完整内容，以该内容作为 content、sourceType = "web"，执行下方「归档管线」。
-
-## 归档管线
-
-给定一段内容（完整原文字符串，或一个落盘文件名 `rawFile`），按以下步骤依次调用工具完成归档。**若 web_fetch 的 Observation 已落盘（看到 `[offloaded to file <文件名>]`），优先把文件名作为 `rawFile` 透传，不要把原文搬回上下文。**
-
-### Step 1: 提取元数据
-
-调用 `document_metadata_extract`：
-
-- input: `{ "content": "<完整原文>", "rawFile": "<落盘文件名，二选一>", "sourceUrl": "<来源URL>", "sourceType": "<web|email|text>" }`
-- output: `{ title, summary, keywords, category, metadata }`
-
-### Step 2: 存储到数据库
-
-调用 `document_store`（分块与向量都在工具内部自动完成——内部依次调用 `content_chunk` 切分、`embedding_generate` 生成向量；调用方只传 `document`，无需、也不应传入 chunks 或 embeddings）：
-
-- input:
-  ```json
-  {
-    "document": {
-      "title": "<Step1.title>",
-      "summary": "<Step1.summary>",
-      "keywords": "<Step1.keywords>",
-      "category": "<Step1.category>",
-      "metadata": "<Step1.metadata>",
-      "sourceUrl": "<来源URL>",
-      "sourceType": "<来源类型>",
-      "rawFile": "<落盘文件名；若内容短则在 rawContent 传完整原文字符串>"
-    }
-  }
-  ```
-- output: `{ documentId, chunkCount }`
-
-## 批量归档（多链接并发）
-
-当要归档**多个链接**时，使用 `call_subagents` 并发处理——每个链接派一个子 agent，各自独立完成 `web_fetch` → 归档管线（避免单循环处理多链接时的上下文混淆/部分失败）。
-
-一次 `call_subagents` 调用，`children` 为每个选中链接一项：
-
-- `brief`：把「归档管线（上述 Step 1–2）」+「关键规则（rawContent/rawFile 指向完整原文、大内容用 `rawFile` 透传文件名不搬回上下文、每条链接是独立文档等）」作为背景传给子 agent。
-- `query`：`归档此链接：<url>（sourceType = "web"）`。
-
-`call_subagents` 等全部子 agent 结束（allSettled）后返回各自结果；据此向用户汇总（成功 X 条、失败 Y 条及原因）。**单个链接无需子 agent**，直接执行管线即可。
+- 可以先按分类目录或 frontmatter（来源类型、时间、发件人）缩小范围，再搜正文。
+- 一次没搜到就换词再搜（同义词、中英文互试），**最多三次**；三次都没有就明确说「库里没找到」，不要猜、不要用自己的记忆冒充库里的内容。
+- 命中后 `cat` 出文件读正文再作答，回答里给出文件路径，用户能自己去仓库核对。
+- 仓库是只读的：检索只用 `rg` / `ls` / `cat`，任何改动都走 `document_archive`。

@@ -4,7 +4,6 @@ import { container } from 'tsyringe';
 import composeApi from '../decorator/api';
 import composeHydrate from '../decorator/hydrate';
 import { AuthStore } from './modules/auth';
-import { DocumentStore } from './modules/document';
 import { EmailStore } from './modules/email';
 import { FileStore } from './modules/file';
 import { SettingStore } from './modules/setting';
@@ -27,8 +26,6 @@ export class AppStore {
   auth = bindStore(AuthStore);
 
   user = bindStore(UserStore);
-
-  document = bindStore(DocumentStore);
 
   email = bindStore(EmailStore);
 

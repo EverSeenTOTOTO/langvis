@@ -6,16 +6,8 @@ import Bash from './Bash';
 import { config as BashConfig } from './Bash/config';
 import Callsubagents from './CallSubagents';
 import { config as CallsubagentsConfig } from './CallSubagents/config';
-import Contentchunk from './ContentChunk';
-import { config as ContentchunkConfig } from './ContentChunk/config';
-import Documentmetadataextract from './DocumentMetadataExtract';
-import { config as DocumentmetadataextractConfig } from './DocumentMetadataExtract/config';
-import Documentsearch from './DocumentSearch';
-import { config as DocumentsearchConfig } from './DocumentSearch/config';
-import Documentstore from './DocumentStore';
-import { config as DocumentstoreConfig } from './DocumentStore/config';
-import Embeddinggenerate from './EmbeddingGenerate';
-import { config as EmbeddinggenerateConfig } from './EmbeddingGenerate/config';
+import Documentarchive from './DocumentArchive';
+import { config as DocumentarchiveConfig } from './DocumentArchive/config';
 import Editfile from './EditFile';
 import { config as EditfileConfig } from './EditFile/config';
 import Readfile from './ReadFile';
@@ -40,6 +32,7 @@ import Writefile from './WriteFile';
 import { config as WritefileConfig } from './WriteFile/config';
 
 // 数组顺序 = 同一组内进固定段的顺序(控制面在前,其后是编码核心、领域组)。
+// 向量管线五个工具不再登记：归档走 DocumentArchive、检索走 bash，旧代码留到该变更 tech.md §11 第 4 步删。
 export const TOOL_REGISTRY = [
   { clazz: Responseuser, config: ResponseuserConfig },
   { clazz: Askuser, config: AskuserConfig },
@@ -53,11 +46,7 @@ export const TOOL_REGISTRY = [
   { clazz: Webfetch, config: WebfetchConfig },
   { clazz: Linksextract, config: LinksextractConfig },
   { clazz: Pdfextract, config: PdfextractConfig },
-  { clazz: Documentstore, config: DocumentstoreConfig },
-  { clazz: Documentsearch, config: DocumentsearchConfig },
-  { clazz: Documentmetadataextract, config: DocumentmetadataextractConfig },
-  { clazz: Contentchunk, config: ContentchunkConfig },
-  { clazz: Embeddinggenerate, config: EmbeddinggenerateConfig },
+  { clazz: Documentarchive, config: DocumentarchiveConfig },
   { clazz: Texttospeech, config: TexttospeechConfig },
   { clazz: Speechtotext, config: SpeechtotextConfig },
 ];

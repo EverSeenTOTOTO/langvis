@@ -17,6 +17,7 @@ export enum ToolIds {
   SPEECH_TO_TEXT = 'speech_to_text',
   DOCUMENT_SEARCH = 'document_search',
   PDF_EXTRACT = 'pdf_extract',
+  DOCUMENT_ARCHIVE = 'document_archive',
   DOCUMENT_STORE = 'document_store',
   DOCUMENT_METADATA_EXTRACT = 'document_metadata_extract',
   // 只供 document_store 内部调用，不对模型开放
