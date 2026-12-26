@@ -18,11 +18,11 @@ import { JOB_REPOSITORY } from '@/server/modules/conversation/conversation.di-to
 import { extractPartial } from './job-runner';
 import { jobPolicy } from '../domain/job-policy';
 import { jobHealth } from '@/server/shared/job-health';
-import { OBSERVABILITY_PORT } from '@/server/modules/observability/observability.di-tokens';
 import {
   nullObservability,
+  OBSERVABILITY_PORT,
   type ObservabilityPort,
-} from '@/server/modules/observability/domain/port/observability.port';
+} from '@/server/modules/observability/contracts';
 import { signals } from '@/server/shared/signal';
 import { TraceContext } from '@/server/utils/trace-context';
 import { recordErr, stripStack } from '@/server/utils/record-err';

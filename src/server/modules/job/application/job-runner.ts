@@ -32,11 +32,11 @@ import {
   PERSISTED_EVENT_TYPES,
 } from '@/shared/types/events';
 import { jobPolicy } from '../domain/job-policy';
-import { OBSERVABILITY_PORT } from '@/server/modules/observability/observability.di-tokens';
 import {
   nullObservability,
+  OBSERVABILITY_PORT,
   type ObservabilityPort,
-} from '@/server/modules/observability/domain/port/observability.port';
+} from '@/server/modules/observability/contracts';
 import { forkTraceStore, TraceContext } from '@/server/utils/trace-context';
 import { recordErr } from '@/server/utils/record-err';
 import { signals } from '@/server/shared/signal';

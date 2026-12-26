@@ -35,11 +35,11 @@ import {
 } from '@/server/modules/agent/agent.di-tokens';
 import type { AuthorizationPort } from '@/server/modules/agent/domain/port/authorization.port';
 import { Inject, Optional } from '@nestjs/common';
-import { OBSERVABILITY_PORT } from '@/server/modules/observability/observability.di-tokens';
 import {
   nullObservability,
+  OBSERVABILITY_PORT,
   type ObservabilityPort,
-} from '@/server/modules/observability/domain/port/observability.port';
+} from '@/server/modules/observability/contracts';
 import { noopTelemetry } from '@/server/shared/run-telemetry';
 import type { EnrichedEvent, RunEvent } from '@/shared/types/events';
 import { PERSISTED_EVENT_TYPES } from '@/shared/types/events';

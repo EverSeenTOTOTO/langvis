@@ -1,9 +1,9 @@
 import { Inject, Optional } from '@nestjs/common';
-import { OBSERVABILITY_PORT } from '@/server/modules/observability/observability.di-tokens';
 import {
   nullObservability,
+  OBSERVABILITY_PORT,
   type ObservabilityPort,
-} from '@/server/modules/observability/domain/port/observability.port';
+} from '@/server/modules/observability/contracts';
 import type { Conversation } from '@/shared/types/entities';
 import type { ConversationSource } from '@/shared/types/observability';
 import type { Job, JobPayload, JobTerminalStatus } from '@/shared/types/job';
