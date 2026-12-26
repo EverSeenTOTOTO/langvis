@@ -6,12 +6,12 @@ import type { ToolConfig } from '@/shared/types';
 import { createTimeoutController } from '@/server/utils/abort';
 import { Readability } from '@mozilla/readability';
 import TurndownService from 'turndown';
-import { ProxyAgent } from 'undici';
 import type { Browser } from 'playwright';
 import type { ToolCallContext } from '@/server/modules/agent/domain/port/tool-call-context.port';
 import type { RunEvent } from '@/shared/types/events';
 import { Tool } from '@/server/modules/agent/domain/model/tool.base';
 import { sanitizeHtml } from '@/server/utils/sanitizeHtml';
+import { fetchWithProxy } from '@/server/utils/fetch-with-proxy';
 import type { RenderMode, WebFetchInput, WebFetchOutput } from './config';
 
 const turndownService = new TurndownService({
@@ -33,14 +33,6 @@ let chromiumLoader: Promise<typeof import('playwright')> | null = null;
 const loadChromium = () =>
   (chromiumLoader ??= import('playwright')).then(m => m.chromium);
 
-// Node fetch（undici）无 Bun 式 proxy 选项——代理经 ProxyAgent dispatcher，首次用到才建。
-let proxyDispatcher: ProxyAgent | undefined;
-const getProxyDispatcher = (proxy?: string) => {
-  if (!proxy) return undefined;
-  proxyDispatcher ??= new ProxyAgent(proxy);
-  return proxyDispatcher;
-};
-
 @tool(ToolIds.WEB_FETCH)
 export default class WebFetchTool
   extends Tool<WebFetchOutput>
@@ -61,14 +53,7 @@ export default class WebFetchTool
       `Fetching content from: ${url}${proxy ? ' (with proxy)' : ''}`,
     );
 
-    const response = await fetch(url, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-      },
-      signal,
-      dispatcher: getProxyDispatcher(proxy),
-    } as RequestInit & { dispatcher?: ProxyAgent });
+    const response = await fetchWithProxy(url, { signal, proxy });
 
     if (!response.ok) {
       const statusHints: Record<number, string> = {
