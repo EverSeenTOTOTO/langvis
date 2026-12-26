@@ -13,6 +13,7 @@ import { EmailMessageIdUnique1788134400012 } from './1788134400012-EmailMessageI
 import { Observability1788134400013 } from './1788134400013-Observability';
 import { ObservabilityUserIds1788134400014 } from './1788134400014-ObservabilityUserIds';
 import { ObservabilitySwitch1788134400015 } from './1788134400015-ObservabilitySwitch';
+import { DropDocumentTables1788134400016 } from './1788134400016-DropDocumentTables';
 
 // app 迁移链——auth 4 条由 better-auth submodule 提供，在 datasource-options 里
 // 拼在 authMigrations 之后。新增迁移 append 进此数组（时间戳递增）。
@@ -32,4 +33,5 @@ export const appMigrations = [
   Observability1788134400013,
   ObservabilityUserIds1788134400014,
   ObservabilitySwitch1788134400015,
+  DropDocumentTables1788134400016,
 ];

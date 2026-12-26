@@ -11,7 +11,6 @@ import { WORKSPACE_PORT } from './workspace/workspace.port';
 import { WorkspaceLocalStore } from './workspace/workspace-local-store';
 import { TerminalServer } from '../terminal/terminal.server';
 import { SsrMountHook } from '../middleware/ssr';
-import { VectorIndexInitializer } from './database/vector-index-initializer';
 import { TRANSACTION_PORT } from './database/transaction.port';
 import { LLM_PORT } from '../shared/llm.port';
 import { AUTH_PORT } from '../modules/user/user.di-tokens';
@@ -42,7 +41,6 @@ import { HEALTH_PORT } from './health/health.port';
     { provide: REDIS_PORT, useExisting: RedisService },
     HealthService,
     { provide: HEALTH_PORT, useExisting: HealthService },
-    VectorIndexInitializer,
     AuthService,
     { provide: AUTH_PORT, useExisting: AuthService },
     LlmProvider,

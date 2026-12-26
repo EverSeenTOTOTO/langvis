@@ -32,7 +32,6 @@ import Writefile from './WriteFile';
 import { config as WritefileConfig } from './WriteFile/config';
 
 // 数组顺序 = 同一组内进固定段的顺序(控制面在前,其后是编码核心、领域组)。
-// 向量管线五个工具不再登记：归档走 DocumentArchive、检索走 bash，旧代码留到该变更 tech.md §11 第 4 步删。
 export const TOOL_REGISTRY = [
   { clazz: Responseuser, config: ResponseuserConfig },
   { clazz: Askuser, config: AskuserConfig },

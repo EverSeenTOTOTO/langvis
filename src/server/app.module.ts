@@ -3,7 +3,6 @@ import { ConfigModule } from '@nestjs/config';
 import { InfraModule } from './infrastructure/infra.module';
 import { UserModule } from './modules/user/user.module';
 import { SettingsModule } from './modules/settings/settings.module';
-import { DocumentModule } from './modules/document/document.module';
 import { EmailModule } from './modules/email/email.module';
 import { FileModule } from './modules/file/file.module';
 import { ConversationModule } from './modules/conversation/conversation.module';
@@ -19,7 +18,6 @@ import { RequestIdMiddleware } from './middleware/requestId';
     InfraModule,
     UserModule,
     SettingsModule,
-    DocumentModule,
     EmailModule,
     FileModule,
     ConversationModule,

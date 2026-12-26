@@ -372,7 +372,7 @@ ls "$LANGVIS_DOCUMENT_REPO_DIR/技术/前端"                                   
 1. **新增，不动旧的**：`KnowledgeRepo` + `DocumentArchiveTool` + 技能重写 + `/kb` 静态挂载。旧工具、旧表、旧页面全部还在。完成标志：一次网页归档在仓库里产出文件并推送成功，`/kb` 下能看到它。
 2. **切入口**：技能的归档管线指向新工具；`tool-presets` 的 `documents` 组换成 `document_archive`（旧工具仍在代码里，但不再进任何预设）。完成标志：新归档 100% 落在仓库，`documents` 表无新增行。
 3. **迁存量**：`scripts/migrate-documents.ts`——用 `sql.mjs --json` 把 `documents` 表导成 json，脚本按 §4 的格式写进仓库，一次提交。分类按旧枚举映射到中文目录（`tech_blog`→`技术/博客`、`other`→`其他`……），`archivedAt` 保留旧库的入库时间；邮件正文（旧库存的是清洗后的 HTML）经 `htmlToMarkdown` 转换，**按 `sourceType` 判断而不按内容探测**——网页正文有 85/151 篇内嵌 HTML 片段，整篇过 turndown 会把 markdown 语法当文本毁掉；旧库同一 URL 存了两条的（标题一原文一中文）合并为一个文件。完成标志：仓库文件数 = 表里的唯一来源数（152 行 → 150 个），抽查通过。
-4. **删旧**：`documents` / `document_chunks` 两张表与 HNSW 索引、`document` 限界上下文、五个旧工具、`VectorIndexInitializer` 的补建钩子、前端文档页与 store、`/api/documents` 三个接口。完成标志：迁移文件已跑、`make typecheck` 与 `make lint` 绿。
+4. **删旧**：`documents` / `document_chunks` 两张表与 HNSW 索引、`document` 限界上下文、五个旧工具、`VectorIndexInitializer` 的补建钩子、前端文档页与 store、`/api/documents` 三个接口。删表走迁移 `1788134400016-DropDocumentTables`（`migrationsRun: true`，部署即生效；`down` 只重建空表结构，正文不会跟着回来）。`LlmProvider.embed()` 与 `ModelType` 的 `embedding` 保留——那是通用的模型能力，不属于文档系统。完成标志：迁移已跑、`make lint` 与 `make test` 绿。
 
 3.5 **图片回填**（可与第 4 步并行）：`scripts/backfill-images.ts` 扫仓库里 `sourceType=web` 的文件，把还活着的远端图片落地、改链接、一次提交；死链保留原链接并列出。`--dry-run` 只统计。完成标志：跑完一次、抽查 3 篇在 `/kb` 里能看到图。
 

@@ -15,14 +15,8 @@ export enum ToolIds {
   // 领域
   TEXT_TO_SPEECH = 'text_to_speech',
   SPEECH_TO_TEXT = 'speech_to_text',
-  DOCUMENT_SEARCH = 'document_search',
   PDF_EXTRACT = 'pdf_extract',
   DOCUMENT_ARCHIVE = 'document_archive',
-  DOCUMENT_STORE = 'document_store',
-  DOCUMENT_METADATA_EXTRACT = 'document_metadata_extract',
-  // 只供 document_store 内部调用，不对模型开放
-  CONTENT_CHUNK = 'content_chunk',
-  EMBEDDING_GENERATE = 'embedding_generate',
 }
 
 /** 历史日志里出现过的旧工具名：模型照着旧调用抄时仍能解析（执行入口归一一次）。 */

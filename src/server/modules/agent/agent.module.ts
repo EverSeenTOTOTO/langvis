@@ -1,5 +1,4 @@
 import { Module, Scope } from '@nestjs/common';
-import { DocumentModule } from '@/server/modules/document/document.module';
 import { AgentController } from './agent.controller';
 import { SttController } from './stt.controller';
 import { AGENT_ENGINE, AGENT_PROMPT_PORT } from './agent.di-tokens';
@@ -19,7 +18,6 @@ import { CacheProvider } from './infrastructure/cache.provider';
 import { AuthorizationProvider } from './infrastructure/authorization.provider';
 
 @Module({
-  imports: [DocumentModule],
   controllers: [AgentController, SttController],
   providers: [
     CacheProvider,

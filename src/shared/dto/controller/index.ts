@@ -1,6 +1,5 @@
 export * from './chat.dto';
 export * from './conversation.dto';
-export * from './document.dto';
 export * from './email.dto';
 export * from './file.dto';
 export * from './human-input.dto';
