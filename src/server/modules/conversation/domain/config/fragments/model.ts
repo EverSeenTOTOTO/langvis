@@ -16,8 +16,6 @@ export const MODEL_FRAGMENT: ConfigFragment<'model', ModelConfig> = {
     properties: {
       modelId: {
         type: 'string',
-        format: 'model-select',
-        modelType: 'chat',
       },
       temperature: {
         type: 'number',
