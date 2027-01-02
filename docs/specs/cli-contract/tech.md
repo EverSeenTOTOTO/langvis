@@ -79,7 +79,8 @@ flowchart LR
 
 ### 决策 6：事件类型的清单放在协议旁边，用编译期双向检查钉住
 
-- **做法**：`packages/core-shell/src/langvis/agent-protocol.ts` 增一个导出的常量数组（帧类型与事件类型各一个），紧挨着类型联合定义；用一行类型级的双向 exhaustive 检查保证数组与联合一致——协议加一种事件而忘了加进数组，编译就红。
+- **做法**：`packages/core-shell/src/langvis/types.ts` 增一个导出的常量数组 `RUN_EVENT_TYPES`，紧挨着 `RunEvent` 联合（联合在那边，清单要挨着它才叫「旁边」）；再用一行类型级的双向 exhaustive 检查保证数组与联合一致——协议加一种事件而忘了加进数组，编译就红。经 `core-shell/src/index.ts` 导出给本包。
+- **这条检查的第一次战果**：写清单时凭记忆列了十一个成员，编译立刻红——实际十五个，漏了 `audio`、`loop_usage`、`context_compacted`、`upstream_retry`。这正是手写清单必漂的实证。
 - **备选**：在新包里手写一份语法；或引 schema 库当真相源。
 - **为什么选它**：手写的第二份必漂。引库要加依赖，而这里需要的只是「一份运行时清单 + 编译期对齐」，一行类型检查就够。
 - **何时重新考虑**：协议复杂到需要校验负载结构（不只是类型判别）时。
@@ -103,7 +104,7 @@ flowchart LR
 | `src/screen.ts`          | 从缓冲区取行文本与光标；`hash()` 逐行哈希；`diff()` 帧间差分；`isQuiescent()` 静止判定                     |
 | `src/fake-server.ts`     | 本地 HTTP 服务：登录与绑定会话走固定应答，事件流按脚本吐 SSE 帧，记录每帧的发送时刻                        |
 | `src/generate-frames.ts` | 由种子生成帧脚本；分布见 §4 场景 B                                                                         |
-| `src/frames.ts`          | 帧与事件的构造器（`frame()`、`runEvent()` 等）；类型清单从 `agent-protocol.ts` 导入，不复制                |
+| `src/frames.ts`          | 帧与事件的构造器（`sse()`、`runEvents()`、`job()` 等）；类型从 `types.ts` 导入，不复制                     |
 | `src/truth.ts`           | 真跑时取服务端真相：`getRun(runId)`、`waitForTerminal(runId)`，打 `/api/observability/runs/:runId`         |
 | `src/assert.ts`          | 不变量与配对断言；`waitFor(predicate, deadline)` 是唯一的等待原语                                          |
 | `src/transitions.ts`     | 二十条转移的清单，每条一个 id                                                                              |
@@ -116,8 +117,11 @@ flowchart LR
 - **不定义 `test` 脚本。** fork 的根脚本是 `npm run test --workspaces --if-present`——新包一旦有 `test` 就会被捞进常规套件，正违反 spec §5.8「不进常规测试套件」。脚本名用 `test:tui`，由 `make test-tui` 调。
 - **场景文件必须声明覆盖的转移 id**，漏声明等于未覆盖。
 - **伪终端尺寸固定**（列 × 行写死在 `drive.ts` 的常量里），所有用例同尺寸——尺寸不同，换行就不同，断言会漂。
-- **登录态走 `LANGVIS_SESSION_COOKIE`**，不用邮箱密码——假跑时不必实现登录接口，真跑时不必把密码写进环境。
+- **真跑的登录与真人同一条路**：环境变量给 `LANGVIS_EMAIL` / `LANGVIS_PASSWORD`，终端自己登录并写 `~/.langvis/cookies.json`；`truth.ts` 读那个 cookie 罐打读接口，不自己造会话。假跑不需要登录——假服务端对 `get-session` 直接回一个用户。
 - **每条用例的收尾在 `finally` 里**：进程 kill、临时目录删除。断言失败也必须收干净。
+- **改了桥接必须 `make bundle`，否则本套件跑的是旧产物。** 场景起的是 `bundle/gemini.js`，不是源码——改完 `packages/core-shell` 只重建它的 dist 不够，esbuild 打的 bundle 是另一层。实测：改完桥接只跑 `npm run build -w packages/core-shell`，用例照旧红，白查了一轮。
+- **加 workspace 必须跑一遍 `make deploy`，不能只跑 `make bundle`。** `scripts/build.js` 用 `npm query .workspace` 枚举**全部** workspace 并在各自里跑 `build`，新包没有这个脚本就会在服务器上炸（`Missing script: "build"`）——而 `make bundle` 根本不走这条路。本包的 `build` 是 `tsc --noEmit`：没有产物要构建，但参与构建等于参与类型检查。
+- **凭据只走环境变量，不落文件。** 真跑场景要 `LANGVIS_SERVER_URL` / `LANGVIS_EMAIL` / `LANGVIS_PASSWORD`，缺任一则 `skipIf` 整条跳过；套件里任何一个文件都不许出现它们的值。
 
 ## 4. 核心流程
 
@@ -272,7 +276,7 @@ sequenceDiagram
 | **fork 自己的测试跑绿**           | EverSeen | `npm test` 退出码 0。当前 `packages/cli` 有 45 个用例失败，绝大多数是补丁没跟着改断言（换品牌后仍断言 `Gemini CLI`、设置项裁剪后快照未更新、收缩时删了模块没删测试）——**不修绿，新套件会成为仓里唯一的绿门，然后被一起忽略** |
 | `@lydell/node-pty` 在开发机装得上 | EverSeen | `npm install` 后能起一个 `echo` 进程并读到输出                                                                                                                                                                               |
 | fork 的构建产物就绪               | EverSeen | `make bundle` 产出 `bundle/gemini.js`                                                                                                                                                                                        |
-| 真跑用的 langvis 可达             | EverSeen | `/api/health` 回 200，`LANGVIS_SESSION_COOKIE` 能通过鉴权                                                                                                                                                                    |
+| 真跑用的 langvis 可达             | EverSeen | `/api/health` 回 200；`~/.langvis/cookies.json` 在跑完一次真跑后存在且能通过鉴权                                                                                                                                             |
 | 采样与超时阈值定稿                | EverSeen | §8 待确认表关闭                                                                                                                                                                                                              |
 
 修那 45 个时**不要用 `vitest -u` 一把梭**：那会把当前输出一律祝福成正确，包括真回归。按原因分组改——换品牌的改字面量、裁剪掉的删用例、渲染改动逐个看新快照对不对。其中 `gemini_cleanup.test.tsx` 报 `process.exit unexpectedly called with "42"`，与线上出现过的退出码 42 吻合，**先按真 bug 查，不要当测试过期处理**。
